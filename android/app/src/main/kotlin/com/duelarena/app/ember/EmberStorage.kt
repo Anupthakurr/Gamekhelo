@@ -9,11 +9,16 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.duelarena.core.EmberCarWearRecord
 import com.duelarena.core.EmberCustomTrackConfig
 import com.duelarena.core.EmberEngine
 import com.duelarena.core.EmberGhostRecording
+import com.duelarena.core.EmberRivalRecord
+import com.duelarena.core.EmberTotdAttemptRecord
 import com.duelarena.core.EmberTuningConfig
+import com.duelarena.core.EmberUpgradeLevels
 import com.duelarena.core.EmberWorldCatalog
+import com.duelarena.core.LiveryDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -60,6 +65,16 @@ data class EmberSettings(
     val clubName: String = "",
     val customTracks: List<EmberCustomTrackConfig> = listOf(EmberCustomTrackConfig()),
     val selectedCustomTrackId: String = "",
+    val reversedTrack: Boolean = false,
+    val mirroredTrack: Boolean = false,
+    val hiredMechanicIds: Set<String> = emptySet(),
+    val activeSponsorId: String = "",
+    val upgrades: EmberUpgradeLevels = EmberUpgradeLevels(),
+    val carWear: Map<String, EmberCarWearRecord> = emptyMap(),
+    val rivals: Map<String, EmberRivalRecord> = emptyMap(),
+    val totdRecord: EmberTotdAttemptRecord = EmberTotdAttemptRecord(""),
+    val publishedLiveries: List<LiveryDto> = emptyList(),
+    val variantBestTimesMs: Map<String, Long> = emptyMap(),
     val bestTimesMs: List<Long> = List(EmberEngine.tracks.size) { 0L },
 )
 
@@ -102,6 +117,16 @@ class EmberStorage(private val context: Context) {
         val CLUB_NAME = stringPreferencesKey("ember_club_name")
         val CUSTOM_TRACKS_JSON = stringPreferencesKey("ember_custom_tracks_json")
         val SELECTED_CUSTOM_TRACK = stringPreferencesKey("ember_selected_custom_track")
+        val REV_TRACK = booleanPreferencesKey("ember_rev_track")
+        val MIR_TRACK = booleanPreferencesKey("ember_mir_track")
+        val HIRED_MECHS = stringSetPreferencesKey("ember_hired_mechs")
+        val ACTIVE_SPONSOR = stringPreferencesKey("ember_active_sponsor")
+        val UPGRADES_JSON = stringPreferencesKey("ember_upgrades_json")
+        val CAR_WEAR_JSON = stringPreferencesKey("ember_car_wear_json")
+        val RIVALS_JSON = stringPreferencesKey("ember_rivals_json")
+        val TOTD_JSON = stringPreferencesKey("ember_totd_json")
+        val PUBLISHED_LIVERIES_JSON = stringPreferencesKey("ember_published_liveries_json")
+        val VARIANT_BESTS_JSON = stringPreferencesKey("ember_variant_bests_json")
         val PHYSICS_VER = intPreferencesKey("ember_physics_ver")
         val BEST_0 = longPreferencesKey("ember_best_0")
         val BEST_1 = longPreferencesKey("ember_best_1")
@@ -120,6 +145,24 @@ class EmberStorage(private val context: Context) {
         val customList = p[Keys.CUSTOM_TRACKS_JSON]?.let { raw ->
             runCatching { json.decodeFromString<List<EmberCustomTrackConfig>>(raw) }.getOrNull()
         }?.takeIf { it.isNotEmpty() } ?: listOf(EmberCustomTrackConfig())
+        val upgrades = p[Keys.UPGRADES_JSON]?.let { raw ->
+            runCatching { json.decodeFromString<EmberUpgradeLevels>(raw).clamped() }.getOrNull()
+        } ?: EmberUpgradeLevels()
+        val carWear = p[Keys.CAR_WEAR_JSON]?.let { raw ->
+            runCatching { json.decodeFromString<Map<String, EmberCarWearRecord>>(raw) }.getOrNull()
+        } ?: emptyMap()
+        val rivals = p[Keys.RIVALS_JSON]?.let { raw ->
+            runCatching { json.decodeFromString<Map<String, EmberRivalRecord>>(raw) }.getOrNull()
+        } ?: emptyMap()
+        val totdRecord = p[Keys.TOTD_JSON]?.let { raw ->
+            runCatching { json.decodeFromString<EmberTotdAttemptRecord>(raw) }.getOrNull()
+        } ?: EmberTotdAttemptRecord("")
+        val publishedLiveries = p[Keys.PUBLISHED_LIVERIES_JSON]?.let { raw ->
+            runCatching { json.decodeFromString<List<LiveryDto>>(raw) }.getOrNull()
+        } ?: emptyList()
+        val variantBests = p[Keys.VARIANT_BESTS_JSON]?.let { raw ->
+            runCatching { json.decodeFromString<Map<String, Long>>(raw) }.getOrNull()
+        } ?: emptyMap()
 
         EmberSettings(
             autoThrottle = p[Keys.AUTO] ?: true,
@@ -161,6 +204,16 @@ class EmberStorage(private val context: Context) {
             clubName = p[Keys.CLUB_NAME] ?: "",
             customTracks = customList,
             selectedCustomTrackId = p[Keys.SELECTED_CUSTOM_TRACK] ?: "",
+            reversedTrack = p[Keys.REV_TRACK] ?: false,
+            mirroredTrack = p[Keys.MIR_TRACK] ?: false,
+            hiredMechanicIds = p[Keys.HIRED_MECHS] ?: emptySet(),
+            activeSponsorId = p[Keys.ACTIVE_SPONSOR] ?: "",
+            upgrades = upgrades,
+            carWear = carWear,
+            rivals = rivals,
+            totdRecord = totdRecord,
+            publishedLiveries = publishedLiveries,
+            variantBestTimesMs = if (sameVersion) variantBests else emptyMap(),
             bestTimesMs = if (sameVersion) {
                 listOf(
                     p[Keys.BEST_0] ?: 0L,
@@ -181,6 +234,24 @@ class EmberStorage(private val context: Context) {
             val customList = p[Keys.CUSTOM_TRACKS_JSON]?.let { raw ->
                 runCatching { json.decodeFromString<List<EmberCustomTrackConfig>>(raw) }.getOrNull()
             }?.takeIf { it.isNotEmpty() } ?: listOf(EmberCustomTrackConfig())
+            val upgrades = p[Keys.UPGRADES_JSON]?.let { raw ->
+                runCatching { json.decodeFromString<EmberUpgradeLevels>(raw).clamped() }.getOrNull()
+            } ?: EmberUpgradeLevels()
+            val carWear = p[Keys.CAR_WEAR_JSON]?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, EmberCarWearRecord>>(raw) }.getOrNull()
+            } ?: emptyMap()
+            val rivals = p[Keys.RIVALS_JSON]?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, EmberRivalRecord>>(raw) }.getOrNull()
+            } ?: emptyMap()
+            val totdRecord = p[Keys.TOTD_JSON]?.let { raw ->
+                runCatching { json.decodeFromString<EmberTotdAttemptRecord>(raw) }.getOrNull()
+            } ?: EmberTotdAttemptRecord("")
+            val publishedLiveries = p[Keys.PUBLISHED_LIVERIES_JSON]?.let { raw ->
+                runCatching { json.decodeFromString<List<LiveryDto>>(raw) }.getOrNull()
+            } ?: emptyList()
+            val variantBests = p[Keys.VARIANT_BESTS_JSON]?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, Long>>(raw) }.getOrNull()
+            } ?: emptyMap()
 
             val current = EmberSettings(
                 autoThrottle = p[Keys.AUTO] ?: true,
@@ -222,6 +293,16 @@ class EmberStorage(private val context: Context) {
                 clubName = p[Keys.CLUB_NAME] ?: "",
                 customTracks = customList,
                 selectedCustomTrackId = p[Keys.SELECTED_CUSTOM_TRACK] ?: "",
+                reversedTrack = p[Keys.REV_TRACK] ?: false,
+                mirroredTrack = p[Keys.MIR_TRACK] ?: false,
+                hiredMechanicIds = p[Keys.HIRED_MECHS] ?: emptySet(),
+                activeSponsorId = p[Keys.ACTIVE_SPONSOR] ?: "",
+                upgrades = upgrades,
+                carWear = carWear,
+                rivals = rivals,
+                totdRecord = totdRecord,
+                publishedLiveries = publishedLiveries,
+                variantBestTimesMs = variantBests,
             )
             val next = transform(current)
             p[Keys.AUTO] = next.autoThrottle
@@ -262,6 +343,16 @@ class EmberStorage(private val context: Context) {
             p[Keys.CLUB_NAME] = next.clubName.trim().take(24)
             p[Keys.CUSTOM_TRACKS_JSON] = json.encodeToString(next.customTracks.take(6))
             p[Keys.SELECTED_CUSTOM_TRACK] = next.selectedCustomTrackId
+            p[Keys.REV_TRACK] = next.reversedTrack
+            p[Keys.MIR_TRACK] = next.mirroredTrack
+            p[Keys.HIRED_MECHS] = next.hiredMechanicIds
+            p[Keys.ACTIVE_SPONSOR] = next.activeSponsorId
+            p[Keys.UPGRADES_JSON] = json.encodeToString(next.upgrades.clamped())
+            p[Keys.CAR_WEAR_JSON] = json.encodeToString(next.carWear)
+            p[Keys.RIVALS_JSON] = json.encodeToString(next.rivals)
+            p[Keys.TOTD_JSON] = json.encodeToString(next.totdRecord)
+            p[Keys.PUBLISHED_LIVERIES_JSON] = json.encodeToString(next.publishedLiveries.take(16))
+            p[Keys.VARIANT_BESTS_JSON] = json.encodeToString(next.variantBestTimesMs)
         }
     }
 

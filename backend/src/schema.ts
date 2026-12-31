@@ -212,4 +212,37 @@ export const SCHEMA_STATEMENTS: ReadonlyArray<string> = [
     joined_at_ms INTEGER NOT NULL,
     PRIMARY KEY (user_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS totd_entries (
+    date_key TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    best_time_ms INTEGER NOT NULL,
+    car_id TEXT NOT NULL DEFAULT 'gt_ember',
+    updated_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (date_key, user_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_totd_board ON totd_entries(date_key, best_time_ms ASC)`,
+  `CREATE TABLE IF NOT EXISTS liveries (
+    id TEXT PRIMARY KEY,
+    creator_user_id TEXT NOT NULL,
+    creator_name TEXT NOT NULL,
+    title TEXT NOT NULL,
+    car_id TEXT NOT NULL,
+    paint_index INTEGER NOT NULL DEFAULT 0,
+    primary_hex INTEGER NOT NULL,
+    accent_hex INTEGER NOT NULL,
+    decal_id TEXT NOT NULL DEFAULT 'none',
+    wheel_id TEXT NOT NULL DEFAULT 'stock',
+    body_kit_id TEXT NOT NULL DEFAULT 'stock',
+    plate_tag TEXT NOT NULL DEFAULT 'DL-01-GT',
+    uses_count INTEGER NOT NULL DEFAULT 0,
+    created_at_ms INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_liveries_pop ON liveries(uses_count DESC, created_at_ms DESC)`,
+  `CREATE TABLE IF NOT EXISTS livery_uses (
+    livery_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    used_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (livery_id, user_id)
+  )`,
 ];

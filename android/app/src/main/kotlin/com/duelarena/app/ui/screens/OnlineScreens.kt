@@ -66,8 +66,12 @@ fun OnlineHubScreen(
     onQueueQuick: () -> Unit,
     onQueueRanked: () -> Unit,
     onCancelQueue: () -> Unit,
+    onToggleEmberCoopRelay: () -> Unit = {},
     onCreateRoom: () -> Unit,
     onJoinRoom: (String) -> Unit,
+    onSpectateRoom: (String) -> Unit = {},
+    onCastSabotage: (String, String) -> Unit = { _, _ -> },
+    onLeaveSpectate: () -> Unit = {},
     onSetRoomReady: (Boolean) -> Unit,
     onLeaveRoom: () -> Unit,
     onOnlineMove: (CellCoord) -> Unit,
@@ -185,9 +189,22 @@ fun OnlineHubScreen(
                         color = PrintColors.Muted,
                     )
 
-                    if (!match.state.isTerminal() && myFinishMs == null) {
+                    if (ui.spectatingRoomCode != null) {
+                        Text(
+                            "SPECTATING LIVE ROOM ${ui.spectatingRoomCode} — VOTE SABOTAGE!",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = PrintColors.Vermilion,
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlineActionButton("Rain Storm", accent = true, onClick = { onCastSabotage(match.matchId, "rain") })
+                            OutlineActionButton("Oil Slick", accent = true, onClick = { onCastSabotage(match.matchId, "oil") })
+                            OutlineActionButton("Barrier", accent = true, onClick = { onCastSabotage(match.matchId, "barrier") })
+                            OutlineActionButton("Crosswind", accent = true, onClick = { onCastSabotage(match.matchId, "wind") })
+                        }
+                        OutlineActionButton("Leave Spectator Mode", onClick = onLeaveSpectate)
+                    } else if (!match.state.isTerminal() && myFinishMs == null) {
                         PrintPrimaryButton(
-                            text = "Launch 3D Sprint Race >>",
+                            text = if (es?.coopRelay == true) "Launch Co-op Relay >>" else "Launch 3D Sprint Race >>",
                             onClick = { onLaunchOnlineEmberSprint(match.matchId, trackIdx, carCount, levelIdx) },
                             reducedMotion = settings.reducedMotion,
                         )
@@ -651,6 +668,11 @@ fun OnlineHubScreen(
                             (2..6).forEach { cnt ->
                                 OutlineActionButton("$cnt Cars", accent = ui.emberCarCount == cnt, onClick = { onSelectEmberConfig(null, cnt, null) })
                             }
+                            OutlineActionButton(
+                                label = if (ui.emberCoopRelay) "Co-op Relay: ON" else "Co-op Relay: OFF",
+                                accent = ui.emberCoopRelay,
+                                onClick = onToggleEmberCoopRelay,
+                            )
                         }
                         Text("YOUR GARAGE CAR (${chosenCar.badge})", style = MaterialTheme.typography.labelSmall, color = PrintColors.Muted)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -700,7 +722,10 @@ fun OnlineHubScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlineActionButton("Join Room", onClick = { onJoinRoom(roomCodeInput) }, accent = true, modifier = Modifier.fillMaxWidth().height(44.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlineActionButton("Join Room", onClick = { onJoinRoom(roomCodeInput) }, accent = true, modifier = Modifier.weight(1f).height(44.dp))
+                        OutlineActionButton("Spectate & Sabotage", onClick = { onSpectateRoom(roomCodeInput) }, modifier = Modifier.weight(1f).height(44.dp))
+                    }
                 }
             }
         }

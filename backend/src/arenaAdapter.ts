@@ -31,6 +31,7 @@ export interface EmberOnlineState {
   track: number;
   carCount: number;
   level: number;
+  coopRelay: boolean;
   p1FinishMs: number | null;
   p2FinishMs: number | null;
   p1TopKmh: number;
@@ -42,13 +43,14 @@ export interface EmberOnlineState {
   b: number[];
 }
 
-export function createEmberOnlineState(track = 0, carCount = 4, level = 1): EmberOnlineState {
+export function createEmberOnlineState(track = 0, carCount = 4, level = 1, coopRelay = false): EmberOnlineState {
   return {
     id: 'ember',
     v: 1,
     track: Math.max(0, Math.min(4, Math.trunc(track))),
     carCount: Math.max(2, Math.min(6, Math.trunc(carCount))),
     level: Math.max(0, Math.min(2, Math.trunc(level))),
+    coopRelay: Boolean(coopRelay),
     p1FinishMs: null,
     p2FinishMs: null,
     p1TopKmh: 0,

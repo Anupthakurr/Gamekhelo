@@ -53,30 +53,42 @@ import com.duelarena.core.EmberBodyKit
 import com.duelarena.core.EmberBodyShape
 import com.duelarena.core.EmberCarClass
 import com.duelarena.core.EmberCarSpec
+import com.duelarena.core.EmberCarWearRecord
 import com.duelarena.core.EmberCustomTrackConfig
 import com.duelarena.core.EmberDecalStyle
 import com.duelarena.core.EmberDriverOutfit
 import com.duelarena.core.EmberEngine
+import com.duelarena.core.EmberRivalRecord
 import com.duelarena.core.EmberTimeOfDay
 import com.duelarena.core.EmberTuningConfig
 import com.duelarena.core.EmberWeather
 import com.duelarena.core.EmberWheelStyle
 import com.duelarena.core.EmberWorldCatalog
+import com.duelarena.core.LiveryDto
+import com.duelarena.core.TotdStatusDto
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EmberGarageLobbyOverlay(
     ui: EmberHudUiState,
+    onlineLiveries: List<LiveryDto> = emptyList(),
     onUnlockOrSelectCar: (String) -> Boolean,
     onPurchaseOrSelectPart: (Int, (EmberSettings) -> EmberSettings) -> Boolean,
+    onRestoreWear: (String) -> Boolean,
+    onHireMechanic: (String) -> Boolean,
+    onSignSponsor: (String) -> Unit,
+    onBuyUpgrade: (String) -> Boolean,
+    onPublishLivery: (String) -> Unit,
+    onEquipLivery: (LiveryDto) -> Unit,
     onUpdateSettings: ((EmberSettings) -> EmberSettings) -> Unit,
     onBack: () -> Unit,
     onDrive: () -> Unit,
 ) {
-    var activeTab by remember { mutableIntStateOf(0) } // 0=Cars, 1=Paint/Decals, 2=Kits/Wheels, 3=Tuning/Plate/Outfit
+    var activeTab by remember { mutableIntStateOf(0) } // 0=Cars, 1=Paint/Decals, 2=Kits/Wheels, 3=Tune, 4=Team, 5=Livery
     var activeFilter by remember { mutableStateOf(EmberCarClass.ALL) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
     var plateInput by remember(ui.settings.numberPlate) { mutableStateOf(ui.settings.numberPlate) }
+    var liveryTitle by remember { mutableStateOf("") }
 
     val selectedCar = EmberEngine.carSpecById(ui.selectedCarId)
     val filtered = if (activeFilter == EmberCarClass.ALL) {
@@ -141,14 +153,26 @@ internal fun EmberGarageLobbyOverlay(
 
             Spacer(Modifier.height(8.dp))
 
-            // Showroom Sub-Tabs
+            // Two crisp 3-tab rows so zero labels ever wrap or clip
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                listOf("CARS (${EmberEngine.carCatalog.size})", "PAINT", "KITS", "TUNE").forEachIndexed { idx, label ->
+                listOf("CARS (${EmberEngine.carCatalog.size})", "PAINT", "KITS").forEachIndexed { idx, label ->
                     EmberSlantedTab(
                         label = label,
                         selected = activeTab == idx,
                         onClick = { activeTab = idx; statusMsg = null },
-                        modifier = Modifier.weight(1f).height(38.dp),
+                        modifier = Modifier.weight(1f).height(36.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("TUNE", "TEAM", "LIVERY").forEachIndexed { idx, label ->
+                    val tabId = idx + 3
+                    EmberSlantedTab(
+                        label = label,
+                        selected = activeTab == tabId,
+                        onClick = { activeTab = tabId; statusMsg = null },
+                        modifier = Modifier.weight(1f).height(36.dp),
                     )
                 }
             }
@@ -174,11 +198,22 @@ internal fun EmberGarageLobbyOverlay(
                                 rowCars.forEach { car ->
                                     val unlocked = car.id in ui.settings.unlockedCarIds
                                     val cost = EmberWorldCatalog.unlockCostForCar(car)
+                                    val wear = ui.settings.carWear[car.id] ?: EmberCarWearRecord(carId = car.id)
+                                    val hasRestorer = "mech_restorer" in ui.settings.hiredMechanicIds
                                     EmberGarageCarCard(
                                         car = car,
                                         selected = car.id == selectedCar.id,
                                         unlocked = unlocked,
                                         unlockCost = cost,
+                                        wear = wear,
+                                        restoreCost = wear.restoreCost(hasRestorer),
+                                        onRestoreWear = {
+                                            if (onRestoreWear(car.id)) {
+                                                statusMsg = "${car.name} restored to 100% MINT!"
+                                            } else {
+                                                statusMsg = "Need ${wear.restoreCost(hasRestorer)} CR to restore body scratches."
+                                            }
+                                        },
                                         onClick = {
                                             if (!onUnlockOrSelectCar(car.id)) {
                                                 statusMsg = "Need $cost Credits to unlock ${car.name}. Win races or grab track stars!"
@@ -307,6 +342,147 @@ internal fun EmberGarageLobbyOverlay(
                             }
                         }
                     }
+
+                    4 -> {
+                        val up = ui.settings.upgrades
+                        Text("WORKSHOP UPGRADES (SPEND WINNINGS)", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                        listOf(
+                            Triple("engine", "Engine Block (+Speed/Accel)", up.engine),
+                            Triple("nitro", "Twin-Shot Nitro (+Capacity)", up.nitro),
+                            Triple("grip", "Sport Suspension (+Grip)", up.grip),
+                            Triple("armor", "Reinforced Rollcage (-Wear)", up.armor),
+                        ).forEach { (key, title, lvl) ->
+                            val nextCost = when (lvl) { 0 -> 200; 1 -> 400; 2 -> 700; else -> 0 }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().background(Color(0xFF223441)).padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("$title · STG $lvl/3", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFF1D4))
+                                    Text(if (lvl >= 3) "MAX STAGE REACHED" else "Next stage: $nextCost CR", fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFEBC294))
+                                }
+                                EmberSlantedTab(
+                                    label = if (lvl >= 3) "MAX" else "UPGRADE",
+                                    selected = lvl >= 3,
+                                    onClick = {
+                                        if (lvl < 3) {
+                                            if (onBuyUpgrade(key)) statusMsg = "Upgraded $key to Stage ${lvl + 1}!"
+                                            else statusMsg = "Need $nextCost CR to upgrade."
+                                        }
+                                    },
+                                    modifier = Modifier.height(34.dp),
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(4.dp))
+                        Text("HIRE MECHANICS (PASSIVE TEAM BONUSES)", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                        EmberWorldCatalog.mechanics.forEach { mech ->
+                            val hired = mech.id in ui.settings.hiredMechanicIds
+                            Row(
+                                modifier = Modifier.fillMaxWidth().background(if (hired) Color(0xFF172B24) else Color(0xFF223441)).border(1.dp, if (hired) Color(0xFF66D19E) else Color(0x33FFF1D4)).padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${mech.name.uppercase()} · ${mech.role}", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFF1D4))
+                                    Text(mech.perk, fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFEBC294))
+                                }
+                                EmberSlantedTab(
+                                    label = if (hired) "HIRED" else "${mech.costCredits} CR",
+                                    selected = hired,
+                                    onClick = {
+                                        if (!hired) {
+                                            if (onHireMechanic(mech.id)) statusMsg = "Hired ${mech.name}!"
+                                            else statusMsg = "Need ${mech.costCredits} CR to hire ${mech.name}."
+                                        }
+                                    },
+                                    modifier = Modifier.height(34.dp),
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(4.dp))
+                        Text("TEAM SPONSOR CONTRACTS (+BONUS CR)", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                        EmberWorldCatalog.sponsors.forEach { sp ->
+                            val signed = ui.settings.activeSponsorId == sp.id
+                            Row(
+                                modifier = Modifier.fillMaxWidth().background(if (signed) Color(0xFF1A2937) else Color(0xFF223441)).border(if (signed) 2.dp else 1.dp, if (signed) Color(0xFFFFD06F) else Color(0x33FFF1D4)).clickable { onSignSponsor(sp.id); statusMsg = "Signed with ${sp.name}!" }.padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${sp.name.uppercase()} (+${sp.bonusCredits} CR)", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                                    Text(sp.objective, fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFFFF1D4))
+                                }
+                                Text(if (signed) "SIGNED" else "SIGN", fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFFFFD06F))
+                            }
+                        }
+
+                        Spacer(Modifier.height(4.dp))
+                        Text("AI RIVALRY WATCHLIST", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFF9471))
+                        EmberWorldCatalog.aiRivals.forEach { drv ->
+                            val rec = ui.settings.rivals[drv.id] ?: EmberRivalRecord(drv.id, drv.name, drv.defaultCarId)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().background(Color(0xFF182430)).border(1.dp, if (rec.heat >= 50) Color(0xFFED421F) else Color(0x28FFF1D4)).padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${drv.name.uppercase()} · ${rec.tier().label}", fontFamily = BarlowCondensed, fontSize = 16.sp, color = if (rec.heat >= 50) Color(0xFFFF9471) else Color(0xFFFFF1D4))
+                                    Text("W ${rec.timesPlayerBeatRival} - L ${rec.timesRivalBeatPlayer} · Bumps: ${rec.bumpsByPlayer}", fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFEBC294))
+                                }
+                                Text("HEAT ${rec.heat}%", fontFamily = BarlowCondensed, fontSize = 16.sp, color = Color(0xFFFFD06F))
+                            }
+                        }
+                    }
+
+                    5 -> {
+                        Text("SHARE DESIGN TO LIVERY MARKET (+50 CR)", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = liveryTitle,
+                                onValueChange = { liveryTitle = it.take(24) },
+                                label = { Text("Livery Name (e.g. Ghat Crimson)", color = Color(0xFFEBC294)) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            EmberActionButton("PUBLISH", accent = true, onClick = {
+                                onPublishLivery(liveryTitle)
+                                liveryTitle = ""
+                                statusMsg = "Livery published! +50 Credits earned (others using yours earn +25 CR each)."
+                            }, modifier = Modifier.height(48.dp))
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+                        Text("COMMUNITY & ONLINE PAINT DESIGNS", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                        val combined = (onlineLiveries + ui.settings.publishedLiveries + EmberWorldCatalog.communityLiveries).distinctBy { it.id }
+                        combined.forEach { liv ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().background(Color(0xFF223441)).border(1.dp, Color(0x33FFF1D4)).padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Box(Modifier.size(width = 8.dp, height = 38.dp).background(Color(liv.primaryHex)))
+                                    Box(Modifier.size(width = 5.dp, height = 38.dp).background(Color(liv.accentHex)))
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(liv.title.uppercase(), fontFamily = BarlowCondensed, fontSize = 18.sp, color = Color(0xFFFFF1D4))
+                                        Text(
+                                            "By ${liv.creatorName} · ${EmberEngine.carSpecById(liv.carId).name} · [${liv.plateTag}] · Uses ${liv.usesCount}",
+                                            fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFEBC294),
+                                        )
+                                    }
+                                }
+                                EmberSlantedTab("EQUIP", selected = false, onClick = {
+                                    onEquipLivery(liv)
+                                    statusMsg = "Applied '${liv.title}' (+25 CR creator reward triggered)!"
+                                }, modifier = Modifier.height(36.dp))
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
             }
@@ -341,6 +517,9 @@ internal fun EmberGarageCarCard(
     selected: Boolean,
     unlocked: Boolean,
     unlockCost: Int,
+    wear: EmberCarWearRecord = EmberCarWearRecord(car.id),
+    restoreCost: Int = 0,
+    onRestoreWear: () -> Unit = {},
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -411,6 +590,31 @@ internal fun EmberGarageCarCard(
                 EmberStatBar("NITRO", car.nitroStat, Color(0xFF69C5F5))
             }
             Text(car.perk, fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFFFF1D4))
+            // Car Wear, Mileage & Trophy Stickers + Restore Button
+            Row(
+                modifier = Modifier.fillMaxWidth().background(Color(0x880C1620)).padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "ODO ${"%.1f".format(wear.odometerKm())}km · COND ${100 - wear.scratchPct}% · ★×${wear.wins}",
+                    fontFamily = BarlowCondensed,
+                    fontSize = 13.sp,
+                    color = if (wear.scratchPct > 25) Color(0xFFFF9471) else Color(0xFFFFD06F),
+                )
+                if (wear.scratchPct > 0 && unlocked) {
+                    Text(
+                        text = "RESTORE ($restoreCost CR)",
+                        fontFamily = BarlowCondensed,
+                        fontSize = 13.sp,
+                        color = Color(0xFF66D19E),
+                        modifier = Modifier
+                            .border(1.dp, Color(0xFF66D19E))
+                            .clickable(onClick = onRestoreWear)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -752,6 +956,106 @@ internal fun EmberPhotoModeOverlay(
                 valueRange = 0.6f..1.8f,
                 colors = SliderDefaults.colors(thumbColor = Color(0xFFFFD06F), activeTrackColor = Color(0xFFED421F)),
             )
+        }
+    }
+}
+
+@Composable
+internal fun EmberTotdHubOverlay(
+    ui: EmberHudUiState,
+    onlineStatus: TotdStatusDto? = null,
+    onStartAttempt: () -> Boolean,
+    onBack: () -> Unit,
+) {
+    val spec = ui.totdSpec
+    val rec = ui.settings.totdRecord
+    val localUsed = if (rec.dateKey == spec.dateKey) rec.attemptsUsed else 0
+    val used = maxOf(localUsed, onlineStatus?.myAttempts ?: 0)
+    val left = (spec.maxAttempts - used).coerceAtLeast(0)
+    val bestMs = listOfNotNull(
+        rec.takeIf { it.dateKey == spec.dateKey && it.bestMillis > 0L }?.bestMillis,
+        onlineStatus?.myBestMs?.takeIf { it > 0L },
+    ).minOrNull()
+    var msg by remember { mutableStateOf<String?>(null) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xEB0C1620))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 500.dp)
+                .fillMaxSize()
+                .background(Color(0xFF13202D))
+                .border(1.dp, Color(0x55FFD06F))
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                EmberSlantedTab("<  MENU", selected = false, onClick = onBack, modifier = Modifier.width(88.dp).height(36.dp))
+                Text("TRACK OF THE DAY", fontFamily = BarlowCondensed, fontSize = 26.sp, color = Color(0xFFFFD06F))
+                Text(spec.dateKey, fontFamily = BarlowCondensed, fontSize = 14.sp, color = Color(0xFFEBC294))
+            }
+
+            Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF1A2937)).border(1.dp, Color(0xFFED421F)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(spec.title.uppercase(), fontFamily = BarlowCondensed, fontSize = 28.sp, fontStyle = FontStyle.Italic, color = Color(0xFFFFF1D4))
+                val tags = buildList {
+                    add("${"%.2f".format(spec.config.lengthMeters / 1000.0)} KM")
+                    add(spec.weather.label.uppercase())
+                    add(spec.timeOfDay.label.uppercase())
+                    if (spec.reversed) add("REVERSED")
+                    if (spec.mirrored) add("MIRRORED")
+                }.joinToString(" · ")
+                Text(tags, fontFamily = BarlowCondensed, fontSize = 14.sp, color = Color(0xFFFFD06F))
+                Text("Identical daily track seed for every player. Max 3 runs per day — compare your fastest time!", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFEBC294))
+                Spacer(Modifier.height(4.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("ATTEMPTS LEFT: $left / ${spec.maxAttempts}", fontFamily = BarlowCondensed, fontSize = 18.sp, color = if (left > 0) Color(0xFF66D19E) else Color(0xFFFF9471))
+                    Text("BEST: ${bestMs?.let { EmberEngine.formatLapMillis(it) } ?: "--"}", fontFamily = BarlowCondensed, fontSize = 18.sp, color = Color(0xFFFFF1D4))
+                }
+            }
+
+            if (msg != null) {
+                Text(msg!!, fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFFF9471))
+            }
+
+            EmberActionButton(
+                label = if (left > 0) "RUN DAILY ATTEMPT ($left LEFT) >>" else "NO ATTEMPTS LEFT TODAY",
+                accent = left > 0,
+                onClick = {
+                    if (!onStartAttempt()) msg = "Daily limit of ${spec.maxAttempts} attempts reached. Come back tomorrow!"
+                },
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+            )
+
+            Text("DAILY LEADERBOARD COMPARISON", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+            val board = onlineStatus?.entries.orEmpty()
+            if (board.isEmpty()) {
+                val localRuns = rec.takeIf { it.dateKey == spec.dateKey }?.recentTimesMs.orEmpty()
+                if (localRuns.isEmpty()) {
+                    Text("Set a daily time offline or online to compare runs here.", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFEBC294))
+                } else {
+                    localRuns.sorted().forEachIndexed { idx, ms ->
+                        Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF223441)).padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("#${idx + 1} YOU (LOCAL)", fontFamily = BarlowCondensed, fontSize = 16.sp, color = Color(0xFFFFF1D4))
+                            Text(EmberEngine.formatLapMillis(ms), fontFamily = BarlowCondensed, fontSize = 16.sp, color = Color(0xFFFFD06F))
+                        }
+                    }
+                }
+            } else {
+                board.forEach { e ->
+                    Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF223441)).padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("#${e.rank} ${e.displayName} · ${EmberEngine.carSpecById(e.carId).name}", fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFFFFF1D4))
+                        Text(EmberEngine.formatLapMillis(e.bestTimeMs), fontFamily = BarlowCondensed, fontSize = 16.sp, color = Color(0xFFFFD06F))
+                    }
+                }
+            }
         }
     }
 }

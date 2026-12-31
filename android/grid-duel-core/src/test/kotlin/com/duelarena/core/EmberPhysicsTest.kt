@@ -325,4 +325,63 @@ class EmberPhysicsTest {
         assertFalse("Open Roam should loop endlessly", roam.done)
         assertTrue("Open Roam s should wrap back near start", roam.cars[0].s < 500.0)
     }
+
+    @Test
+    fun trackOfDayRelayRivalrySabotageUpgradesAndReverseMirroredWork() {
+        // 1. Track of the Day determinism for identical UTC dates
+        val totdA = EmberEngine.trackOfDayForDate("2026-12-31")
+        val totdB = EmberEngine.trackOfDayForDate("2026-12-31")
+        val totdNext = EmberEngine.trackOfDayForDate("2027-01-01")
+        assertEquals(totdA, totdB)
+        assertEquals(3, totdA.maxAttempts)
+        assertTrue(totdA.config.lengthMeters in 2000..4500)
+        assertTrue("Different date should typically vary seed/config", totdA.dateKey != totdNext.dateKey)
+
+        // 2. Co-op Relay triggers Pit Handover around mid-track and switches to Leg 2
+        val relay = EmberEngine.newRun(track = 0, mode = EmberMode.COOP_RELAY, hazardsEnabled = true)
+        assertEquals(1, relay.relayLeg)
+        assertFalse(relay.relayHandoverPending)
+        relay.cars[0].s = relay.relayHandoverS - 10.0
+        relay.cars[0].v = 45.0
+        repeat(80) { EmberEngine.step(relay, EmberInput(gas = 1.0)) }
+        assertTrue("Co-op Relay should trigger pit handover at mid-track", relay.relayHandoverPending)
+        assertEquals(2, relay.relayLeg)
+
+        // 3. Reverse and Mirrored tracks flip heading and curvature cleanly
+        val fwd = EmberEngine.tracks[0]
+        val mir = EmberEngine.transformTrack(fwd, reversed = false, mirrored = true)
+        val rev = EmberEngine.transformTrack(fwd, reversed = true, mirrored = false)
+        assertEquals(-EmberEngine.heading(fwd, 500.0), EmberEngine.heading(mir, 500.0), 1e-9)
+        assertTrue(EmberEngine.heading(rev, 500.0).isFinite())
+        val mirRun = EmberEngine.newRun(track = 0, mode = EmberMode.TIME, reversed = true, mirrored = true)
+        assertTrue(mirRun.reversed && mirRun.mirrored)
+        repeat(240) { EmberEngine.step(mirRun, EmberInput(gas = 1.0)) }
+        assertTrue(mirRun.cars[0].s > 12.0)
+
+        // 4. Spectator Sabotage triggers dynamic weather/wind/oil/barrier on track
+        val spec = EmberEngine.newRun(track = 0, mode = EmberMode.SPECTATE_SABOTAGE, carCount = 4, hazardsEnabled = true)
+        EmberEngine.triggerSabotage(spec, EmberSabotageKind.RAIN_STORM, "Spectator1")
+        EmberEngine.triggerSabotage(spec, EmberSabotageKind.CROSSWIND_GUST, "Spectator1")
+        EmberEngine.triggerSabotage(spec, EmberSabotageKind.OIL_SLICK, "Spectator2")
+        EmberEngine.triggerSabotage(spec, EmberSabotageKind.DROP_BARRIER, "Spectator3")
+        assertTrue(spec.activeRainSabotageSec > 7.0)
+        assertTrue(spec.activeWindSabotageSec > 4.0)
+        assertEquals(2, spec.dynamicFeatures.size)
+        repeat(240) { EmberEngine.step(spec, EmberInput()) }
+        assertTrue(spec.cars[0].s > 10.0)
+
+        // 5. Upgrades, Mechanics, and AI Rivalry Heat populate & step cleanly
+        val rivalRun = EmberEngine.newRun(
+            track = 0,
+            mode = EmberMode.RACE,
+            carCount = 3,
+            upgrades = EmberUpgradeLevels(engine = 3, nitro = 2, grip = 2, armor = 1),
+            mechanicIds = setOf("mech_turbo", "mech_aero"),
+            rivalHeats = mapOf(EmberWorldCatalog.aiRivals[0].id to 85),
+            simWearEnabled = true,
+        )
+        assertEquals(85, rivalRun.cars[1].rivalHeat)
+        repeat(260) { EmberEngine.step(rivalRun, EmberInput(gas = 1.0, boost = true)) }
+        assertTrue(rivalRun.cars[0].s > 18.0)
+    }
 }

@@ -688,4 +688,97 @@ describe('DuelArenaCoordinator (SQLite DO + Hibernation integration)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('supports Track of the Day (3 attempts cap), Livery Marketplace royalties, and Co-op Relay + Spectator Sabotage', async () => {
+    const h = createHarness();
+    const p1 = await h.registerAndConnect('SwiftFox');
+    const p2 = await h.registerAndConnect('TacticOwl');
+    const spectator = await h.registerAndConnect('CalmLotus');
+
+    // 1. Track of the Day GET + 3 attempt daily cap
+    const totd0 = await h.coordinator.fetch(new Request('https://duelarena.local/api/totd', { headers: { Authorization: `Bearer ${p1.token}` } }));
+    expect(totd0.status).toBe(200);
+    const body0 = (await totd0.json()) as { maxAttempts: number; myAttempts: number };
+    expect(body0.maxAttempts).toBe(3);
+    expect(body0.myAttempts).toBe(0);
+
+    for (const ms of [48_000, 44_200, 45_100]) {
+      const sub = await h.coordinator.fetch(
+        new Request('https://duelarena.local/api/totd/submit', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${p1.token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ finishMillis: ms, carId: 'thar_roxx' }),
+        }),
+      );
+      expect(sub.status).toBe(200);
+    }
+    const sub4 = await h.coordinator.fetch(
+      new Request('https://duelarena.local/api/totd/submit', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${p1.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ finishMillis: 40_000, carId: 'thar_roxx' }),
+      }),
+    );
+    expect(sub4.status).toBe(429);
+
+    const totdAfter = (await (await h.coordinator.fetch(new Request('https://duelarena.local/api/totd', { headers: { Authorization: `Bearer ${p1.token}` } }))).json()) as {
+      myAttempts: number;
+      myBestMs: number;
+      entries: Array<{ bestTimeMs: number }>;
+    };
+    expect(totdAfter.myAttempts).toBe(3);
+    expect(totdAfter.myBestMs).toBe(44_200);
+    expect(totdAfter.entries[0].bestTimeMs).toBe(44_200);
+
+    // 2. Livery Marketplace: p1 publishes, p2 uses it -> p1 receives +25 Coins royalty idempotently
+    const pubRes = await h.coordinator.fetch(
+      new Request('https://duelarena.local/api/liveries', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${p1.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Monsoon Fox', carId: 'ferrari_corsa', paintIndex: 1, decalId: 'stripes', wheelId: 'gold', bodyKitId: 'gt', plateTag: 'FOX-99' }),
+      }),
+    );
+    expect(pubRes.status).toBe(201);
+    const createdLiv = (await pubRes.json()) as { id: string; usesCount: number };
+    const use1 = await h.coordinator.fetch(
+      new Request(`https://duelarena.local/api/liveries/${createdLiv.id}/use`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${p2.token}` },
+      }),
+    );
+    expect(use1.status).toBe(200);
+    // Duplicate use by same user does not double pay
+    await h.coordinator.fetch(
+      new Request(`https://duelarena.local/api/liveries/${createdLiv.id}/use`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${p2.token}` },
+      }),
+    );
+    const p1Prof = (await (await h.coordinator.fetch(new Request('https://duelarena.local/api/profile', { headers: { Authorization: `Bearer ${p1.token}` } }))).json()) as { coins: number };
+    // 15 Coins (TOTD first completion) + 25 Coins (Livery royalty) = 40 Coins
+    expect(p1Prof.coins).toBe(40);
+
+    // 3. Co-op Relay Room + Third-Party Spectator & Sabotage broadcast
+    await h.send(p1.ws, { type: 'room_create', gameId: 'ember', emberTrack: 2, emberCarCount: 2, emberLevel: 1, coopRelay: true });
+    const relayRoom = p1.ws.lastOf('room_state');
+    const code = relayRoom?.roomCode as string;
+    await h.send(p2.ws, { type: 'room_join', roomCode: code });
+    await h.send(p1.ws, { type: 'room_ready', roomCode: code, ready: true });
+    await h.send(p2.ws, { type: 'room_ready', roomCode: code, ready: true });
+    const relaySnap = p1.ws.lastOf('match_state')?.snapshot as {
+      matchId: string;
+      emberState: { coopRelay: boolean };
+    };
+    expect(relaySnap.emberState.coopRelay).toBe(true);
+
+    // Spectator joins active match and triggers sabotage_vote -> delivered to racers & spectator!
+    await h.send(spectator.ws, { type: 'room_spectate', roomCode: code });
+    expect(spectator.ws.lastOf('spectate_joined')?.matchId).toBe(relaySnap.matchId);
+    await h.send(spectator.ws, { type: 'sabotage_vote', matchId: relaySnap.matchId, sabotageKind: 'rain' });
+    const sabP1 = p1.ws.lastOf('sabotage_trigger') as { sabotageKind: string; sabotageBy: string };
+    expect(sabP1.sabotageKind).toBe('rain');
+    expect(sabP1.sabotageBy).toBe('CalmLotus');
+
+    h.close();
+  });
 });

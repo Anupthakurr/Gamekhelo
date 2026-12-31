@@ -92,9 +92,12 @@ import com.duelarena.core.EmberColorBlindMode
 import com.duelarena.core.EmberControlPreset
 import com.duelarena.core.EmberEngine
 import com.duelarena.core.EmberMode
+import com.duelarena.core.EmberSabotageKind
 import com.duelarena.core.EmberTimeOfDay
 import com.duelarena.core.EmberWeather
 import com.duelarena.core.EmberWorldCatalog
+import com.duelarena.core.LiveryDto
+import com.duelarena.core.TotdStatusDto
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -118,6 +121,11 @@ fun EmberPassHost(
     globalReducedMotion: Boolean,
     orientationMode: String = "AUTO",
     onCycleOrientation: () -> Unit = {},
+    onlineTotdStatus: TotdStatusDto? = null,
+    onlineLiveries: List<LiveryDto> = emptyList(),
+    onSubmitTotdOnline: (Long, String) -> Unit = { _, _ -> },
+    onPublishOnlineLivery: (LiveryDto) -> Unit = {},
+    onUseOnlineLivery: (String) -> Unit = {},
     onExitToArena: () -> Unit,
 ) {
     val ui by vm.ui.collectAsState()
@@ -217,6 +225,12 @@ fun EmberPassHost(
         }
     }
 
+    LaunchedEffect(ui.phase, ui.isTotdRun, ui.currentFinishMillis) {
+        if (ui.phase == EmberScreenPhase.RESULT && ui.isTotdRun && ui.currentFinishMillis > 0L) {
+            onSubmitTotdOnline(ui.currentFinishMillis, ui.selectedCarId)
+        }
+    }
+
     BackHandler {
         when (ui.phase) {
             EmberScreenPhase.RACING, EmberScreenPhase.REPLAY -> vm.pauseRun()
@@ -225,6 +239,7 @@ fun EmberPassHost(
             EmberScreenPhase.GARAGE -> vm.closeGarage()
             EmberScreenPhase.CAREER_HUB -> vm.closeCareerHub()
             EmberScreenPhase.TRACK_EDITOR -> vm.closeTrackEditor()
+            EmberScreenPhase.TOTD_HUB -> vm.closeTotdHub()
             EmberScreenPhase.PAUSED -> vm.resumeRun()
             EmberScreenPhase.HANDOFF, EmberScreenPhase.RESULT -> {
                 if (ui.isOnlineSprint) onExitToArena() else vm.returnToMenu()
@@ -271,9 +286,12 @@ fun EmberPassHost(
                     if (mode == EmberMode.CAREER) vm.openCareerHub() else vm.selectMode(mode)
                 },
                 onCycleTrack = vm::cycleTrack,
+                onToggleReversed = vm::toggleReversedTrack,
+                onToggleMirrored = vm::toggleMirroredTrack,
                 onSelectLevel = vm::selectLevel,
                 onSelectCarCount = vm::selectCarCount,
                 onOpenGarage = vm::openGarage,
+                onOpenTotd = vm::openTotdHub,
                 onOpenCareerHub = vm::openCareerHub,
                 onOpenTrackEditor = vm::openTrackEditor,
                 onCycleWeather = {
@@ -293,11 +311,30 @@ fun EmberPassHost(
             )
             EmberScreenPhase.GARAGE -> EmberGarageLobbyOverlay(
                 ui = ui,
+                onlineLiveries = onlineLiveries,
                 onUnlockOrSelectCar = vm::unlockOrSelectCar,
                 onPurchaseOrSelectPart = vm::purchaseOrSelectPart,
+                onRestoreWear = vm::restoreCarWear,
+                onHireMechanic = vm::hireMechanic,
+                onSignSponsor = vm::signSponsor,
+                onBuyUpgrade = vm::buyUpgrade,
+                onPublishLivery = { title ->
+                    val created = vm.publishLivery(title, ui.settings.clubName.ifEmpty { "Driver" })
+                    onPublishOnlineLivery(created)
+                },
+                onEquipLivery = { liv ->
+                    vm.equipLivery(liv, grantLocalCreatorBonus = liv.creatorUserId != "local_player")
+                    onUseOnlineLivery(liv.id)
+                },
                 onUpdateSettings = vm::updateSetting,
                 onBack = vm::closeGarage,
                 onDrive = vm::closeGarage,
+            )
+            EmberScreenPhase.TOTD_HUB -> EmberTotdHubOverlay(
+                ui = ui,
+                onlineStatus = onlineTotdStatus,
+                onStartAttempt = vm::startTotdAttempt,
+                onBack = vm::closeTotdHub,
             )
             EmberScreenPhase.CAREER_HUB -> EmberCareerHubOverlay(
                 ui = ui,
@@ -322,6 +359,8 @@ fun EmberPassHost(
                 onToggleSound = { vm.updateSetting { s -> s.copy(sound = !s.sound) } },
                 onCycleCam = vm::cycleCameraMode,
                 onRewind = vm::triggerRewind,
+                onCycleSpectateCar = vm::cycleSpectateCamera,
+                onTriggerSabotage = vm::triggerLocalSabotage,
                 onPause = vm::pauseRun,
                 onExitFreeRoamOrReplay = vm::returnToMenu,
                 onRecentreTilt = vm::recentreTilt,
@@ -348,7 +387,9 @@ fun EmberPassHost(
             EmberScreenPhase.HANDOFF -> EmberResultOrHandoffDialog(
                 ui = ui,
                 isHandoff = true,
-                onPrimary = vm::startSecondDuelDriver,
+                onPrimary = {
+                    if (ui.isRelayHandover) vm.completeRelayHandover() else vm.startSecondDuelDriver()
+                },
                 onWatchReplay = {},
                 onSecondary = vm::returnToMenu,
             )
@@ -485,9 +526,12 @@ private fun EmberMenuOverlay(
     onBackHome: () -> Unit,
     onSelectMode: (EmberMode) -> Unit,
     onCycleTrack: (Int) -> Unit,
+    onToggleReversed: () -> Unit,
+    onToggleMirrored: () -> Unit,
     onSelectLevel: (Int) -> Unit,
     onSelectCarCount: (Int) -> Unit,
     onOpenGarage: () -> Unit,
+    onOpenTotd: () -> Unit,
     onOpenCareerHub: () -> Unit,
     onOpenTrackEditor: () -> Unit,
     onCycleWeather: () -> Unit,
@@ -636,13 +680,18 @@ private fun EmberMenuOverlay(
                 }
                 Spacer(Modifier.height(8.dp))
 
-                // Quick Hubs: Career/Clubs, Track Editor, Weather, Day/Night
+                // Quick Hubs: Track of the Day, Career/Clubs, Track Editor, Reverse/Mirrored, Weather, Time
+                val totdRec = ui.settings.totdRecord
+                val totdLeft = (ui.totdSpec.maxAttempts - if (totdRec.dateKey == ui.totdSpec.dateKey) totdRec.attemptsUsed else 0).coerceAtLeast(0)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    EmberSlantedTab("DAILY ($totdLeft/3)", selected = totdLeft > 0, onClick = onOpenTotd, modifier = Modifier.weight(1f).height(34.dp))
                     EmberSlantedTab("CAREER (${ui.settings.completedEventIds.size}/6)", selected = false, onClick = onOpenCareerHub, modifier = Modifier.weight(1f).height(34.dp))
-                    EmberSlantedTab("TRACK EDITOR", selected = ui.customTrackName != null, onClick = onOpenTrackEditor, modifier = Modifier.weight(1f).height(34.dp))
+                    EmberSlantedTab("EDITOR", selected = ui.customTrackName != null, onClick = onOpenTrackEditor, modifier = Modifier.weight(0.85f).height(34.dp))
                 }
                 Spacer(Modifier.height(5.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    EmberSlantedTab(if (ui.reversedTrack) "REV: ON" else "REVERSE", selected = ui.reversedTrack, onClick = onToggleReversed, modifier = Modifier.weight(0.85f).height(32.dp))
+                    EmberSlantedTab(if (ui.mirroredTrack) "MIR: ON" else "MIRROR", selected = ui.mirroredTrack, onClick = onToggleMirrored, modifier = Modifier.weight(0.85f).height(32.dp))
                     EmberSlantedTab(ui.settings.weather, selected = ui.settings.weather != "CLEAR", onClick = onCycleWeather, modifier = Modifier.weight(1f).height(32.dp))
                     EmberSlantedTab(ui.settings.timeOfDay, selected = ui.settings.timeOfDay != "SUNSET", onClick = onCycleTimeOfDay, modifier = Modifier.weight(1f).height(32.dp))
                 }
@@ -707,7 +756,7 @@ private fun EmberMenuOverlay(
                 Spacer(Modifier.height(10.dp))
 
                 // Difficulty + Car count or PB / Player order
-                if (ui.mode != EmberMode.TIME && ui.mode != EmberMode.DUEL && ui.mode != EmberMode.OPEN_ROAM) {
+                if (ui.mode != EmberMode.TIME && ui.mode != EmberMode.DUEL && ui.mode != EmberMode.COOP_RELAY && ui.mode != EmberMode.OPEN_ROAM) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -831,6 +880,8 @@ private fun EmberHudOverlay(
     onToggleSound: () -> Unit,
     onCycleCam: () -> Unit,
     onRewind: () -> Unit,
+    onCycleSpectateCar: (Int) -> Unit,
+    onTriggerSabotage: (EmberSabotageKind) -> Boolean,
     onPause: () -> Unit,
     onExitFreeRoamOrReplay: () -> Unit,
     onRecentreTilt: () -> Unit,
@@ -918,7 +969,9 @@ private fun EmberHudOverlay(
                         Text(
                             text = when (ui.mode) {
                                 EmberMode.DUEL -> "P${ui.duelPlayer}"
-                                EmberMode.TIME -> "TIME"
+                                EmberMode.COOP_RELAY -> "LEG ${ui.relayLeg}/2"
+                                EmberMode.SPECTATE_SABOTAGE -> "SPECTATE · CAR ${ui.spectateFocusCarIndex + 1}"
+                                EmberMode.TIME -> if (ui.isTotdRun) "DAILY" else "TIME"
                                 EmberMode.DRIFT -> "${ui.driftScore} PTS"
                                 EmberMode.ELIMINATION -> "${ui.place}/${ui.totalCars} · ${ui.elimCountdownSec ?: 15}s"
                                 EmberMode.POLICE_CHASE -> "BUST ${ui.bustedPct}%"
@@ -1196,7 +1249,38 @@ private fun EmberHudOverlay(
             }
         }
 
-        if (!isReplay) {
+        if (!isReplay && ui.mode == EmberMode.SPECTATE_SABOTAGE) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .background(EmberPalette.Dark.copy(alpha = 0.90f))
+                    .border(1.dp, EmberPalette.Amber.copy(alpha = 0.5f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    EmberSlantedTab("<< PREV CAM", selected = false, onClick = { onCycleSpectateCar(-1) }, modifier = Modifier.height(34.dp))
+                    Text(
+                        if (ui.sabotageCooldownSec > 0) "VOTE READY IN ${ui.sabotageCooldownSec}s" else "SABOTAGE VOTE READY!",
+                        fontFamily = BarlowCondensed,
+                        fontSize = 15.sp,
+                        color = if (ui.sabotageCooldownSec > 0) EmberPalette.CreamSoft else EmberPalette.Amber,
+                    )
+                    EmberSlantedTab("NEXT CAM >>", selected = false, onClick = { onCycleSpectateCar(1) }, modifier = Modifier.height(34.dp))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EmberSabotageKind.entries.forEach { kind ->
+                        EmberSlantedTab(
+                            label = kind.label,
+                            selected = ui.sabotageCooldownSec == 0,
+                            onClick = { onTriggerSabotage(kind) },
+                            modifier = Modifier.weight(1f).height(42.dp),
+                        )
+                    }
+                }
+            }
+        } else if (!isReplay) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1578,7 +1662,9 @@ private fun EmberResultOrHandoffDialog(
         ui.isOnlineSprint -> "TIME SUBMITTED"
         ui.isBusted -> "BUSTED!"
         ui.isEliminated -> "ELIMINATED!"
+        isHandoff && ui.isRelayHandover -> "PIT LANE HANDOVER"
         isHandoff -> "PASS THE PHONE"
+        ui.mode == EmberMode.COOP_RELAY -> "RELAY FINISHED!"
         ui.mode == EmberMode.DUEL -> when {
             diffMs == 0L -> "DEAD HEAT"
             diffMs > 0L -> "PLAYER 1 WINS"
@@ -1589,6 +1675,7 @@ private fun EmberResultOrHandoffDialog(
     }
 
     val timeSummary = when {
+        isHandoff && ui.isRelayHandover -> "LEG 1 COMPLETE · ${EmberEngine.formatLapMillis(ui.clockMillis)}"
         isHandoff -> "PLAYER 1   ${EmberEngine.formatLapMillis(ui.currentFinishMillis)}"
         ui.mode == EmberMode.DUEL -> "P1 ${EmberEngine.formatLapMillis(p1Ms)}   ·   P2 ${EmberEngine.formatLapMillis(p2Ms)}"
         ui.isBusted || ui.isEliminated -> "${ui.remainingMeters} M LEFT"
@@ -1597,9 +1684,11 @@ private fun EmberResultOrHandoffDialog(
 
     val subNote = when {
         ui.isOnlineSprint -> "Uploaded to server · TOP ${ui.topSpeedKmh} KM/H"
+        isHandoff && ui.isRelayHandover -> "Teammate B step to the wheel! Tyres & fuel restored in Pit Bay."
         isHandoff -> "Give the device to Player 2. All held controls have been cleared."
         ui.mode == EmberMode.DUEL -> "SAME TRACK  /  SAME CAR"
-        ui.mode == EmberMode.TIME -> "BEST  ${EmberEngine.formatLapMillis(ui.settings.bestTimesMs.getOrElse(ui.trackIndex) { ui.currentFinishMillis })}"
+        ui.mode == EmberMode.COOP_RELAY -> "Team Co-op Endurance Finish · TOP ${ui.topSpeedKmh} KM/H"
+        ui.mode == EmberMode.TIME -> if (ui.isTotdRun) "TRACK OF THE DAY SUBMITTED · MAX 3 RUNS/DAY" else "BEST  ${EmberEngine.formatLapMillis(ui.settings.bestTimesMs.getOrElse(ui.trackIndex) { ui.currentFinishMillis })}"
         else -> "${listOf("ROOKIE", "SPORT", "PRO")[ui.level]} · ${ui.totalCars} CARS · TOP ${ui.topSpeedKmh} KM/H"
     }
 
@@ -1639,10 +1728,20 @@ private fun EmberResultOrHandoffDialog(
                     color = EmberPalette.Amber,
                     textAlign = TextAlign.Center,
                 )
+                if (ui.sponsorBonusCredits > 0 || ui.rivalBeatNote != null || ui.carScratchAfter > 0) {
+                    Spacer(Modifier.height(4.dp))
+                    val extras = buildList {
+                        if (ui.sponsorBonusCredits > 0) add("Sponsor +${ui.sponsorBonusCredits} CR")
+                        if (ui.rivalBeatNote != null) add(ui.rivalBeatNote)
+                        if (ui.carScratchAfter > 0) add("Body Wear ${100 - ui.carScratchAfter}%")
+                    }.joinToString(" · ")
+                    Text(extras, fontFamily = DmSans, fontSize = 11.sp, color = EmberPalette.CreamSoft, textAlign = TextAlign.Center)
+                }
             }
             Spacer(Modifier.height(18.dp))
             val primaryLabel = when {
                 ui.isOnlineSprint -> "BACK TO ONLINE LOBBY"
+                isHandoff && ui.isRelayHandover -> "START LEG 2 >>"
                 isHandoff -> "START PLAYER 2"
                 ui.mode == EmberMode.DUEL -> "REMATCH"
                 else -> "RACE AGAIN"

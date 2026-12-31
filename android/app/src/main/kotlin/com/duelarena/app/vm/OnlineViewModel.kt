@@ -18,10 +18,12 @@ import com.duelarena.core.ClubDto
 import com.duelarena.core.CosmeticItemDto
 import com.duelarena.core.GameStatus
 import com.duelarena.core.LeaderboardEntryDto
+import com.duelarena.core.LiveryDto
 import com.duelarena.core.OnlineMatchRecordDto
 import com.duelarena.core.OnlineMatchSnapshot
 import com.duelarena.core.PlayerMark
 import com.duelarena.core.ProfileDto
+import com.duelarena.core.TotdStatusDto
 import com.duelarena.core.TournamentDto
 import com.duelarena.core.WsEnvelope
 import kotlinx.coroutines.Job
@@ -57,8 +59,13 @@ data class OnlineUiState(
     val emberTrack: Int = 0,
     val emberCarCount: Int = 4,
     val emberLevel: Int = 1,
+    val emberCoopRelay: Boolean = false,
     val debugServerUrl: String = "",
     val clubs: List<ClubDto> = emptyList(),
+    val totdStatus: TotdStatusDto? = null,
+    val onlineLiveries: List<LiveryDto> = emptyList(),
+    val spectatingRoomCode: String? = null,
+    val lastSabotageEvent: Pair<String, String>? = null, // sabotageKind to byName
     val userId: String? = null,
     val displayName: String = "Player",
     val profile: ProfileDto? = null,
@@ -320,10 +327,73 @@ class OnlineViewModel(
                     emberTrack = if (gameId == "ember") cur.emberTrack else null,
                     emberCarCount = if (gameId == "ember") cur.emberCarCount else null,
                     emberLevel = if (gameId == "ember") cur.emberLevel else null,
+                    coopRelay = if (gameId == "ember") cur.emberCoopRelay else null,
                 ),
             )
         ) {
             _ui.update { it.copy(errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
+        }
+    }
+
+    fun toggleEmberCoopRelay() {
+        _ui.update { it.copy(emberCoopRelay = !it.emberCoopRelay) }
+    }
+
+    fun spectateRoom(roomCode: String) {
+        val clean = roomCode.trim().uppercase()
+        if (clean.length != 6) {
+            _ui.update { it.copy(errorBanner = "Enter a 6-character room code to spectate.") }
+            return
+        }
+        if (!api.sendEnvelope(WsEnvelope(type = "room_spectate", roomCode = clean))) {
+            _ui.update { it.copy(errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
+        } else {
+            _ui.update { it.copy(spectatingRoomCode = clean, errorBanner = null) }
+        }
+    }
+
+    fun leaveSpectate() {
+        _ui.update { it.copy(spectatingRoomCode = null, activeMatch = null) }
+    }
+
+    fun castSabotageVote(matchId: String, kind: String) {
+        if (!api.sendEnvelope(WsEnvelope(type = "sabotage_vote", matchId = matchId, sabotageKind = kind))) {
+            _ui.update { it.copy(errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
+        }
+    }
+
+    fun consumeLastSabotage() {
+        _ui.update { it.copy(lastSabotageEvent = null) }
+    }
+
+    fun submitTotdOnline(finishMillis: Long, carId: String) {
+        val t = token ?: return
+        viewModelScope.launch {
+            when (val res = api.submitTotdTime(t, finishMillis, carId)) {
+                is ApiOutcome.Ok -> _ui.update { it.copy(totdStatus = res.value) }
+                else -> Unit
+            }
+        }
+    }
+
+    fun publishLiveryOnline(liv: LiveryDto) {
+        val t = token ?: return
+        viewModelScope.launch {
+            when (val res = api.publishLivery(t, liv)) {
+                is ApiOutcome.Ok -> {
+                    _ui.update { it.copy(onlineLiveries = listOf(res.value) + it.onlineLiveries) }
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun useLiveryOnline(liveryId: String) {
+        val t = token ?: return
+        viewModelScope.launch {
+            api.useLivery(t, liveryId)
+            val updated = api.fetchLiveries()
+            if (updated is ApiOutcome.Ok) _ui.update { it.copy(onlineLiveries = updated.value) }
         }
     }
 
@@ -491,6 +561,10 @@ class OnlineViewModel(
             }
             val clubRes = api.fetchClubs(t)
             if (clubRes is ApiOutcome.Ok) _ui.update { it.copy(clubs = clubRes.value) }
+            val totdRes = api.fetchTotd(t)
+            if (totdRes is ApiOutcome.Ok) _ui.update { it.copy(totdStatus = totdRes.value) }
+            val livRes = api.fetchLiveries()
+            if (livRes is ApiOutcome.Ok) _ui.update { it.copy(onlineLiveries = livRes.value) }
             val lb = api.fetchLeaderboard(t, gameId)
             if (lb is ApiOutcome.Ok) _ui.update { it.copy(leaderboard = lb.value) }
             val hist = api.fetchOnlineHistory(t)
@@ -699,6 +773,27 @@ class OnlineViewModel(
                 if (snap.state.isTerminal() && savedMatchIds.add(snap.matchId)) {
                     persistOnlineResult(snap)
                     refreshMeta()
+                }
+            }
+            "spectate_joined" -> {
+                val snap = env.snapshot ?: return
+                _ui.update {
+                    it.copy(
+                        activeMatch = snap,
+                        spectatingRoomCode = env.roomCode ?: it.spectatingRoomCode,
+                        infoBanner = "Spectating room ${env.roomCode.orEmpty()} — vote below to sabotage racers!",
+                        errorBanner = null,
+                    )
+                }
+            }
+            "sabotage_trigger" -> {
+                val kind = env.sabotageKind ?: return
+                val by = env.sabotageBy ?: "Spectator"
+                _ui.update {
+                    it.copy(
+                        lastSabotageEvent = kind to by,
+                        infoBanner = "$by triggered sabotage: ${kind.uppercase()}!",
+                    )
                 }
             }
             "error" -> {

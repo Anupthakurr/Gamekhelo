@@ -100,6 +100,7 @@ interface RoomRow {
 interface WsAttachment {
   connId: string;
   userId: string | null;
+  spectateMatchId?: string | null;
 }
 
 interface WsIncoming {
@@ -119,8 +120,10 @@ interface WsIncoming {
   emberTrack?: number;
   emberCarCount?: number;
   emberLevel?: number;
+  coopRelay?: boolean;
   finishMillis?: number;
   topSpeedKmh?: number;
+  sabotageKind?: string;
 }
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -356,7 +359,45 @@ export class DuelArenaCoordinator {
     this.sql.exec(`DELETE FROM reports WHERE reporter_id = ?`, userId);
     this.sql.exec(`DELETE FROM tournament_entries WHERE user_id = ?`, userId);
     this.sql.exec(`DELETE FROM club_members WHERE user_id = ?`, userId);
+    this.sql.exec(`DELETE FROM totd_entries WHERE user_id = ?`, userId);
+    this.sql.exec(`DELETE FROM liveries WHERE creator_user_id = ?`, userId);
+    this.sql.exec(`DELETE FROM livery_uses WHERE user_id = ?`, userId);
     this.sql.exec(`DELETE FROM users WHERE user_id = ?`, userId);
+  }
+
+  private todayUtcDateKey(): string {
+    return new Date(this.now()).toISOString().slice(0, 10);
+  }
+
+  private buildTotdStatus(dateKey: string, userId: string | null) {
+    const mine = userId
+      ? this.sql.exec<{ attempts: number; best_time_ms: number }>(
+          `SELECT attempts, best_time_ms FROM totd_entries WHERE date_key = ? AND user_id = ?`,
+          dateKey, userId,
+        ).toArray()[0]
+      : undefined;
+    const rows = this.sql.exec<{ user_id: string; display_name: string; best_time_ms: number; car_id: string }>(
+      `SELECT t.user_id, u.display_name, t.best_time_ms, t.car_id
+       FROM totd_entries t
+       JOIN users u ON u.user_id = t.user_id
+       WHERE t.date_key = ?
+       ORDER BY t.best_time_ms ASC
+       LIMIT 25`,
+      dateKey,
+    ).toArray();
+    return {
+      dateKey,
+      maxAttempts: 3,
+      myAttempts: mine?.attempts ?? 0,
+      myBestMs: mine?.best_time_ms ?? null,
+      entries: rows.map((r, idx) => ({
+        rank: idx + 1,
+        userId: r.user_id,
+        displayName: r.display_name,
+        bestTimeMs: r.best_time_ms,
+        carId: r.car_id,
+      })),
+    };
   }
 
   private isBlockedEitherWay(a: string, b: string): boolean {
@@ -521,6 +562,39 @@ export class DuelArenaCoordinator {
       return this.jsonResponse(this.buildLobbyStatus());
     }
 
+    if (path === '/api/totd' && request.method === 'GET') {
+      const authed = await this.authenticateRequest(request);
+      return this.jsonResponse(this.buildTotdStatus(this.todayUtcDateKey(), authed?.user_id ?? null));
+    }
+
+    if (path === '/api/liveries' && request.method === 'GET') {
+      const rows = this.sql.exec<{
+        id: string; creator_user_id: string; creator_name: string; title: string;
+        car_id: string; paint_index: number; primary_hex: number; accent_hex: number;
+        decal_id: string; wheel_id: string; body_kit_id: string; plate_tag: string; uses_count: number;
+      }>(
+        `SELECT id, creator_user_id, creator_name, title, car_id, paint_index, primary_hex, accent_hex, decal_id, wheel_id, body_kit_id, plate_tag, uses_count
+         FROM liveries ORDER BY uses_count DESC, created_at_ms DESC LIMIT 30`,
+      ).toArray();
+      return this.jsonResponse(
+        rows.map((l) => ({
+          id: l.id,
+          creatorUserId: l.creator_user_id,
+          creatorName: l.creator_name,
+          title: l.title,
+          carId: l.car_id,
+          paintIndex: l.paint_index,
+          primaryHex: l.primary_hex,
+          accentHex: l.accent_hex,
+          decalId: l.decal_id,
+          wheelId: l.wheel_id,
+          bodyKitId: l.body_kit_id,
+          plateTag: l.plate_tag,
+          usesCount: l.uses_count,
+        })),
+      );
+    }
+
     if (path === '/api/clubs' && request.method === 'GET') {
       const authed = await this.authenticateRequest(request);
       const myClub = authed
@@ -609,6 +683,96 @@ export class DuelArenaCoordinator {
         clubId, user.user_id, this.now(),
       );
       return this.jsonResponse({ ok: true, clubId: club.id, clubName: club.name });
+    }
+
+    if (path === '/api/totd/submit' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { finishMillis?: unknown; carId?: unknown };
+      const finishMs = typeof body.finishMillis === 'number' && Number.isFinite(body.finishMillis)
+        ? Math.round(body.finishMillis)
+        : 0;
+      if (finishMs < 10_000 || finishMs > 600_000) {
+        return this.jsonResponse({ code: 'BAD_TIME', message: 'Invalid daily track finish time.' }, 400);
+      }
+      const carId = typeof body.carId === 'string' && body.carId.length > 0 ? body.carId.slice(0, 32) : 'gt_ember';
+      const dateKey = this.todayUtcDateKey();
+      const existing = this.sql.exec<{ attempts: number; best_time_ms: number }>(
+        `SELECT attempts, best_time_ms FROM totd_entries WHERE date_key = ? AND user_id = ?`,
+        dateKey, user.user_id,
+      ).toArray()[0];
+      if (existing && existing.attempts >= 3) {
+        return this.jsonResponse({ code: 'TOTD_LIMIT_REACHED', message: 'Daily limit of 3 Track of the Day attempts reached.' }, 429);
+      }
+      const now = this.now();
+      if (!existing) {
+        this.sql.exec(
+          `INSERT INTO totd_entries (date_key, user_id, attempts, best_time_ms, car_id, updated_at_ms) VALUES (?, ?, 1, ?, ?, ?)`,
+          dateKey, user.user_id, finishMs, carId, now,
+        );
+        this.creditCoinsOnce(`totd:${dateKey}:${user.user_id}`, user.user_id, 15, 'totd_daily', now);
+      } else {
+        const best = Math.min(existing.best_time_ms, finishMs);
+        this.sql.exec(
+          `UPDATE totd_entries SET attempts = attempts + 1, best_time_ms = ?, car_id = CASE WHEN ? < best_time_ms THEN ? ELSE car_id END, updated_at_ms = ?
+           WHERE date_key = ? AND user_id = ?`,
+          best, finishMs, carId, now, dateKey, user.user_id,
+        );
+      }
+      return this.jsonResponse(this.buildTotdStatus(dateKey, user.user_id));
+    }
+
+    if (path === '/api/liveries' && request.method === 'POST') {
+      if (!this.checkRateLimit(`livery:${user.user_id}`, 5, 60_000)) {
+        return this.jsonResponse({ code: 'RATE_LIMITED', message: 'Slow down sharing liveries.' }, 429);
+      }
+      const countRow = this.sql.exec<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM liveries WHERE creator_user_id = ?`, user.user_id).one();
+      if (countRow.cnt >= 8) {
+        return this.jsonResponse({ code: 'LIVERY_CAP', message: 'Maximum of 8 shared liveries reached.' }, 400);
+      }
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      const rawTitle = typeof body.title === 'string' ? body.title.replace(/[^a-zA-Z0-9 ._-]/g, '').trim() : '';
+      const title = rawTitle.slice(0, 24) || 'Custom Spec';
+      const id = generateShortId('liv');
+      const carId = typeof body.carId === 'string' ? body.carId.slice(0, 32) : 'gt_ember';
+      const paintIndex = typeof body.paintIndex === 'number' ? Math.max(0, Math.min(12, Math.trunc(body.paintIndex))) : 0;
+      const primaryHex = typeof body.primaryHex === 'number' ? Math.trunc(body.primaryHex) : -803300;
+      const accentHex = typeof body.accentHex === 'number' ? Math.trunc(body.accentHex) : -12177;
+      const decalId = typeof body.decalId === 'string' ? body.decalId.slice(0, 16) : 'none';
+      const wheelId = typeof body.wheelId === 'string' ? body.wheelId.slice(0, 16) : 'stock';
+      const bodyKitId = typeof body.bodyKitId === 'string' ? body.bodyKitId.slice(0, 16) : 'stock';
+      const plateTag = typeof body.plateTag === 'string' ? body.plateTag.replace(/[^A-Z0-9-]/g, '').slice(0, 10) : 'DL-01-GT';
+      const now = this.now();
+      this.sql.exec(
+        `INSERT INTO liveries (id, creator_user_id, creator_name, title, car_id, paint_index, primary_hex, accent_hex, decal_id, wheel_id, body_kit_id, plate_tag, uses_count, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+        id, user.user_id, user.display_name, title, carId, paintIndex, primaryHex, accentHex, decalId, wheelId, bodyKitId, plateTag, now,
+      );
+      return this.jsonResponse({
+        id, creatorUserId: user.user_id, creatorName: user.display_name, title,
+        carId, paintIndex, primaryHex, accentHex, decalId, wheelId, bodyKitId, plateTag, usesCount: 0,
+      }, 201);
+    }
+
+    const liveryUseMatch = path.match(/^\/api\/liveries\/([a-zA-Z0-9_-]+)\/use$/);
+    if (liveryUseMatch && request.method === 'POST') {
+      const livId = liveryUseMatch[1];
+      const liv = this.sql.exec<{ id: string; creator_user_id: string }>(
+        `SELECT id, creator_user_id FROM liveries WHERE id = ?`,
+        livId,
+      ).toArray()[0];
+      if (!liv) return this.jsonResponse({ code: 'LIVERY_NOT_FOUND', message: 'Livery not found.' }, 404);
+      const alreadyUsed = this.sql.exec<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM livery_uses WHERE livery_id = ? AND user_id = ?`,
+        livId, user.user_id,
+      ).one().cnt > 0;
+      const now = this.now();
+      if (!alreadyUsed) {
+        this.sql.exec(`INSERT INTO livery_uses (livery_id, user_id, used_at_ms) VALUES (?, ?, ?)`, livId, user.user_id, now);
+        this.sql.exec(`UPDATE liveries SET uses_count = uses_count + 1 WHERE id = ?`, livId);
+        if (liv.creator_user_id !== user.user_id) {
+          this.creditCoinsOnce(`livuse:${livId}:${user.user_id}`, liv.creator_user_id, 25, 'livery_creator_royalty', now);
+        }
+      }
+      return this.jsonResponse({ ok: true, id: livId });
     }
 
     if (path === '/api/auth/logout' && request.method === 'POST') {
@@ -874,10 +1038,17 @@ export class DuelArenaCoordinator {
           track: msg.emberTrack,
           carCount: msg.emberCarCount,
           level: msg.emberLevel,
+          coopRelay: msg.coopRelay,
         });
         break;
       case 'room_join':
         this.handleRoomJoin(user, ws, typeof msg.roomCode === 'string' ? msg.roomCode : '', msg.gameId, msg.rulesVersion);
+        break;
+      case 'room_spectate':
+        this.handleRoomSpectate(user, ws, typeof msg.roomCode === 'string' ? msg.roomCode : '');
+        break;
+      case 'sabotage_vote':
+        this.handleSabotageVote(user, ws, typeof msg.matchId === 'string' ? msg.matchId : '', typeof msg.sabotageKind === 'string' ? msg.sabotageKind : 'rain');
         break;
       case 'room_ready':
         this.handleRoomReady(user, ws, typeof msg.roomCode === 'string' ? msg.roomCode : '', Boolean(msg.ready));
@@ -1203,7 +1374,7 @@ export class DuelArenaCoordinator {
     ws: WebSocket,
     rawGameId?: unknown,
     rawRulesVersion?: unknown,
-    emberOpts?: { track?: unknown; carCount?: unknown; level?: unknown },
+    emberOpts?: { track?: unknown; carCount?: unknown; level?: unknown; coopRelay?: unknown },
   ): void {
     const sel = this.resolveGameSelection(rawGameId, rawRulesVersion);
     if (!sel.ok) {
@@ -1231,7 +1402,8 @@ export class DuelArenaCoordinator {
     const cleanTrack = typeof emberOpts?.track === 'number' ? Math.max(0, Math.min(4, Math.trunc(emberOpts.track))) : 0;
     const cleanCars = typeof emberOpts?.carCount === 'number' ? Math.max(2, Math.min(6, Math.trunc(emberOpts.carCount))) : 4;
     const cleanLevel = typeof emberOpts?.level === 'number' ? Math.max(0, Math.min(2, Math.trunc(emberOpts.level))) : 1;
-    const optsJson = sel.gameId === 'ember' ? JSON.stringify({ track: cleanTrack, carCount: cleanCars, level: cleanLevel }) : null;
+    const coopRelay = Boolean(emberOpts?.coopRelay);
+    const optsJson = sel.gameId === 'ember' ? JSON.stringify({ track: cleanTrack, carCount: cleanCars, level: cleanLevel, coopRelay }) : null;
     const expires = this.now() + ROOM_TTL_MS;
     this.sql.exec(
       `INSERT INTO rooms (room_code, host_id, guest_id, game_id, rules_version, options_json, host_ready, guest_ready, active_match_id, expires_at_ms)
@@ -1301,10 +1473,10 @@ export class DuelArenaCoordinator {
     const updated = this.sql.exec<RoomRow>(`SELECT * FROM rooms WHERE room_code = ?`, code).one();
     if (updated.guest_id && updated.host_ready === 1 && updated.guest_ready === 1 && !updated.active_match_id) {
       const gameId: OnlineGameId = isOnlineGameId(updated.game_id) ? updated.game_id : 'grid';
-      let emberOpts: { track?: number; carCount?: number; level?: number } | undefined;
+      let emberOpts: { track?: number; carCount?: number; level?: number; coopRelay?: boolean } | undefined;
       if (updated.options_json) {
         try {
-          emberOpts = JSON.parse(updated.options_json) as { track?: number; carCount?: number; level?: number };
+          emberOpts = JSON.parse(updated.options_json) as { track?: number; carCount?: number; level?: number; coopRelay?: boolean };
         } catch {
           emberOpts = undefined;
         }
@@ -1330,6 +1502,48 @@ export class DuelArenaCoordinator {
     }
   }
 
+  private handleRoomSpectate(user: UserRow, ws: WebSocket, rawCode: string): void {
+    const code = rawCode.trim().toUpperCase();
+    const room = this.sql.exec<RoomRow>(`SELECT * FROM rooms WHERE room_code = ?`, code).toArray()[0];
+    if (!room || !room.active_match_id || room.expires_at_ms < this.now()) {
+      this.sendWs(ws, { type: 'error', code: 'ROOM_NOT_ACTIVE', message: 'Active match not found for that room code.' });
+      return;
+    }
+    const match = this.sql.exec<MatchRow>(`SELECT * FROM matches WHERE match_id = ?`, room.active_match_id).toArray()[0];
+    if (!match) return;
+    const prev = (ws.deserializeAttachment() as WsAttachment | null) ?? { connId: generateShortId('c'), userId: user.user_id };
+    ws.serializeAttachment({ ...prev, spectateMatchId: match.match_id });
+    this.sendWs(ws, {
+      type: 'spectate_joined',
+      roomCode: code,
+      matchId: match.match_id,
+      snapshot: this.buildSnapshot(match, match.p1_id),
+    });
+  }
+
+  private handleSabotageVote(user: UserRow, ws: WebSocket, matchId: string, rawKind: string): void {
+    const kind = ['rain', 'oil', 'barrier', 'wind'].includes(rawKind) ? rawKind : 'rain';
+    if (!this.checkRateLimit(`sabotage:${user.user_id}`, 1, 5_000)) {
+      this.sendWs(ws, { type: 'error', code: 'RATE_LIMITED', message: 'Sabotage cooldown active (5s).' });
+      return;
+    }
+    const match = this.sql.exec<MatchRow>(`SELECT * FROM matches WHERE match_id = ?`, matchId).toArray()[0];
+    if (!match || match.status !== 'IN_PROGRESS') return;
+    const payload = {
+      type: 'sabotage_trigger',
+      matchId,
+      sabotageKind: kind,
+      sabotageBy: user.display_name,
+    };
+    for (const sock of this.ctx.getWebSockets()) {
+      const att = sock.deserializeAttachment() as WsAttachment | null;
+      if (!att?.userId) continue;
+      if (att.userId === match.p1_id || att.userId === match.p2_id || att.spectateMatchId === matchId) {
+        this.sendWs(sock, payload);
+      }
+    }
+  }
+
   private createMatch(
     mode: string,
     gameId: OnlineGameId,
@@ -1337,7 +1551,7 @@ export class DuelArenaCoordinator {
     p1Id: string,
     p2Id: string,
     firstSeatOverride?: number,
-    emberOpts?: { track?: number; carCount?: number; level?: number },
+    emberOpts?: { track?: number; carCount?: number; level?: number; coopRelay?: boolean },
   ): string {
     const matchId = generateShortId('m');
     const now = this.now();
@@ -1345,7 +1559,7 @@ export class DuelArenaCoordinator {
     // Chess opens on seat 0 (light pieces); alternate starter on rematches across board games
     const firstSeat = gameId === 'chess' || gameId === 'ember' ? 0 : (firstSeatOverride ?? (now & 1));
     const state = gameId === 'ember'
-      ? createEmberOnlineState(emberOpts?.track ?? 0, emberOpts?.carCount ?? 4, emberOpts?.level ?? 1)
+      ? createEmberOnlineState(emberOpts?.track ?? 0, emberOpts?.carCount ?? 4, emberOpts?.level ?? 1, emberOpts?.coopRelay ?? false)
       : (() => {
           const s = createArenaGame(gameId);
           s.turn = firstSeat;
@@ -1998,7 +2212,7 @@ export class DuelArenaCoordinator {
     const snapshot = this.buildSnapshot(match, userId, rolledDie);
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as WsAttachment | null;
-      if (att?.userId === userId) {
+      if (att?.userId === userId || att?.spectateMatchId === match.match_id) {
         this.sendWs(ws, { type: 'match_state', snapshot, duplicate });
       }
     }

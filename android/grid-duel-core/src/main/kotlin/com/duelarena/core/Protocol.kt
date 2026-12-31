@@ -119,10 +119,46 @@ data class LobbyStatusDto(
 )
 
 @Serializable
+data class TotdEntryDto(
+    val rank: Int,
+    val userId: String,
+    val displayName: String,
+    val bestTimeMs: Long,
+    val carId: String = "gt_ember",
+)
+
+@Serializable
+data class TotdStatusDto(
+    val dateKey: String,
+    val maxAttempts: Int = 3,
+    val myAttempts: Int = 0,
+    val myBestMs: Long? = null,
+    val entries: List<TotdEntryDto> = emptyList(),
+)
+
+@Serializable
+data class LiveryDto(
+    val id: String,
+    val creatorUserId: String,
+    val creatorName: String,
+    val title: String,
+    val carId: String = "gt_ember",
+    val paintIndex: Int = 0,
+    val primaryHex: Int = 0xFFF33E1E.toInt(),
+    val accentHex: Int = 0xFFFFD06F.toInt(),
+    val decalId: String = "none",
+    val wheelId: String = "stock",
+    val bodyKitId: String = "stock",
+    val plateTag: String = "DL-01-GT",
+    val usesCount: Int = 0,
+)
+
+@Serializable
 data class EmberOnlineStateDto(
     val track: Int = 0,
     val carCount: Int = 4,
     val level: Int = 1,
+    val coopRelay: Boolean = false,
     val p1FinishMs: Long? = null,
     val p2FinishMs: Long? = null,
     val p1TopKmh: Int = 0,
@@ -195,8 +231,14 @@ data class WsEnvelope(
     val emberTrack: Int? = null,
     val emberCarCount: Int? = null,
     val emberLevel: Int? = null,
+    val coopRelay: Boolean? = null,
     val finishMillis: Long? = null,
     val topSpeedKmh: Int? = null,
+    val relayLeg: Int? = null,
+    val sabotageKind: String? = null,
+    val sabotageBy: String? = null,
+    val sabotageVotes: Int? = null,
+    val spectatorsCount: Int? = null,
     val waitingByGame: Map<String, Int>? = null,
     val onlinePlayers: Int? = null,
 )

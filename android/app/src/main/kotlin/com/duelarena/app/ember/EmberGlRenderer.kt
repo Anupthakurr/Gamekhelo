@@ -73,6 +73,8 @@ data class EmberRenderCarPose(
     val decalId: String = "none",
     val bodyKitId: String = "stock",
     val wheelId: String = "stock",
+    val scratchPct: Int = 0,
+    val rivalHeat: Int = 0,
 )
 
 data class EmberRenderFrame(
@@ -80,15 +82,18 @@ data class EmberRenderFrame(
     val track: EmberTrack = EmberEngine.tracks[0],
     val road: List<RoadNode>,
     val features: List<EmberRoadFeature> = emptyList(),
+    val dynamicFeatures: List<EmberRoadFeature> = emptyList(),
     val trackLen: Int,
     val timeSec: Double,
     val cars: List<EmberRenderCarPose>,
+    val focusCarIndex: Int = 0,
     val ghostCar: EmberRenderCarPose?,
     val isMenuPreview: Boolean,
     val isPortrait: Boolean,
     val farCamera: Boolean,
     val cameraMode: EmberCameraMode = EmberCameraMode.CLOSE,
     val weather: EmberWeather = EmberWeather.CLEAR,
+    val sabotageRainActive: Boolean = false,
     val timeOfDay: EmberTimeOfDay = EmberTimeOfDay.SUNSET,
     val colorBlindMode: EmberColorBlindMode = EmberColorBlindMode.OFF,
     val isSplitScreen: Boolean = false,
@@ -98,6 +103,8 @@ data class EmberRenderFrame(
     val reducedMotion: Boolean,
     val lowDetail: Boolean,
     val hazardsEnabled: Boolean = false,
+    val reversed: Boolean = false,
+    val mirrored: Boolean = false,
 )
 
 data class EmberPerfSnapshot(
@@ -198,6 +205,14 @@ class EmberGlRenderer(
     private var flameVboId = 0
     private var flameVertexCount = 0
     private var skyQuadVboId = 0
+    private var scratchVboId = 0
+    private var scratchVertexCount = 0
+    private var rivalMarkerVboId = 0
+    private var rivalMarkerVertexCount = 0
+    private var dynBarrierVboId = 0
+    private var dynBarrierVertexCount = 0
+    private var dynSlickVboId = 0
+    private var dynSlickVertexCount = 0
 
     // Reusable zero-GC matrices & buffers
     private val projMatrix = FloatArray(16)
@@ -300,7 +315,7 @@ class EmberGlRenderer(
         val frame = frameRef.get() ?: return
         if (worldProgram == 0) return
 
-        val desiredKey = "${frame.trackId}_${frame.track.name}_${frame.track.len}_${frame.track.a}_${frame.hazardsEnabled}_${frame.features.size}"
+        val desiredKey = "${frame.trackId}_${frame.track.name}_${frame.track.len}_${frame.track.a}_${frame.hazardsEnabled}_${frame.features.size}_${frame.reversed}_${frame.mirrored}"
         if (uploadedTrackKey != desiredKey) {
             uploadTrackVbos(frame.track, frame.road, frame.features)
             uploadedTrackKey = desiredKey
@@ -308,8 +323,9 @@ class EmberGlRenderer(
 
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
-        val player1 = frame.cars.firstOrNull() ?: return
+        val focusCar = frame.cars.getOrNull(frame.focusCarIndex) ?: frame.cars.firstOrNull() ?: return
         if (frame.isSplitScreen && frame.cars.size >= 2) {
+            val player1 = frame.cars[0]
             val player2 = frame.cars[1]
             val landscapeSplit = viewportW > viewportH
             GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
@@ -328,7 +344,7 @@ class EmberGlRenderer(
             GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
             GLES30.glViewport(0, 0, viewportW, viewportH)
         } else {
-            renderViewport(frame, player1, 0, 0, viewportW, viewportH, forceHideFocusCar = false)
+            renderViewport(frame, focusCar, 0, 0, viewportW, viewportH, forceHideFocusCar = false)
         }
     }
 
@@ -405,7 +421,7 @@ class EmberGlRenderer(
         Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, lookEngineX.toFloat(), lookY, (-lookEngineZ).toFloat(), 0f, 1f, 0f)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
-        val isStormRain = frame.weather == EmberWeather.RAIN || (frame.weather == EmberWeather.DYNAMIC && ((s / 550.0).toInt() % 2 == 1))
+        val isStormRain = frame.sabotageRainActive || frame.weather == EmberWeather.RAIN || (frame.weather == EmberWeather.DYNAMIC && ((s / 550.0).toInt() % 2 == 1))
         val isFog = frame.weather == EmberWeather.FOG || isStormRain
         val skyTintR: Float
         val skyTintG: Float
@@ -499,10 +515,15 @@ class EmberGlRenderer(
             }
         }
 
-        // 4. Cars & Night Headlight Cones & Non-Colliding Personal Ghost
+        // 4. Dynamic Sabotage Obstacles + Cars & Night Headlight Cones & Non-Colliding Personal Ghost
         val hideFocusMesh = forceHideFocusCar || camMode == EmberCameraMode.HOOD || camMode == EmberCameraMode.BUMPER
         val lightsNeeded = frame.timeOfDay != EmberTimeOfDay.SUNSET || (track.hasTunnels && ((s.toInt() / 140) % 7 == 3))
         GLES30.glUseProgram(worldProgram)
+        for (dyn in frame.dynamicFeatures) {
+            if (dyn.s - s in -6.0..240.0) {
+                drawDynamicFeature3D(dyn, frame.road)
+            }
+        }
         for (car in frame.cars) {
             if (car.index == focusCar.index && hideFocusMesh && !frame.isPhotoMode) continue
             if (car.s - s in -6.0..260.0) {
@@ -619,6 +640,18 @@ class EmberGlRenderer(
         }
         bindWorldBuffer(cachedVbo)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, cachedCount)
+
+        // Car Wear Scratches overlay when car accumulates collision wear (stays until Restored!)
+        if (car.scratchPct >= 15 && !car.isGhost && scratchVboId != 0) {
+            bindWorldBuffer(scratchVboId)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, scratchVertexCount)
+        }
+
+        // Heated Rival / Nemesis crimson beacon prism hovering above angry AI opponents
+        if (car.rivalHeat >= 50 && !car.isGhost && !car.isPolice && rivalMarkerVboId != 0) {
+            bindWorldBuffer(rivalMarkerVboId)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, rivalMarkerVertexCount)
+        }
 
         // Flashing Police Siren Lightbar (Alternating Red/Blue!)
         if (car.isPolice && !car.isGhost) {
@@ -1094,6 +1127,72 @@ class EmberGlRenderer(
             -1f, -1f, 0f, 1f,
         )
         uploadFloatBuffer(skyQuadVboId, floatArrayToBuffer(skyData))
+
+        // Car Wear Scratch streaks (primer grey/white scuff marks on doors & hood)
+        val wearIds = IntArray(4)
+        GLES30.glGenBuffers(4, wearIds, 0)
+        scratchVboId = wearIds[0]
+        val scratchMesh = WorldMeshBuilder(initialFloats = 192, negateZ = true).apply {
+            val scCol = 0xFFD0C9BD.toInt()
+            quad(floatArrayOf(-0.62f, 0.90f, 0.52f), floatArrayOf(-0.34f, 0.90f, 0.52f), floatArrayOf(-0.42f, 0.85f, 1.55f), floatArrayOf(-0.56f, 0.85f, 1.55f), scCol)
+            quad(floatArrayOf(0.99f, 0.55f, -0.8f), floatArrayOf(1.01f, 0.63f, -0.8f), floatArrayOf(1.01f, 0.72f, 1.1f), floatArrayOf(0.99f, 0.62f, 1.1f), scCol)
+            quad(floatArrayOf(-1.01f, 0.63f, -0.9f), floatArrayOf(-0.99f, 0.55f, -0.9f), floatArrayOf(-0.99f, 0.61f, 0.9f), floatArrayOf(-1.01f, 0.71f, 0.9f), scCol)
+        }
+        scratchVertexCount = scratchMesh.vertexCount
+        uploadFloatBuffer(scratchVboId, scratchMesh.toFloatBuffer())
+
+        // Rival Heated/Nemesis Floating Chevron Diamond
+        rivalMarkerVboId = wearIds[1]
+        val rivalMesh = WorldMeshBuilder(initialFloats = 128, negateZ = true).apply {
+            addBox(this, -0.22f, 0.22f, 1.98f, 2.35f, -0.18f, 0.18f, 0xFFED421F.toInt())
+            addBox(this, -0.12f, 0.12f, 2.35f, 2.52f, -0.12f, 0.12f, 0xFFFFD06F.toInt())
+        }
+        rivalMarkerVertexCount = rivalMesh.vertexCount
+        uploadFloatBuffer(rivalMarkerVboId, rivalMesh.toFloatBuffer())
+
+        // Dynamic Sabotage Obstacle Meshes (placed mid-race by Spectators)
+        dynBarrierVboId = wearIds[2]
+        val dynBarMesh = WorldMeshBuilder(initialFloats = 128, negateZ = true).apply {
+            addBox(this, -1.05f, 1.05f, 0.0f, 0.92f, -0.9f, 0.9f, 0xFFD93018.toInt())
+            addBox(this, -0.78f, 0.78f, 0.35f, 0.68f, -0.93f, 0.93f, 0xFFFFF1D4.toInt())
+            addBox(this, -0.24f, 0.24f, 0.92f, 1.18f, -0.24f, 0.24f, 0xFFFFC845.toInt())
+        }
+        dynBarrierVertexCount = dynBarMesh.vertexCount
+        uploadFloatBuffer(dynBarrierVboId, dynBarMesh.toFloatBuffer())
+
+        dynSlickVboId = wearIds[3]
+        val dynSlickMesh = WorldMeshBuilder(initialFloats = 128, negateZ = true).apply {
+            quad(floatArrayOf(-2.15f, 0.032f, -7.0f), floatArrayOf(2.15f, 0.032f, -7.0f), floatArrayOf(2.15f, 0.032f, 7.0f), floatArrayOf(-2.15f, 0.032f, 7.0f), 0xDD1A3E59.toInt())
+            quad(floatArrayOf(-1.2f, 0.036f, -5.0f), floatArrayOf(1.2f, 0.036f, -5.0f), floatArrayOf(1.2f, 0.036f, 5.0f), floatArrayOf(-1.2f, 0.036f, 5.0f), 0xDD285F7D.toInt())
+        }
+        dynSlickVertexCount = dynSlickMesh.vertexCount
+        uploadFloatBuffer(dynSlickVboId, dynSlickMesh.toFloatBuffer())
+    }
+
+    private fun drawDynamicFeature3D(feat: EmberRoadFeature, road: List<RoadNode>) {
+        val sample = EmberEngine.at(road, feat.s)
+        val wx = (sample.x + feat.x * cos(sample.a)).toFloat()
+        val wz = -(sample.z - feat.x * sin(sample.a)).toFloat()
+        val wy = sample.y.toFloat()
+        val yawDeg = -(sample.a * 180.0 / PI).toFloat()
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, wx, wy, wz)
+        Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+        GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, mvpMatrix, 0)
+        GLES30.glUniformMatrix4fv(wModelLoc, 1, false, modelMatrix, 0)
+        GLES30.glUniform1f(wAlphaLoc, 1.0f)
+        when (feat.kind) {
+            EmberFeatureKind.CHICANE_BARRIER -> if (dynBarrierVboId != 0) {
+                bindWorldBuffer(dynBarrierVboId)
+                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, dynBarrierVertexCount)
+            }
+            EmberFeatureKind.WET_SLICK -> if (dynSlickVboId != 0) {
+                bindWorldBuffer(dynSlickVboId)
+                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, dynSlickVertexCount)
+            }
+            else -> Unit
+        }
     }
 
     private fun buildCarBodyMesh(

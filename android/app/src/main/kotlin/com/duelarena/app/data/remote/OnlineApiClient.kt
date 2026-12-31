@@ -6,9 +6,11 @@ import com.duelarena.core.CosmeticItemDto
 import com.duelarena.core.DeletionCodeResponse
 import com.duelarena.core.GuestAuthResponse
 import com.duelarena.core.LeaderboardEntryDto
+import com.duelarena.core.LiveryDto
 import com.duelarena.core.LobbyStatusDto
 import com.duelarena.core.OnlineMatchRecordDto
 import com.duelarena.core.ProfileDto
+import com.duelarena.core.TotdStatusDto
 import com.duelarena.core.TournamentDto
 import com.duelarena.core.WsEnvelope
 import kotlinx.coroutines.Dispatchers
@@ -150,6 +152,54 @@ class OnlineApiClient(
     suspend fun joinClub(token: String, clubId: String): ApiOutcome<Unit> {
         if (!isConfigured) return ApiOutcome.Unavailable()
         return executeJson("POST", "/api/clubs/$clubId/join", "{}", token) { Unit }
+    }
+
+    suspend fun fetchTotd(token: String?): ApiOutcome<TotdStatusDto> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("GET", "/api/totd", null, token) {
+            json.decodeFromString<TotdStatusDto>(it)
+        }
+    }
+
+    suspend fun submitTotdTime(token: String, finishMillis: Long, carId: String): ApiOutcome<TotdStatusDto> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        val body = buildJsonObject {
+            put("finishMillis", finishMillis)
+            put("carId", carId)
+        }.toString()
+        return executeJson("POST", "/api/totd/submit", body, token) {
+            json.decodeFromString<TotdStatusDto>(it)
+        }
+    }
+
+    suspend fun fetchLiveries(): ApiOutcome<List<LiveryDto>> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("GET", "/api/liveries", null, null) {
+            json.decodeFromString<List<LiveryDto>>(it)
+        }
+    }
+
+    suspend fun publishLivery(token: String, liv: LiveryDto): ApiOutcome<LiveryDto> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        val body = buildJsonObject {
+            put("title", liv.title)
+            put("carId", liv.carId)
+            put("paintIndex", liv.paintIndex)
+            put("primaryHex", liv.primaryHex)
+            put("accentHex", liv.accentHex)
+            put("decalId", liv.decalId)
+            put("wheelId", liv.wheelId)
+            put("bodyKitId", liv.bodyKitId)
+            put("plateTag", liv.plateTag)
+        }.toString()
+        return executeJson("POST", "/api/liveries", body, token) {
+            json.decodeFromString<LiveryDto>(it)
+        }
+    }
+
+    suspend fun useLivery(token: String, liveryId: String): ApiOutcome<Unit> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("POST", "/api/liveries/$liveryId/use", "{}", token) { Unit }
     }
 
     suspend fun fetchOnlineHistory(token: String): ApiOutcome<List<OnlineMatchRecordDto>> {

@@ -124,12 +124,23 @@ class MainActivity : ComponentActivity() {
                                         val emberVm: EmberRaceViewModel = viewModel(
                                             factory = EmberRaceViewModel.Factory(applicationContext, container.emberStorage),
                                         )
+                                        LaunchedEffect(Unit) {
+                                            if (onlineVm.ui.value.isConfigured) {
+                                                onlineVm.initializeIfConfigured()
+                                                onlineVm.refreshMeta()
+                                            }
+                                        }
                                         EmberPassHost(
                                             vm = emberVm,
                                             globalHapticsEnabled = settings.hapticsEnabled,
                                             globalReducedMotion = settings.reducedMotion,
                                             orientationMode = settings.orientationMode,
                                             onCycleOrientation = ::cycleOrientationMode,
+                                            onlineTotdStatus = onlineUi.totdStatus,
+                                            onlineLiveries = onlineUi.onlineLiveries,
+                                            onSubmitTotdOnline = onlineVm::submitTotdOnline,
+                                            onPublishOnlineLivery = onlineVm::publishLiveryOnline,
+                                            onUseOnlineLivery = onlineVm::useLiveryOnline,
                                             onExitToArena = { navController.popBackStack() },
                                         )
                                     }
@@ -139,14 +150,22 @@ class MainActivity : ComponentActivity() {
                                         val track = entry.arguments?.getString("track")?.toIntOrNull() ?: 0
                                         val carCount = entry.arguments?.getString("carCount")?.toIntOrNull() ?: 4
                                         val level = entry.arguments?.getString("level")?.toIntOrNull() ?: 1
+                                        val isRelayRoom = onlineUi.activeMatch?.emberState?.coopRelay == true
                                         val emberVm: EmberRaceViewModel = viewModel(
                                             factory = EmberRaceViewModel.Factory(applicationContext, container.emberStorage),
                                         )
                                         LaunchedEffect(matchId) {
                                             if (matchId.isNotEmpty()) {
-                                                emberVm.startOnlineSprint(track, carCount, level) { finishMs, topKmh ->
+                                                emberVm.startOnlineSprint(track, carCount, level, coopRelay = isRelayRoom) { finishMs, topKmh ->
                                                     onlineVm.submitEmberFinish(matchId, finishMs, topKmh)
                                                 }
+                                            }
+                                        }
+                                        val sabEv = onlineUi.lastSabotageEvent
+                                        LaunchedEffect(sabEv) {
+                                            if (sabEv != null) {
+                                                emberVm.applyRemoteSabotage(sabEv.first, sabEv.second)
+                                                onlineVm.consumeLastSabotage()
                                             }
                                         }
                                         EmberPassHost(
@@ -155,6 +174,8 @@ class MainActivity : ComponentActivity() {
                                             globalReducedMotion = settings.reducedMotion,
                                             orientationMode = settings.orientationMode,
                                             onCycleOrientation = ::cycleOrientationMode,
+                                            onlineTotdStatus = onlineUi.totdStatus,
+                                            onlineLiveries = onlineUi.onlineLiveries,
                                             onExitToArena = { navController.popBackStack() },
                                         )
                                     }
@@ -265,8 +286,12 @@ class MainActivity : ComponentActivity() {
                                             onQueueQuick = { onlineVm.startQueue("QUICK") },
                                             onQueueRanked = { onlineVm.startQueue("RANKED") },
                                             onCancelQueue = onlineVm::cancelQueue,
+                                            onToggleEmberCoopRelay = onlineVm::toggleEmberCoopRelay,
                                             onCreateRoom = onlineVm::createPrivateRoom,
                                             onJoinRoom = onlineVm::joinPrivateRoom,
+                                            onSpectateRoom = onlineVm::spectateRoom,
+                                            onCastSabotage = onlineVm::castSabotageVote,
+                                            onLeaveSpectate = onlineVm::leaveSpectate,
                                             onSetRoomReady = onlineVm::setRoomReady,
                                             onLeaveRoom = onlineVm::leaveRoom,
                                             onOnlineMove = onlineVm::submitOnlineMove,

@@ -196,4 +196,180 @@ object EmberWorldCatalog {
         "4x4 LADAKH RALLY" to "Khardung Off-Road · Thar Roxx & SUVs +50% Bonus",
         "MIDNIGHT INTERCEPT" to "Night Police Chase · Survive & Earn Gold Suit",
     )
+
+    val mechanics: List<EmberMechanicSpec> = listOf(
+        EmberMechanicSpec("mech_pit", "Aarav Verma", "Pit Crew Chief", "40% faster Relay handovers & pit servicing; halves tyre wear.", 450),
+        EmberMechanicSpec("mech_turbo", "Kiran Rao", "Turbo Engineer", "+3% Nitro capacity & +2.5% launch acceleration across all cars.", 600),
+        EmberMechanicSpec("mech_aero", "Devika Nair", "Aero Strategist", "+2.5% Top Speed & +4% cornering grip on technical ghats.", 650),
+        EmberMechanicSpec("mech_restorer", "Raju Mistri", "Body & Paint", "50% off Car Scratch Restoration & 35% less collision body wear.", 350),
+    )
+
+    val sponsors: List<EmberSponsorSpec> = listOf(
+        EmberSponsorSpec("sp_apex", "Apex Tyres India", "Finish Top 2 in Quick Race, Career, or Reverse/Mirrored", 140),
+        EmberSponsorSpec("sp_monsoon", "Monsoon Energy", "Finish cleanly or score 500+ Drift points", 160),
+        EmberSponsorSpec("sp_khardung", "Khardung 4x4 Gear", "Win Off-Road, Drag, Elimination, or Co-op Relay", 220),
+        EmberSponsorSpec("sp_blitz", "Blitz Turbo Labs", "Beat a Track Best or defeat a Heated Rival / Nemesis", 260),
+    )
+
+    val aiRivals: List<EmberRivalDriver> = listOf(
+        EmberRivalDriver("rv_kenji", "Kenji Sato", "skyline_r34"),
+        EmberRivalDriver("rv_rohan", "Rohan \"Apex\"", "ferrari_corsa"),
+        EmberRivalDriver("rv_meera", "Meera GT", "porsche_gt3"),
+        EmberRivalDriver("rv_vikram", "Vikram 4x4", "thar_roxx"),
+        EmberRivalDriver("rv_zara", "Zara V12", "lambo_toro"),
+        EmberRivalDriver("rv_kabir", "Kabir LT", "mclaren_apex"),
+    )
+
+    val communityLiveries: List<LiveryDto> = listOf(
+        LiveryDto(
+            id = "liv_fox_crimson",
+            creatorUserId = "curated_1",
+            creatorName = "SwiftFox",
+            title = "Vermilion Fox Spec",
+            carId = "ferrari_corsa",
+            paintIndex = 1,
+            primaryHex = 0xFFE01B14.toInt(),
+            accentHex = 0xFFFFD06F.toInt(),
+            decalId = "stripes",
+            wheelId = "gold",
+            bodyKitId = "gt",
+            plateTag = "FOX-01",
+            usesCount = 42,
+        ),
+        LiveryDto(
+            id = "liv_ladakh_khaki",
+            creatorUserId = "curated_2",
+            creatorName = "GhatMaster",
+            title = "Ladakh Baja Trail",
+            carId = "thar_roxx",
+            paintIndex = 7,
+            primaryHex = 0xFFEAA02B.toInt(),
+            accentHex = 0xFF1D1A16.toInt(),
+            decalId = "tri",
+            wheelId = "carbon",
+            bodyKitId = "wide",
+            plateTag = "LADAKH",
+            usesCount = 31,
+        ),
+        LiveryDto(
+            id = "liv_raven_stealth",
+            creatorUserId = "curated_3",
+            creatorName = "RavenNight",
+            title = "Midnight Raven Carbon",
+            carId = "porsche_gt3",
+            paintIndex = 6,
+            primaryHex = 0xFF23272F.toInt(),
+            accentHex = 0xFFED421F.toInt(),
+            decalId = "side",
+            wheelId = "chrome",
+            bodyKitId = "gt",
+            plateTag = "RAVN-99",
+            usesCount = 28,
+        ),
+    )
 }
+
+enum class EmberSabotageKind(val id: String, val label: String, val shortHint: String) {
+    RAIN_STORM("rain", "MONSOON RAIN", "Slick asphalt & mist for 8s"),
+    OIL_SLICK("oil", "DROP OIL SLICK", "Places slick oil ahead of leader"),
+    DROP_BARRIER("barrier", "DROP BARRIER", "Drops chicane cone ahead of leader"),
+    CROSSWIND_GUST("wind", "GALE CROSSWIND", "Pushes cars off apex for 5s"),
+}
+
+enum class EmberRivalTier(val label: String) {
+    NEUTRAL("NEUTRAL"),
+    COMPETITOR("COMPETITOR"),
+    HEATED("HEATED RIVAL"),
+    NEMESIS("NEMESIS"),
+}
+
+@Serializable
+data class EmberRivalDriver(
+    val id: String,
+    val name: String,
+    val defaultCarId: String,
+)
+
+@Serializable
+data class EmberRivalRecord(
+    val rivalId: String,
+    val rivalName: String,
+    val carId: String,
+    val bumpsByPlayer: Int = 0,
+    val timesPlayerBeatRival: Int = 0,
+    val timesRivalBeatPlayer: Int = 0,
+    val heat: Int = 0, // 0..100
+) {
+    fun tier(): EmberRivalTier = when {
+        heat >= 75 -> EmberRivalTier.NEMESIS
+        heat >= 50 -> EmberRivalTier.HEATED
+        heat >= 25 -> EmberRivalTier.COMPETITOR
+        else -> EmberRivalTier.NEUTRAL
+    }
+}
+
+data class EmberMechanicSpec(
+    val id: String,
+    val name: String,
+    val role: String,
+    val perk: String,
+    val costCredits: Int,
+)
+
+data class EmberSponsorSpec(
+    val id: String,
+    val name: String,
+    val objective: String,
+    val bonusCredits: Int,
+)
+
+@Serializable
+data class EmberUpgradeLevels(
+    val engine: Int = 0, // 0..3
+    val nitro: Int = 0,  // 0..3
+    val grip: Int = 0,   // 0..3
+    val armor: Int = 0,  // 0..3
+) {
+    fun clamped(): EmberUpgradeLevels = EmberUpgradeLevels(
+        engine = engine.coerceIn(0, 3),
+        nitro = nitro.coerceIn(0, 3),
+        grip = grip.coerceIn(0, 3),
+        armor = armor.coerceIn(0, 3),
+    )
+}
+
+@Serializable
+data class EmberCarWearRecord(
+    val carId: String,
+    val odometerMeters: Long = 0L,
+    val scratchPct: Int = 0,
+    val racesRun: Int = 0,
+    val wins: Int = 0,
+    val podiums: Int = 0,
+) {
+    fun odometerKm(): Double = odometerMeters / 1000.0
+    fun restoreCost(hasRestorerMechanic: Boolean): Int {
+        val raw = 25 + scratchPct * 2
+        return if (hasRestorerMechanic) raw / 2 else raw
+    }
+}
+
+@Serializable
+data class EmberTrackOfDaySpec(
+    val dateKey: String,
+    val title: String,
+    val config: EmberCustomTrackConfig,
+    val weather: EmberWeather,
+    val timeOfDay: EmberTimeOfDay,
+    val reversed: Boolean,
+    val mirrored: Boolean,
+    val maxAttempts: Int = 3,
+)
+
+@Serializable
+data class EmberTotdAttemptRecord(
+    val dateKey: String,
+    val attemptsUsed: Int = 0,
+    val bestMillis: Long = 0L,
+    val recentTimesMs: List<Long> = emptyList(),
+)
