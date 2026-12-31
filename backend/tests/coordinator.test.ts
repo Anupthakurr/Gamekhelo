@@ -406,13 +406,13 @@ describe('DuelArenaCoordinator (SQLite DO + Hibernation integration)', () => {
     h.close();
   });
 
-  it('supports six board games with 60s chess clock, forged-die rejection, idempotent die retry, per-game Elo, and blocks ember online', async () => {
+  it('supports six board games with 60s chess clock, forged-die rejection, idempotent die retry, per-game Elo, and rejects unknown game', async () => {
     const h = createHarness();
     const p1 = await h.registerAndConnect('SwiftFox');
     const p2 = await h.registerAndConnect('TacticOwl');
 
-    // Ember Pass racing must NEVER enter online queues or rooms
-    await h.send(p1.ws, { type: 'queue_join', mode: 'QUICK', gameId: 'ember' });
+    // Unknown game IDs must be rejected
+    await h.send(p1.ws, { type: 'queue_join', mode: 'QUICK', gameId: 'unknown_game' });
     expect(p1.ws.lastOf('error')?.code).toBe('BAD_GAME');
 
     // Dice games (Ludo, Snakes) cannot enter RANKED Elo queues
@@ -524,5 +524,126 @@ describe('DuelArenaCoordinator (SQLite DO + Hibernation integration)', () => {
     expect(dupEnv.duplicate).toBe(true);
     expect(dupEnv.snapshot.rolledDie).toBe(roll1.rolledDie);
     h.close();
+  });
+
+  it('tracks live lobby counts per game, expands ranked Elo gap over wait time, and completes an Ember Pass online sprint with custom carCount', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-31T10:00:00Z'));
+      const h = createHarness();
+      const racerA = await h.registerAndConnect('RacerOne');
+      const racerB = await h.registerAndConnect('RacerTwo');
+      const highElo = await h.registerAndConnect('GrandFox');
+
+      // Seed high Elo rating on grid to test expanding Ranked Elo band
+      h.db.exec(`INSERT OR REPLACE INTO ratings (user_id, game_id, rating, wins, losses, draws, updated_at_ms) VALUES ('${highElo.userId}', 'grid', 1420, 5, 0, 0, ${Date.now()})`);
+
+      // High-Elo vs 1000-Elo initially stay waiting separately (>250 gap at t=0)
+      await h.send(highElo.ws, { type: 'queue_join', mode: 'RANKED', gameId: 'grid' });
+      expect(highElo.ws.lastOf('queued')?.gameId).toBe('grid');
+      await h.send(racerA.ws, { type: 'queue_join', mode: 'RANKED', gameId: 'grid' });
+      expect(racerA.ws.lastOf('queued')?.gameId).toBe('grid');
+      await h.send(racerA.ws, { type: 'queue_cancel' });
+
+      // After 25s waiting, high-Elo range expands to match 1000-Elo waiting opponent
+      vi.advanceTimersByTime(26_000);
+      await h.send(racerA.ws, { type: 'queue_join', mode: 'RANKED', gameId: 'grid' });
+      const pairedGrid = racerA.ws.lastOf('match_state')?.snapshot as { matchId: string; gameId: string; mode: string } | undefined;
+      expect(pairedGrid?.gameId).toBe('grid');
+      expect(pairedGrid?.mode).toBe('RANKED');
+
+      // Clean finish for that ranked grid match via resign
+      await h.send(racerA.ws, { type: 'resign', matchId: pairedGrid!.matchId });
+
+      // Ember Pass rejects RANKED (unranked sprint mode only)
+      await h.send(racerA.ws, { type: 'queue_join', mode: 'RANKED', gameId: 'ember' });
+      expect(racerA.ws.lastOf('error')?.code).toBe('UNRANKED_GAME');
+
+      // Racer A queues on Ember Pass Sprint (track 1, 6 cars, level 2) -> lobby waitingByGame.ember == 1
+      await h.send(racerA.ws, {
+        type: 'queue_join',
+        mode: 'QUICK',
+        gameId: 'ember',
+        emberTrack: 1,
+        emberCarCount: 6,
+        emberLevel: 2,
+      });
+      const lobbyRes = await h.coordinator.fetch(new Request('https://duelarena.local/api/lobby'));
+      expect(lobbyRes.status).toBe(200);
+      const lobbyJson = (await lobbyRes.json()) as { waitingByGame: Record<string, number>; onlinePlayers: number };
+      expect(lobbyJson.waitingByGame.ember).toBe(1);
+      expect(lobbyJson.onlinePlayers).toBeGreaterThanOrEqual(2);
+
+      // Broadcast check on connected socket
+      expect((racerB.ws.lastOf('lobby_status')?.waitingByGame as Record<string, number> | undefined)?.ember).toBe(1);
+
+      // Racer B joins Ember QUICK queue -> pairs immediately on Racer A's shared config
+      await h.send(racerB.ws, {
+        type: 'queue_join',
+        mode: 'QUICK',
+        gameId: 'ember',
+        emberTrack: 0,
+        emberCarCount: 4,
+        emberLevel: 1,
+      });
+
+      const snapA = racerA.ws.lastOf('match_state')?.snapshot as {
+        matchId: string;
+        gameId: string;
+        turnDurationMs: number;
+        emberState: { track: number; carCount: number; level: number; p1FinishMs: number | null; p2FinishMs: number | null } | null;
+      };
+      expect(snapA.gameId).toBe('ember');
+      expect(snapA.turnDurationMs).toBe(180_000);
+      expect(snapA.emberState?.track).toBe(1);
+      expect(snapA.emberState?.carCount).toBe(6);
+      expect(snapA.emberState?.level).toBe(2);
+
+      // Lobby waiting count drops back to 0 once paired
+      expect((racerB.ws.lastOf('lobby_status')?.waitingByGame as Record<string, number> | undefined)?.ember).toBe(0);
+
+      // Board move endpoint rejects Ember sprints
+      await h.send(racerA.ws, { type: 'move', matchId: snapA.matchId, expectedVersion: 0, actionId: 'bad-ember-move', row: 0, col: 0 });
+      expect(racerA.ws.lastOf('error')?.code).toBe('BAD_MOVE');
+
+      // Racer A finishes in 42.15s, Racer B finishes faster in 39.80s -> Racer B wins
+      await h.send(racerA.ws, { type: 'ember_finish', matchId: snapA.matchId, finishMillis: 42_150, topSpeedKmh: 205 });
+      const midSnap = racerB.ws.lastOf('match_state')?.snapshot as {
+        status?: string;
+        state: { status: string };
+        emberState: { p1FinishMs: number | null; p2FinishMs: number | null };
+      };
+      expect(midSnap.state.status).toBe('IN_PROGRESS');
+      expect(midSnap.emberState.p1FinishMs).toBe(42_150);
+
+      await h.send(racerB.ws, { type: 'ember_finish', matchId: snapA.matchId, finishMillis: 39_800, topSpeedKmh: 214 });
+      const endSnap = racerB.ws.lastOf('match_state')?.snapshot as {
+        state: { status: string; winner: string; endReason: string };
+        coinsAwardedYou: number;
+        emberState: { p1FinishMs: number; p2FinishMs: number; p2TopKmh: number };
+      };
+      expect(endSnap.state.status).toBe('WIN');
+      expect(endSnap.state.winner).toBe('P2');
+      expect(endSnap.state.endReason).toBe('FASTEST_TIME');
+      expect(endSnap.coinsAwardedYou).toBe(30);
+      expect(endSnap.emberState.p2TopKmh).toBe(214);
+
+      // Mutual rematch preserves Ember sprint settings (track 1, carCount 6, level 2)
+      await h.send(racerA.ws, { type: 'rematch', matchId: snapA.matchId });
+      await h.send(racerB.ws, { type: 'rematch', matchId: snapA.matchId });
+      const rematchSnap = racerA.ws.lastOf('match_state')?.snapshot as {
+        matchId: string;
+        gameId: string;
+        emberState: { track: number; carCount: number; level: number; p1FinishMs: number | null } | null;
+      };
+      expect(rematchSnap.matchId).not.toBe(snapA.matchId);
+      expect(rematchSnap.gameId).toBe('ember');
+      expect(rematchSnap.emberState?.carCount).toBe(6);
+      expect(rematchSnap.emberState?.p1FinishMs).toBeNull();
+
+      h.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

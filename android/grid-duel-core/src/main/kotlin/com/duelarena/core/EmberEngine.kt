@@ -80,10 +80,11 @@ object EmberEngine {
         mode: EmberMode = EmberMode.RACE,
         level: Int = 1,
         roadCache: List<RoadNode>? = null,
+        carCount: Int = 4,
     ): EmberRun {
         val t = tracks.getOrNull(track) ?: error("Invalid Ember track index: $track")
         val clampedLevel = level.coerceIn(0, 2)
-        val count = if (mode == EmberMode.RACE) 4 else 1
+        val count = if (mode == EmberMode.RACE) carCount.coerceIn(2, 6) else 1
         val cars = MutableList(count) { spawn(it) }
         if (cars.size == 1) cars[0].x = 0.0
         val road = roadCache ?: makeRoad(t)
@@ -184,7 +185,11 @@ object EmberEngine {
         for (a in cpuLookDistances) {
             look = max(look, abs(bend(r.t, p.s + a)))
         }
-        val top = cpuTops[r.level] + (i - 2) * 1.45
+        val top = if (i <= 3) {
+            cpuTops[r.level] + (i - 2) * 1.45
+        } else {
+            cpuTops[r.level] + 2.6 + (i - 4) * 0.7
+        }
         val target = min(top, sqrt((16.0 + 6.8 * r.level) / (look + 0.00001))) + 0.55 * sin(p.s * 0.017 + i)
         var lane = (if (i % 2 == 0) -1.6 else 1.6) + 0.80 * sin(p.s * 0.012 + i * 0.93) +
             clamp(105.0 * bend(r.t, p.s + 24.0), -1.05, 1.05)
@@ -197,9 +202,9 @@ object EmberEngine {
         }
         val err = lane - p.x
         val turn = clamp((err * 5.0 - p.lat * 1.55 + bend(r.t, p.s) * p.v * p.v * 0.17) / 26.0, -1.0, 1.0)
-        val gas = if (slow) 0.0 else sat((target - p.v) * 0.9 + 0.7) * (1.0 - 0.025 * (3 - i))
+        val gas = if (slow) 0.0 else sat((target - p.v) * 0.9 + 0.7) * (1.0 - 0.025 * max(0, 3 - i))
         val brake = slow || p.v > target + 2.5
-        val boost = r.level == 2 && i == 3 && look < 0.005 && p.v > 46.0 && r.time > 8.0
+        val boost = r.level == 2 && i == r.cars.lastIndex && look < 0.005 && p.v > 46.0 && r.time > 8.0
         return EmberInput(turn = turn, gas = gas, brake = brake, boost = boost, assist = 0.83)
     }
 

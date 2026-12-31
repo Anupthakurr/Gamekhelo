@@ -311,6 +311,7 @@ fun ProfileScreen(
     onToggleSound: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleReducedMotion: (Boolean) -> Unit,
+    onSelectOrientation: (String) -> Unit,
     onReplayIntro: () -> Unit,
     onGenerateDeletionCode: () -> Unit,
     onLogout: () -> Unit,
@@ -399,6 +400,28 @@ fun ProfileScreen(
             PrintToggleRow("Sound effects", settings.soundEnabled, onToggleSound)
             PrintToggleRow("Haptic feedback", settings.hapticsEnabled, onToggleHaptics)
             PrintToggleRow("Reduced motion", settings.reducedMotion, onToggleReducedMotion)
+        }
+
+        // Screen Orientation (works even when Android Auto-Rotate is disabled)
+        Column(
+            modifier = Modifier.fillMaxWidth().border(1.dp, PrintColors.RuleDecorative).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("SCREEN ORIENTATION · ${settings.orientationMode}", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("AUTO" to "Auto", "LANDSCAPE" to "Landscape", "PORTRAIT" to "Portrait").forEach { (modeKey, modeLabel) ->
+                    val sel = settings.orientationMode == modeKey
+                    Box(
+                        modifier = Modifier
+                            .background(if (sel) PrintColors.Ink else PrintColors.Paper)
+                            .border(1.dp, PrintColors.Ink)
+                            .clickable { onSelectOrientation(modeKey) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(modeLabel.uppercase(), style = MaterialTheme.typography.labelLarge, color = if (sel) PrintColors.Paper else PrintColors.Ink)
+                    }
+                }
+            }
         }
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

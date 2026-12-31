@@ -6,16 +6,16 @@
 
 **DuelArena** is a native Android game collection built with **Kotlin, Jetpack Compose, Material 3, OpenGL ES 3.0, Room, DataStore, OkHttp**, and an optional **Cloudflare Workers Free + SQLite Durable Object** online backend, engineered for a **strict ₹0/month operating budget**.
 
-It pairs **six offline-ready & online two-player strategy board games** with **Ember Pass**, an offline 3D mountain arcade racing game.
+It pairs **six offline-ready & online two-player strategy board games** with **Ember Pass**, a 3D mountain arcade racing game, across **portrait & responsive landscape layouts** (with an in-app `Auto / Landscape / Portrait` toggle).
 
 ---
 
 ## Seven Playable Games
 
-### Racing (Offline Native OpenGL ES 3.0)
+### Racing (Offline Native OpenGL ES 3.0 + Low-Bandwidth Online Sprint)
 | ID | Game | Courses & Modes | Highlights |
 | --- | --- | --- | --- |
-| `ember` | **Ember Pass** | **Lake Asahi** (2.24 km), **Cedar Crest** (2.88 km), **Summit Run** (3.64 km) — **Race**, **Time Trial**, **2 Players** turn sprint | Fixed `1/120s` deterministic physics (`EmberEngine`), depth-buffered 3D road/foliage/bridges, 3D red GT + 3 AI cars + non-colliding Time Trial personal input ghost, multi-touch/mirrored/tilt/keyboard/gamepad controls, procedural PCM audio & haptics |
+| `ember` | **Ember Pass** | **Lake Asahi** (2.24 km), **Cedar Crest** (2.88 km), **Summit Run** (3.64 km) — **Race (2–6 cars)**, **Time Trial**, **2 Players** turn sprint, & **Online Sprint** | Fixed `1/120s` deterministic physics (`EmberEngine`), depth-buffered 3D road/foliage/bridges, selectable **2–6 cars** (`4` default) + non-colliding Time Trial personal input ghost, compact landscape HUD, multi-touch/mirrored/tilt/keyboard/gamepad controls, procedural PCM audio & haptics |
 
 ### Six Board Games (Print Identity: Paper `#F8EAD6`, Ink `#1D1A16`, Vermilion `#C53119`)
 | ID | Game | Core Mechanics | Offline Modes | Online Turn Clock / Elo |
@@ -45,7 +45,7 @@ It pairs **six offline-ready & online two-player strategy board games** with **E
 - **[android/](android/)** — Runnable Android Studio Gradle 8.11.1 project (Kotlin DSL):
   - **`grid-duel-core/`** — Pure Kotlin rules engine ([ArenaEngine.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/ArenaEngine.kt), [GridDuelEngine.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/GridDuelEngine.kt), [GridDuelAi.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/GridDuelAi.kt)), Ember physics + RLE ghost engine ([EmberEngine.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberEngine.kt)), Elo, wire DTOs ([Protocol.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/Protocol.kt)).
   - **`app/`** — Native Compose UI ([HomeScreen.kt](android/app/src/main/kotlin/com/duelarena/app/ui/screens/HomeScreen.kt), [ArenaBoards.kt](android/app/src/main/kotlin/com/duelarena/app/ui/components/ArenaBoards.kt), [DuelIntroOverlay.kt](android/app/src/main/kotlin/com/duelarena/app/ui/components/DuelIntroOverlay.kt)), OpenGL ES 3.0 racing renderer ([ember/](android/app/src/main/kotlin/com/duelarena/app/ember)), Room DB v2 per-game saves (`duelarena.db`), DataStore preferences, AES-256-GCM Keystore token vault, LAN Wi-Fi/Hotspot session manager, and OkHttp HTTPS/WSS client.
-- **[backend/](backend/)** — TypeScript Cloudflare Worker + single SQLite-backed Durable Object (`new_sqlite_classes = ["DuelArenaCoordinator"]` in [wrangler.toml](backend/wrangler.toml)) using the WebSocket Hibernation API, CSPRNG dice, per-game queues/rooms/ratings, 30s reconnect grace, 90s outage voiding, and `MAX_CONCURRENT_MATCHES = 50`. *(Ember Pass is strictly excluded from online matchmaking.)*
+- **[backend/](backend/)** — TypeScript Cloudflare Worker + single SQLite-backed Durable Object (`new_sqlite_classes = ["DuelArenaCoordinator"]` in [wrangler.toml](backend/wrangler.toml)) using the WebSocket Hibernation API, CSPRNG dice, per-game queues/rooms/ratings with expanding Ranked Elo tolerance, live per-game waiting counts (`GET /api/lobby` + WS `lobby_status`), low-bandwidth **Ember Pass Online Sprint** time comparisons (`ember_finish`), 30s reconnect grace, 90s outage voiding, and `MAX_CONCURRENT_MATCHES = 50`.
 - **[shared-tests/](shared-tests/)** — Deterministic JSON test vectors shared across Kotlin and TypeScript/Node:
   - [`replays.json`](shared-tests/replays.json) (6 full deterministic board matches / 567 moves)
   - [`ember-fixtures.json`](shared-tests/ember-fixtures.json) (15 racing runs across all 3 tracks & modes)
@@ -82,7 +82,7 @@ npm run typecheck
 npm test
 npm run deploy:dry
 ```
-To test multiplayer locally with no cloud account, run `npm run dev` in `backend/` and pass `-Pduelarena.serverUrl=http://10.0.2.2:8787` (emulator) or your machine LAN IP to `:app:assembleDebug`.
+To test multiplayer locally across two phones with no cloud account, run `npx wrangler dev --ip 0.0.0.0 --port 8787` in `backend/` and enter `http://<YOUR-PC-LAN-IP>:8787` in the **Debug LAN Server Override** panel inside **Play Online** (available in `.debug` builds only; release builds enforce HTTPS/WSS only).
 
 ---
 

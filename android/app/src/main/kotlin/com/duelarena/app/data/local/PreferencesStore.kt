@@ -22,6 +22,8 @@ data class UserSettings(
     val tutorialDone: Boolean = false,
     val aiDifficulty: AiDifficulty = AiDifficulty.MEDIUM,
     val boardStyle: String = "navy",
+    val orientationMode: String = "AUTO",
+    val debugServerOverride: String = "",
 )
 
 data class StoredOnlineSession(
@@ -42,6 +44,8 @@ class PreferencesStore(
         val TUTORIAL_DONE = booleanPreferencesKey("tutorial_done")
         val AI_DIFFICULTY = stringPreferencesKey("ai_difficulty")
         val BOARD_STYLE = stringPreferencesKey("board_style")
+        val ORIENTATION_MODE = stringPreferencesKey("orientation_mode")
+        val DEBUG_SERVER_OVERRIDE = stringPreferencesKey("debug_server_override")
         val SESSION_USER_ID = stringPreferencesKey("online_user_id")
         val SESSION_NAME = stringPreferencesKey("online_user_name")
         val SESSION_TOKEN_ENC = stringPreferencesKey("online_token_enc")
@@ -58,6 +62,8 @@ class PreferencesStore(
                 AiDifficulty.valueOf(prefs[Keys.AI_DIFFICULTY] ?: AiDifficulty.MEDIUM.name)
             }.getOrDefault(AiDifficulty.MEDIUM),
             boardStyle = prefs[Keys.BOARD_STYLE] ?: "navy",
+            orientationMode = prefs[Keys.ORIENTATION_MODE] ?: "AUTO",
+            debugServerOverride = prefs[Keys.DEBUG_SERVER_OVERRIDE] ?: "",
         )
     }
 
@@ -88,6 +94,18 @@ class PreferencesStore(
 
     suspend fun setBoardStyle(style: String) {
         context.dataStore.edit { it[Keys.BOARD_STYLE] = style }
+    }
+
+    suspend fun setOrientationMode(mode: String) {
+        val cleaned = when (mode.uppercase()) {
+            "LANDSCAPE", "PORTRAIT", "AUTO" -> mode.uppercase()
+            else -> "AUTO"
+        }
+        context.dataStore.edit { it[Keys.ORIENTATION_MODE] = cleaned }
+    }
+
+    suspend fun setDebugServerOverride(url: String) {
+        context.dataStore.edit { it[Keys.DEBUG_SERVER_OVERRIDE] = url.trim().trimEnd('/') }
     }
 
     suspend fun saveOnlineSession(userId: String, displayName: String, rawToken: String) {

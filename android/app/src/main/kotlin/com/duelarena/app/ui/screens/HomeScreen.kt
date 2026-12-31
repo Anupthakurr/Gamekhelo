@@ -90,48 +90,87 @@ fun HomeScreen(
             .background(PrintColors.Paper),
         contentAlignment = Alignment.TopCenter,
     ) {
+        val isLandscapeHero = maxWidth > maxHeight && maxWidth >= 560.dp
         val compactBannerTextOnly = fontScale >= 1.65f || maxWidth < 310.dp
         val columns = when {
             fontScale > 1.45f || maxWidth < 310.dp -> 1
-            maxWidth >= 630.dp && fontScale <= 1.2f -> 3
+            maxWidth >= 600.dp && fontScale <= 1.25f -> 3
             else -> 2
         }
         val rows = ArenaGameId.entries.chunked(columns)
 
         Column(
             modifier = Modifier
-                .widthIn(max = 760.dp)
+                .widthIn(max = 860.dp)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(vertical = 16.dp),
+                .padding(vertical = if (isLandscapeHero) 10.dp else 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Image(
-                painter = painterResource(R.drawable.duel_wordmark),
-                contentDescription = stringResource(R.string.arena_wordmark),
-                modifier = Modifier
-                    .widthIn(max = 300.dp)
-                    .fillMaxWidth(0.72f)
-                    .aspectRatio(333f / 58f),
-            )
-            Spacer(Modifier.height(10.dp))
-            Image(
-                painter = painterResource(R.drawable.duel_rivals),
-                contentDescription = "Engraved white fox and black raven facing off across a vermilion sun",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(2.65f),
-                contentScale = ContentScale.Crop,
-            )
+            if (isLandscapeHero) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.duel_wordmark),
+                            contentDescription = stringResource(R.string.arena_wordmark),
+                            modifier = Modifier
+                                .widthIn(max = 260.dp)
+                                .fillMaxWidth(0.85f)
+                                .aspectRatio(333f / 58f),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Image(
+                            painter = painterResource(R.drawable.duel_rivals),
+                            contentDescription = "Engraved white fox and black raven facing off across a vermilion sun",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(2.8f),
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
+                    EmberPassBanner(
+                        hideArt = compactBannerTextOnly,
+                        onClick = onOpenEmber,
+                        modifier = Modifier.weight(1.05f),
+                    )
+                }
+            } else {
+                Image(
+                    painter = painterResource(R.drawable.duel_wordmark),
+                    contentDescription = stringResource(R.string.arena_wordmark),
+                    modifier = Modifier
+                        .widthIn(max = 300.dp)
+                        .fillMaxWidth(0.72f)
+                        .aspectRatio(333f / 58f),
+                )
+                Spacer(Modifier.height(10.dp))
+                Image(
+                    painter = painterResource(R.drawable.duel_rivals),
+                    contentDescription = "Engraved white fox and black raven facing off across a vermilion sun",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(2.65f),
+                    contentScale = ContentScale.Crop,
+                )
 
-            Spacer(Modifier.height(12.dp))
-            EmberPassBanner(
-                hideArt = compactBannerTextOnly,
-                onClick = onOpenEmber,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-            )
+                Spacer(Modifier.height(12.dp))
+                EmberPassBanner(
+                    hideArt = compactBannerTextOnly,
+                    onClick = onOpenEmber,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                )
+            }
 
             Row(
                 modifier = Modifier

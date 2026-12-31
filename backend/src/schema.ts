@@ -66,6 +66,7 @@ export const SCHEMA_STATEMENTS: ReadonlyArray<string> = [
     mode TEXT NOT NULL,
     game_id TEXT NOT NULL DEFAULT 'grid',
     rules_version INTEGER NOT NULL DEFAULT 1,
+    options_json TEXT,
     rating INTEGER NOT NULL,
     joined_at_ms INTEGER NOT NULL
   )`,
@@ -76,6 +77,7 @@ export const SCHEMA_STATEMENTS: ReadonlyArray<string> = [
     guest_id TEXT,
     game_id TEXT NOT NULL DEFAULT 'grid',
     rules_version INTEGER NOT NULL DEFAULT 1,
+    options_json TEXT,
     host_ready INTEGER NOT NULL DEFAULT 0,
     guest_ready INTEGER NOT NULL DEFAULT 0,
     active_match_id TEXT,

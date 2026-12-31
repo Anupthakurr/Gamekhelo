@@ -5,6 +5,7 @@ import com.duelarena.core.CosmeticItemDto
 import com.duelarena.core.DeletionCodeResponse
 import com.duelarena.core.GuestAuthResponse
 import com.duelarena.core.LeaderboardEntryDto
+import com.duelarena.core.LobbyStatusDto
 import com.duelarena.core.OnlineMatchRecordDto
 import com.duelarena.core.ProfileDto
 import com.duelarena.core.TournamentDto
@@ -59,8 +60,19 @@ class OnlineApiClient(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
-    val baseUrl: String = rawBaseUrl.trim().trimEnd('/')
+    private val defaultBaseUrl: String = rawBaseUrl.trim().trimEnd('/')
+    @Volatile
+    private var overrideBaseUrl: String = ""
+
+    val baseUrl: String get() = overrideBaseUrl.ifEmpty { defaultBaseUrl }
     val isConfigured: Boolean get() = baseUrl.isNotEmpty()
+
+    fun setDebugServerUrlOverride(url: String) {
+        val cleaned = url.trim().trimEnd('/')
+        if (cleaned == overrideBaseUrl) return
+        disconnectWebSocket()
+        overrideBaseUrl = cleaned
+    }
 
     private val _wsState = MutableStateFlow<SocketConnectionState>(SocketConnectionState.Disconnected)
     val wsState: StateFlow<SocketConnectionState> = _wsState.asStateFlow()
@@ -117,6 +129,13 @@ class OnlineApiClient(
         if (!isConfigured) return ApiOutcome.Unavailable()
         return executeJson("GET", "/api/leaderboard?gameId=$gameId", null, token) {
             json.decodeFromString<List<LeaderboardEntryDto>>(it)
+        }
+    }
+
+    suspend fun fetchLobby(): ApiOutcome<LobbyStatusDto> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("GET", "/api/lobby", null, null) {
+            json.decodeFromString<LobbyStatusDto>(it)
         }
     }
 

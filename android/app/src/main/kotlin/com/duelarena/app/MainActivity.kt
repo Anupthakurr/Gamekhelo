@@ -1,5 +1,6 @@
 package com.duelarena.app
 
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,12 +56,13 @@ class MainActivity : ComponentActivity() {
                 val navController = rememberNavController()
                 val backStack by navController.currentBackStackEntryAsState()
                 val currentRoute = backStack?.destination?.route
+                val isEmberRoute = currentRoute == "ember" || currentRoute?.startsWith("ember_online") == true
 
                 Surface(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(if (currentRoute != "ember") Modifier.safeDrawingPadding() else Modifier),
-                    color = if (currentRoute == "ember") Color(0xFF0A1018) else PrintColors.Paper,
+                        .then(if (!isEmberRoute) Modifier.safeDrawingPadding() else Modifier),
+                    color = if (isEmberRoute) Color(0xFF0A1018) else PrintColors.Paper,
                 ) {
                     val scope = rememberCoroutineScope()
 
@@ -74,6 +77,23 @@ class MainActivity : ComponentActivity() {
                     val matchUi by arenaVm.ui.collectAsState()
                     val savedGameIds by arenaVm.savedGameIds.collectAsState()
                     val onlineUi by onlineVm.ui.collectAsState()
+
+                    LaunchedEffect(settings.orientationMode) {
+                        requestedOrientation = when (settings.orientationMode) {
+                            "LANDSCAPE" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            "PORTRAIT" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                            else -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                        }
+                    }
+
+                    fun cycleOrientationMode() {
+                        val next = when (settings.orientationMode) {
+                            "AUTO" -> "LANDSCAPE"
+                            "LANDSCAPE" -> "PORTRAIT"
+                            else -> "AUTO"
+                        }
+                        scope.launch { container.prefs.setOrientationMode(next) }
+                    }
                     val lanStatus by container.lanManager.status.collectAsState()
                     val history by container.database.matchHistoryDao().observeRecent().collectAsState(initial = emptyList())
                     val achievements by container.database.localAchievementDao().observeAll().collectAsState(initial = emptyList())
@@ -106,6 +126,33 @@ class MainActivity : ComponentActivity() {
                                             vm = emberVm,
                                             globalHapticsEnabled = settings.hapticsEnabled,
                                             globalReducedMotion = settings.reducedMotion,
+                                            orientationMode = settings.orientationMode,
+                                            onCycleOrientation = ::cycleOrientationMode,
+                                            onExitToArena = { navController.popBackStack() },
+                                        )
+                                    }
+
+                                    composable("ember_online/{matchId}/{track}/{carCount}/{level}") { entry ->
+                                        val matchId = entry.arguments?.getString("matchId").orEmpty()
+                                        val track = entry.arguments?.getString("track")?.toIntOrNull() ?: 0
+                                        val carCount = entry.arguments?.getString("carCount")?.toIntOrNull() ?: 4
+                                        val level = entry.arguments?.getString("level")?.toIntOrNull() ?: 1
+                                        val emberVm: EmberRaceViewModel = viewModel(
+                                            factory = EmberRaceViewModel.Factory(applicationContext, container.emberStorage),
+                                        )
+                                        LaunchedEffect(matchId) {
+                                            if (matchId.isNotEmpty()) {
+                                                emberVm.startOnlineSprint(track, carCount, level) { finishMs, topKmh ->
+                                                    onlineVm.submitEmberFinish(matchId, finishMs, topKmh)
+                                                }
+                                            }
+                                        }
+                                        EmberPassHost(
+                                            vm = emberVm,
+                                            globalHapticsEnabled = settings.hapticsEnabled,
+                                            globalReducedMotion = settings.reducedMotion,
+                                            orientationMode = settings.orientationMode,
+                                            onCycleOrientation = ::cycleOrientationMode,
                                             onExitToArena = { navController.popBackStack() },
                                         )
                                     }
@@ -206,7 +253,9 @@ class MainActivity : ComponentActivity() {
                                             ui = onlineUi,
                                             settings = settings,
                                             onRetryConnect = onlineVm::initializeIfConfigured,
-                                            onSelectGame = onlineVm::selectGame,
+                                            onSelectOnlineGame = onlineVm::selectOnlineGame,
+                                            onSelectEmberConfig = onlineVm::selectEmberConfig,
+                                            onApplyDebugServerUrl = onlineVm::applyDebugServerUrl,
                                             onQueueQuick = { onlineVm.startQueue("QUICK") },
                                             onQueueRanked = { onlineVm.startQueue("RANKED") },
                                             onCancelQueue = onlineVm::cancelQueue,
@@ -220,6 +269,9 @@ class MainActivity : ComponentActivity() {
                                             onOnlineRollDie = onlineVm::onOnlineRollDie,
                                             onChooseOnlinePromotion = onlineVm::onChooseOnlinePromotion,
                                             onCancelOnlinePromotion = onlineVm::onCancelOnlinePromotion,
+                                            onLaunchOnlineEmberSprint = { mId, t, c, lvl ->
+                                                navController.navigate("ember_online/$mId/$t/$c/$lvl") { launchSingleTop = true }
+                                            },
                                             onResignOnline = onlineVm::resignOnlineMatch,
                                             onRematchOnline = onlineVm::requestOnlineRematch,
                                             onExitFinishedMatch = onlineVm::clearActiveMatch,
@@ -267,13 +319,14 @@ class MainActivity : ComponentActivity() {
                                         ProfileScreen(
                                             settings = settings,
                                             onlineUi = onlineUi,
-                                            serverUrl = BuildConfig.ONLINE_SERVER_URL,
+                                            serverUrl = BuildConfig.ONLINE_SERVER_URL.ifEmpty { onlineUi.debugServerUrl },
                                             privacyPolicyUrl = BuildConfig.PRIVACY_POLICY_URL,
                                             deleteAccountUrl = BuildConfig.DELETE_ACCOUNT_URL,
                                             onUpdateName = { name -> scope.launch { container.prefs.setDisplayName(name) } },
                                             onToggleSound = { on -> scope.launch { container.prefs.setSoundEnabled(on) } },
                                             onToggleHaptics = { on -> scope.launch { container.prefs.setHapticsEnabled(on) } },
                                             onToggleReducedMotion = { on -> scope.launch { container.prefs.setReducedMotion(on) } },
+                                            onSelectOrientation = { mode -> scope.launch { container.prefs.setOrientationMode(mode) } },
                                             onReplayIntro = { showIntro = true },
                                             onGenerateDeletionCode = onlineVm::generateDeletionCode,
                                             onLogout = onlineVm::logoutOnline,

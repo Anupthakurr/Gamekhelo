@@ -1,6 +1,7 @@
 import Arena from './arenaRules.js';
 
 export type ArenaGameId = 'grid' | 'chess' | 'ludo' | 'checkers' | 'boxes' | 'snakes';
+export type OnlineGameId = ArenaGameId | 'ember';
 
 export const ARENA_GAME_META: Record<ArenaGameId, { rulesVersion: number; rankedEligible: boolean; turnDurationMs: number; isDice: boolean }> = {
   grid: { rulesVersion: 1, rankedEligible: true, turnDurationMs: 20_000, isDice: false },
@@ -11,8 +12,53 @@ export const ARENA_GAME_META: Record<ArenaGameId, { rulesVersion: number; ranked
   snakes: { rulesVersion: 1, rankedEligible: false, turnDurationMs: 20_000, isDice: true },
 };
 
+export const ONLINE_GAME_META: Record<OnlineGameId, { rulesVersion: number; rankedEligible: boolean; turnDurationMs: number; isDice: boolean }> = {
+  ...ARENA_GAME_META,
+  ember: { rulesVersion: 1, rankedEligible: false, turnDurationMs: 180_000, isDice: false },
+};
+
 export function isArenaGameId(v: unknown): v is ArenaGameId {
   return typeof v === 'string' && v in ARENA_GAME_META;
+}
+
+export function isOnlineGameId(v: unknown): v is OnlineGameId {
+  return typeof v === 'string' && v in ONLINE_GAME_META;
+}
+
+export interface EmberOnlineState {
+  id: 'ember';
+  v: 1;
+  track: number;
+  carCount: number;
+  level: number;
+  p1FinishMs: number | null;
+  p2FinishMs: number | null;
+  p1TopKmh: number;
+  p2TopKmh: number;
+  ply: number;
+  turn: number;
+  result: number | null;
+  reason: string;
+  b: number[];
+}
+
+export function createEmberOnlineState(track = 0, carCount = 4, level = 1): EmberOnlineState {
+  return {
+    id: 'ember',
+    v: 1,
+    track: Math.max(0, Math.min(2, Math.trunc(track))),
+    carCount: Math.max(2, Math.min(6, Math.trunc(carCount))),
+    level: Math.max(0, Math.min(2, Math.trunc(level))),
+    p1FinishMs: null,
+    p2FinishMs: null,
+    p1TopKmh: 0,
+    p2TopKmh: 0,
+    ply: 0,
+    turn: 0,
+    result: null,
+    reason: '',
+    b: [],
+  };
 }
 
 export interface ArenaEngineState {

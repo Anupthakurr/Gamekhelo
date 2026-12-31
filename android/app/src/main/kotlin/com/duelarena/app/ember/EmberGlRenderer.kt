@@ -145,8 +145,8 @@ class EmberGlRenderer(
     private var trackNodeCount = 0
 
     // Cached Car & Sky VBOs
-    private val carBodyVboIds = IntArray(4)
-    private val carBodyVertexCounts = IntArray(4)
+    private val carBodyVboIds = IntArray(6)
+    private val carBodyVertexCounts = IntArray(6)
     private var carGhostVboId = 0
     private var carGhostVertexCount = 0
     private var brakeLightVboId = 0
@@ -448,7 +448,7 @@ class EmberGlRenderer(
         }
 
         // Car body mesh
-        val skinIdx = car.index.coerceIn(0, 3)
+        val skinIdx = car.index.coerceIn(0, 5)
         val bodyVbo = if (car.isGhost) carGhostVboId else carBodyVboIds[skinIdx]
         val bodyCount = if (car.isGhost) carGhostVertexCount else carBodyVertexCounts[skinIdx]
         bindWorldBuffer(bodyVbo)
@@ -719,11 +719,13 @@ class EmberGlRenderer(
             intArrayOf(0xFFFAF0D8.toInt(), 0xFFFFFCDF.toInt(), 0xFFA8A795.toInt(), 0xFF646A67.toInt(), 0xFFFFFFFF.toInt()),
             intArrayOf(0xFF117078.toInt(), 0xFF57B0AB.toInt(), 0xFF175059.toInt(), 0xFF11303B.toInt(), 0xFFA4D7C6.toInt()),
             intArrayOf(0xFFEAA02B.toInt(), 0xFFFFCD63.toInt(), 0xFFA4521B.toInt(), 0xFF782807.toInt(), 0xFFFFF1A6.toInt()),
+            intArrayOf(0xFF3A4958.toInt(), 0xFF687B8E.toInt(), 0xFF212B36.toInt(), 0xFF141B23.toInt(), 0xFFC8D5E0.toInt()),
+            intArrayOf(0xFFC95B24.toInt(), 0xFFF38B4D.toInt(), 0xFF8C3311.toInt(), 0xFF571C08.toInt(), 0xFFFFCBA4.toInt()),
         )
 
-        val vboList = IntArray(4)
-        GLES30.glGenBuffers(4, vboList, 0)
-        for (i in 0..3) {
+        val vboList = IntArray(6)
+        GLES30.glGenBuffers(6, vboList, 0)
+        for (i in 0..5) {
             carBodyVboIds[i] = vboList[i]
             val mb = buildCarBodyMesh(skins[i], isGhost = false)
             carBodyVertexCounts[i] = mb.vertexCount

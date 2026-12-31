@@ -101,6 +101,8 @@ fun EmberPassHost(
     vm: EmberRaceViewModel,
     globalHapticsEnabled: Boolean,
     globalReducedMotion: Boolean,
+    orientationMode: String = "AUTO",
+    onCycleOrientation: () -> Unit = {},
     onExitToArena: () -> Unit,
 ) {
     val ui by vm.ui.collectAsState()
@@ -205,7 +207,9 @@ fun EmberPassHost(
             EmberScreenPhase.RACING -> vm.pauseRun()
             EmberScreenPhase.CONTROLS -> vm.closeControls()
             EmberScreenPhase.PAUSED -> vm.resumeRun()
-            EmberScreenPhase.HANDOFF, EmberScreenPhase.RESULT -> vm.returnToMenu()
+            EmberScreenPhase.HANDOFF, EmberScreenPhase.RESULT -> {
+                if (ui.isOnlineSprint) onExitToArena() else vm.returnToMenu()
+            }
             EmberScreenPhase.MENU -> onExitToArena()
         }
     }
@@ -247,6 +251,7 @@ fun EmberPassHost(
                 onSelectMode = vm::selectMode,
                 onCycleTrack = vm::cycleTrack,
                 onSelectLevel = vm::selectLevel,
+                onSelectCarCount = vm::selectCarCount,
                 onStart = vm::startRaceFromMenu,
                 onOpenControls = { vm.openControls(EmberScreenPhase.MENU) },
             )
@@ -260,6 +265,8 @@ fun EmberPassHost(
             )
             EmberScreenPhase.CONTROLS -> EmberControlsDialog(
                 ui = ui,
+                orientationMode = orientationMode,
+                onCycleOrientation = onCycleOrientation,
                 onUpdate = vm::updateSetting,
                 onRecentreTilt = vm::recentreTilt,
                 onDone = vm::closeControls,
@@ -281,8 +288,12 @@ fun EmberPassHost(
             EmberScreenPhase.RESULT -> EmberResultOrHandoffDialog(
                 ui = ui,
                 isHandoff = false,
-                onPrimary = vm::restartCurrentRun,
-                onSecondary = vm::returnToMenu,
+                onPrimary = {
+                    if (ui.isOnlineSprint) onExitToArena() else vm.restartCurrentRun()
+                },
+                onSecondary = {
+                    if (ui.isOnlineSprint) onExitToArena() else vm.returnToMenu()
+                },
             )
         }
     }
@@ -395,6 +406,7 @@ private fun EmberMenuOverlay(
     onSelectMode: (EmberMode) -> Unit,
     onCycleTrack: (Int) -> Unit,
     onSelectLevel: (Int) -> Unit,
+    onSelectCarCount: (Int) -> Unit,
     onStart: () -> Unit,
     onOpenControls: () -> Unit,
 ) {
@@ -548,7 +560,7 @@ private fun EmberMenuOverlay(
                 }
                 Spacer(Modifier.height(12.dp))
 
-                // Difficulty or PB / Player order
+                // Difficulty + Car count or PB / Player order
                 if (ui.mode == EmberMode.RACE) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -560,6 +572,28 @@ private fun EmberMenuOverlay(
                                 selected = ui.level == idx,
                                 onClick = { onSelectLevel(idx) },
                                 modifier = Modifier.weight(1f).height(44.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "CARS",
+                            fontFamily = BarlowCondensed,
+                            fontSize = 17.sp,
+                            color = EmberPalette.Amber,
+                            modifier = Modifier.padding(end = 6.dp),
+                        )
+                        (2..6).forEach { count ->
+                            EmberSlantedTab(
+                                label = count.toString(),
+                                selected = ui.settings.raceCarCount == count,
+                                onClick = { onSelectCarCount(count) },
+                                modifier = Modifier.weight(1f).height(38.dp),
                             )
                         }
                     }
@@ -651,19 +685,22 @@ private fun EmberHudOverlay(
     onRecentreTilt: () -> Unit,
 ) {
     val track = EmberEngine.tracks[ui.trackIndex]
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight
+        val compactLandscape = isLandscape && maxHeight < 430.dp
+
         // Full-bleed top gradient scrim (covers status bar smoothly too)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(164.dp)
+                .height(if (isLandscape) 104.dp else 164.dp)
                 .background(Brush.verticalGradient(listOf(Color(0xC804101C), Color.Transparent))),
         )
         // Full-bleed bottom gradient scrim
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(190.dp)
+                .height(if (isLandscape) 136.dp else 190.dp)
                 .align(Alignment.BottomCenter)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD207111E)))),
         )
@@ -675,11 +712,60 @@ private fun EmberHudOverlay(
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
+        val progressCanvas: @Composable (Modifier) -> Unit = { mod ->
+            Column(modifier = mod) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = if (ui.isOnlineSprint) "${track.name.uppercase()} · ONLINE" else track.name.uppercase(),
+                        fontFamily = BarlowCondensed,
+                        fontSize = 14.sp,
+                        color = EmberPalette.Cream,
+                    )
+                    Text(
+                        text = "${ui.remainingMeters} M",
+                        fontFamily = BarlowCondensed,
+                        fontSize = 14.sp,
+                        color = EmberPalette.Cream,
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Canvas(modifier = Modifier.fillMaxWidth().height(12.dp)) {
+                    val yMid = size.height / 2f
+                    drawLine(Color(0xBC181F28), Offset(0f, yMid), Offset(size.width, yMid), strokeWidth = 5f)
+                    val playerMarker = ui.progressMarkers.firstOrNull { it.isPlayer }
+                    if (playerMarker != null) {
+                        drawLine(
+                            EmberPalette.Amber,
+                            Offset(0f, yMid),
+                            Offset(size.width * playerMarker.fraction.coerceIn(0f, 1f), yMid),
+                            strokeWidth = 5f,
+                        )
+                    }
+                    ui.ghostProgress?.let { gp ->
+                        val gx = size.width * gp.coerceIn(0f, 1f)
+                        drawCircle(Color(0xFF9DE3F7), radius = 5.5f, center = Offset(gx, yMid))
+                    }
+                    for (m in ui.progressMarkers) {
+                        val cx = size.width * m.fraction.coerceIn(0f, 1f)
+                        drawCircle(EmberPalette.Ink, radius = if (m.isPlayer) 7f else 4.8f, center = Offset(cx, yMid))
+                        drawCircle(
+                            if (m.isPlayer) EmberPalette.Amber else EmberPalette.Cream,
+                            radius = if (m.isPlayer) 5f else 3.4f,
+                            center = Offset(cx, yMid),
+                        )
+                    }
+                }
+            }
+        }
+
         // Top Bar: Rank/Clock, Progress Bar, Utility Circles
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = if (isLandscape) 6.dp else 10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -690,13 +776,13 @@ private fun EmberHudOverlay(
                 Row(
                     modifier = Modifier
                         .background(EmberPalette.Dark.copy(alpha = 0.88f))
-                        .padding(end = 14.dp),
+                        .padding(end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
                             .background(EmberPalette.Red)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = if (isLandscape) 10.dp else 12.dp, vertical = if (isLandscape) 4.dp else 6.dp),
                     ) {
                         Text(
                             text = when (ui.mode) {
@@ -705,18 +791,22 @@ private fun EmberHudOverlay(
                                 EmberMode.TIME -> "TIME"
                             },
                             fontFamily = BarlowCondensed,
-                            fontSize = 24.sp,
+                            fontSize = if (isLandscape) 20.sp else 24.sp,
                             fontStyle = FontStyle.Italic,
                             color = EmberPalette.Cream,
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         text = EmberEngine.formatLapMillis(ui.clockMillis),
                         fontFamily = BarlowCondensed,
-                        fontSize = 23.sp,
+                        fontSize = if (isLandscape) 20.sp else 23.sp,
                         color = EmberPalette.Cream,
                     )
+                }
+
+                if (isLandscape) {
+                    progressCanvas(Modifier.weight(1f).padding(horizontal = 16.dp))
                 }
 
                 // Sound / Camera / Pause circular buttons (>=48dp touch targets)
@@ -758,60 +848,15 @@ private fun EmberHudOverlay(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
-
-            // Course Progress Bar with rival + personal ghost dots
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = track.name.uppercase(),
-                        fontFamily = BarlowCondensed,
-                        fontSize = 14.sp,
-                        color = EmberPalette.Cream,
-                    )
-                    Text(
-                        text = "${ui.remainingMeters} M",
-                        fontFamily = BarlowCondensed,
-                        fontSize = 14.sp,
-                        color = EmberPalette.Cream,
-                    )
-                }
-                Spacer(Modifier.height(3.dp))
-                Canvas(modifier = Modifier.fillMaxWidth().height(12.dp)) {
-                    val yMid = size.height / 2f
-                    drawLine(Color(0xBC181F28), Offset(0f, yMid), Offset(size.width, yMid), strokeWidth = 5f)
-                    val playerMarker = ui.progressMarkers.firstOrNull { it.isPlayer }
-                    if (playerMarker != null) {
-                        drawLine(
-                            EmberPalette.Amber,
-                            Offset(0f, yMid),
-                            Offset(size.width * playerMarker.fraction.coerceIn(0f, 1f), yMid),
-                            strokeWidth = 5f,
-                        )
-                    }
-                    ui.ghostProgress?.let { gp ->
-                        val gx = size.width * gp.coerceIn(0f, 1f)
-                        drawCircle(Color(0xFF9DE3F7), radius = 5.5f, center = Offset(gx, yMid))
-                    }
-                    for (m in ui.progressMarkers) {
-                        val cx = size.width * m.fraction.coerceIn(0f, 1f)
-                        drawCircle(EmberPalette.Ink, radius = if (m.isPlayer) 7f else 4.8f, center = Offset(cx, yMid))
-                        drawCircle(
-                            if (m.isPlayer) EmberPalette.Amber else EmberPalette.Cream,
-                            radius = if (m.isPlayer) 5f else 3.4f,
-                            center = Offset(cx, yMid),
-                        )
-                    }
-                }
+            if (!isLandscape) {
+                Spacer(Modifier.height(8.dp))
+                progressCanvas(Modifier.fillMaxWidth().padding(horizontal = 4.dp))
             }
 
             // Upcoming Curve Warning Banner
             val warn = ui.turnWarning
             if (warn != null) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(if (isLandscape) 4.dp else 6.dp))
                 Row(
                     modifier = Modifier
                         .background(EmberPalette.Dark.copy(alpha = 0.85f))
@@ -849,33 +894,34 @@ private fun EmberHudOverlay(
             }
         }
 
-        // Speedometer & Nitro Meter centered neatly below rear bumper above controls
+        // Speedometer & Nitro Meter: sits between bottom pedals in landscape or below car in portrait
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 86.dp),
+                .padding(bottom = if (isLandscape) 12.dp else 86.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     text = "${ui.speedKmh}",
                     fontFamily = BarlowCondensed,
-                    fontSize = 54.sp,
+                    fontSize = if (isLandscape) 42.sp else 54.sp,
                     fontStyle = FontStyle.Italic,
                     color = Color(0xFFFFFAF0),
-                    lineHeight = 54.sp,
+                    lineHeight = if (isLandscape) 42.sp else 54.sp,
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(
                     text = "KM/H",
                     fontFamily = BarlowCondensed,
-                    fontSize = 18.sp,
+                    fontSize = if (isLandscape) 15.sp else 18.sp,
                     color = EmberPalette.Cream,
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    modifier = Modifier.padding(bottom = 6.dp),
                 )
             }
             // 14-Segment Nitro Boost Meter
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                val segW = if (isLandscape) 8.dp else 10.dp
                 for (i in 0 until 14) {
                     val threshold = (i + 1) / 14f
                     val filled = ui.nitro >= threshold - 0.04f
@@ -885,7 +931,7 @@ private fun EmberHudOverlay(
                         i >= 8 -> EmberPalette.Amber
                         else -> EmberPalette.Cream
                     }
-                    Box(Modifier.size(width = 10.dp, height = 6.dp).background(col))
+                    Box(Modifier.size(width = segW, height = 6.dp).background(col))
                 }
             }
             if (ui.settings.tiltEnabled) {
@@ -903,6 +949,7 @@ private fun EmberHudOverlay(
         }
 
         // Bottom Multi-Touch Controls (Mirrorable for left-hand/right-hand preference)
+        val mainPedalSize = if (compactLandscape) 60.dp else 68.dp
         val steerPad: @Composable () -> Unit = {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 EmberTouchPedal(
@@ -911,7 +958,7 @@ private fun EmberHudOverlay(
                     subLabel = null,
                     held = ui.leftHeld,
                     accentColor = EmberPalette.Cream,
-                    sizeDp = 68.dp,
+                    sizeDp = mainPedalSize,
                     controlState = controlState,
                 )
                 EmberTouchPedal(
@@ -920,7 +967,7 @@ private fun EmberHudOverlay(
                     subLabel = null,
                     held = ui.rightHeld,
                     accentColor = EmberPalette.Cream,
-                    sizeDp = 68.dp,
+                    sizeDp = mainPedalSize,
                     controlState = controlState,
                 )
             }
@@ -934,17 +981,17 @@ private fun EmberHudOverlay(
                     subLabel = "BRAKE",
                     held = ui.brakeHeld,
                     accentColor = EmberPalette.BrakePeach,
-                    sizeDp = 64.dp,
+                    sizeDp = if (compactLandscape) 56.dp else 64.dp,
                     controlState = controlState,
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     EmberTouchPedal(
                         buttonId = "boost",
                         label = "⚡",
                         subLabel = "BOOST",
                         held = ui.isBoosting || ui.boostHeld,
                         accentColor = EmberPalette.Amber,
-                        sizeDp = if (ui.settings.autoThrottle) 68.dp else 60.dp,
+                        sizeDp = if (ui.settings.autoThrottle) mainPedalSize else 56.dp,
                         controlState = controlState,
                         ringFraction = ui.nitro,
                     )
@@ -955,7 +1002,7 @@ private fun EmberHudOverlay(
                             subLabel = "GAS",
                             held = ui.gasHeld,
                             accentColor = EmberPalette.Cream,
-                            sizeDp = 68.dp,
+                            sizeDp = mainPedalSize,
                             controlState = controlState,
                         )
                     }
@@ -1086,6 +1133,8 @@ private fun EmberHudCircleButton(
 @Composable
 private fun EmberControlsDialog(
     ui: EmberHudUiState,
+    orientationMode: String,
+    onCycleOrientation: () -> Unit,
     onUpdate: ((EmberSettings) -> EmberSettings) -> Unit,
     onRecentreTilt: () -> Unit,
     onDone: () -> Unit,
@@ -1162,6 +1211,16 @@ private fun EmberControlsDialog(
             EmberSettingRow("30 FPS Battery Mode", if (s.fps30Cap) "On" else "Off") {
                 onUpdate { it.copy(fps30Cap = !it.fps30Cap) }
             }
+            EmberSettingRow(
+                "Screen Orientation",
+                when (orientationMode) {
+                    "LANDSCAPE" -> "Landscape"
+                    "PORTRAIT" -> "Portrait"
+                    else -> "Auto"
+                },
+            ) {
+                onCycleOrientation()
+            }
 
             Spacer(Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1226,6 +1285,8 @@ private fun EmberPauseDialog(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0x9E091321))
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(20.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1235,6 +1296,7 @@ private fun EmberPauseDialog(
                 .fillMaxWidth()
                 .background(Color(0xFC0C1825))
                 .border(1.dp, EmberPalette.Cream.copy(alpha = 0.25f))
+                .verticalScroll(rememberScrollState())
                 .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -1253,12 +1315,19 @@ private fun EmberPauseDialog(
             EmberActionButton("RESUME", accent = true, onClick = onResume, modifier = Modifier.fillMaxWidth().height(48.dp))
             Spacer(Modifier.height(8.dp))
             EmberActionButton("CONTROLS", accent = false, onClick = onControls, modifier = Modifier.fillMaxWidth().height(48.dp))
+            if (!ui.isOnlineSprint) {
+                Spacer(Modifier.height(8.dp))
+                EmberActionButton("RESTART RUN", accent = false, onClick = onRestart, modifier = Modifier.fillMaxWidth().height(48.dp))
+                Spacer(Modifier.height(8.dp))
+                EmberActionButton("CHANGE RACE", accent = false, onClick = onChangeRace, modifier = Modifier.fillMaxWidth().height(48.dp))
+            }
             Spacer(Modifier.height(8.dp))
-            EmberActionButton("RESTART RUN", accent = false, onClick = onRestart, modifier = Modifier.fillMaxWidth().height(48.dp))
-            Spacer(Modifier.height(8.dp))
-            EmberActionButton("CHANGE RACE", accent = false, onClick = onChangeRace, modifier = Modifier.fillMaxWidth().height(48.dp))
-            Spacer(Modifier.height(8.dp))
-            EmberActionButton("EXIT TO ARENA", accent = false, onClick = onExitArena, modifier = Modifier.fillMaxWidth().height(48.dp))
+            EmberActionButton(
+                if (ui.isOnlineSprint) "RETURN TO LOBBY" else "EXIT TO ARENA",
+                accent = false,
+                onClick = onExitArena,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            )
         }
     }
 }
@@ -1276,6 +1345,7 @@ private fun EmberResultOrHandoffDialog(
     val diffMs = p2Ms - p1Ms
 
     val headline = when {
+        ui.isOnlineSprint -> "TIME SUBMITTED"
         isHandoff -> "PASS THE PHONE"
         ui.mode == EmberMode.DUEL -> when {
             diffMs == 0L -> "DEAD HEAT"
@@ -1283,7 +1353,7 @@ private fun EmberResultOrHandoffDialog(
             else -> "PLAYER 2 WINS"
         }
         ui.mode == EmberMode.TIME -> if (ui.isNewBest) "NEW BEST!" else "FINISHED"
-        else -> listOf("", "VICTORY", "2ND PLACE", "3RD PLACE", "4TH PLACE").getOrElse(ui.place) { "FINISHED" }
+        else -> listOf("", "VICTORY", "2ND PLACE", "3RD PLACE", "4TH PLACE", "5TH PLACE", "6TH PLACE").getOrElse(ui.place) { "FINISHED" }
     }
 
     val timeSummary = when {
@@ -1293,16 +1363,19 @@ private fun EmberResultOrHandoffDialog(
     }
 
     val subNote = when {
+        ui.isOnlineSprint -> "Uploaded to server · TOP ${ui.topSpeedKmh} KM/H"
         isHandoff -> "Give the device to Player 2. All held controls have been cleared."
         ui.mode == EmberMode.DUEL -> "SAME TRACK  /  SAME CAR"
         ui.mode == EmberMode.TIME -> "BEST  ${EmberEngine.formatLapMillis(ui.settings.bestTimesMs.getOrElse(ui.trackIndex) { ui.currentFinishMillis })}"
-        else -> "${listOf("ROOKIE", "SPORT", "PRO")[ui.level]}  /  TOP ${ui.topSpeedKmh} KM/H"
+        else -> "${listOf("ROOKIE", "SPORT", "PRO")[ui.level]} · ${ui.totalCars} CARS · TOP ${ui.topSpeedKmh} KM/H"
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0x9E091321))
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(20.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1312,6 +1385,7 @@ private fun EmberResultOrHandoffDialog(
                 .fillMaxWidth()
                 .background(Color(0xFC0C1825))
                 .border(1.dp, EmberPalette.Cream.copy(alpha = 0.25f))
+                .verticalScroll(rememberScrollState())
                 .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -1325,13 +1399,16 @@ private fun EmberResultOrHandoffDialog(
             Text(subNote, fontFamily = DmSans, fontSize = 14.sp, color = EmberPalette.Cream, textAlign = TextAlign.Center)
             Spacer(Modifier.height(18.dp))
             val primaryLabel = when {
+                ui.isOnlineSprint -> "BACK TO ONLINE LOBBY"
                 isHandoff -> "START PLAYER 2"
                 ui.mode == EmberMode.DUEL -> "REMATCH"
                 else -> "RACE AGAIN"
             }
             EmberActionButton(primaryLabel, accent = true, onClick = onPrimary, modifier = Modifier.fillMaxWidth().height(52.dp))
-            Spacer(Modifier.height(10.dp))
-            EmberActionButton("CHANGE RACE", accent = false, onClick = onSecondary, modifier = Modifier.fillMaxWidth().height(50.dp))
+            if (!ui.isOnlineSprint) {
+                Spacer(Modifier.height(10.dp))
+                EmberActionButton("CHANGE RACE", accent = false, onClick = onSecondary, modifier = Modifier.fillMaxWidth().height(50.dp))
+            }
         }
     }
 }

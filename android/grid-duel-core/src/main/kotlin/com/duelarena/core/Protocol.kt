@@ -101,6 +101,23 @@ data class CosmeticItemDto(
 )
 
 @Serializable
+data class LobbyStatusDto(
+    val waitingByGame: Map<String, Int> = emptyMap(),
+    val onlinePlayers: Int = 0,
+)
+
+@Serializable
+data class EmberOnlineStateDto(
+    val track: Int = 0,
+    val carCount: Int = 4,
+    val level: Int = 1,
+    val p1FinishMs: Long? = null,
+    val p2FinishMs: Long? = null,
+    val p1TopKmh: Int = 0,
+    val p2TopKmh: Int = 0,
+)
+
+@Serializable
 data class OnlineMatchSnapshot(
     val matchId: String,
     val mode: String, // QUICK, RANKED, PRIVATE, TOURNAMENT
@@ -118,6 +135,7 @@ data class OnlineMatchSnapshot(
     val yourMark: PlayerMark,
     val state: GridDuelState,
     val arenaState: ArenaState? = null,
+    val emberState: EmberOnlineStateDto? = null,
     val turnDeadlineMs: Long? = null,
     val serverNowMs: Long,
     val p1DisconnectedUntilMs: Long? = null,
@@ -162,6 +180,13 @@ data class WsEnvelope(
     val rating: Int? = null,
     val coins: Int? = null,
     val duplicate: Boolean? = null,
+    val emberTrack: Int? = null,
+    val emberCarCount: Int? = null,
+    val emberLevel: Int? = null,
+    val finishMillis: Long? = null,
+    val topSpeedKmh: Int? = null,
+    val waitingByGame: Map<String, Int>? = null,
+    val onlinePlayers: Int? = null,
 )
 
 @Serializable

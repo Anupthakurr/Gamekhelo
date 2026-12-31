@@ -215,4 +215,23 @@ class EmberPhysicsTest {
         assertTrue(run.done)
         assertTrue(run.cars[0].finish > 0.0)
     }
+
+    @Test
+    fun variableCarCountRunsSafelyFrom2To6Cars() {
+        for (carCount in listOf(2, 3, 4, 5, 6)) {
+            val run = EmberEngine.newRun(track = 0, mode = EmberMode.RACE, level = 1, carCount = carCount)
+            assertEquals(carCount, run.cars.size)
+            for (tick in 0 until 120 * 180) {
+                if (run.done) break
+                EmberEngine.step(run, EmberInput(gas = 1.0, assist = 0.5))
+                for (car in run.cars) {
+                    assertTrue(car.s.isFinite() && car.x.isFinite())
+                    assertTrue(abs(car.x) <= 5.351)
+                    assertTrue(car.v in 0.0..71.01)
+                }
+            }
+            assertTrue("Run with $carCount cars did not finish", run.done)
+            assertTrue(run.place in 1..carCount)
+        }
+    }
 }

@@ -3,6 +3,7 @@ package com.duelarena.app.vm
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.duelarena.app.BuildConfig
 import com.duelarena.app.data.local.DuelArenaDatabase
 import com.duelarena.app.data.local.MatchHistoryEntity
 import com.duelarena.app.data.local.PreferencesStore
@@ -46,7 +47,14 @@ data class PrivateRoomUi(
 data class OnlineUiState(
     val isConfigured: Boolean = false,
     val isBusy: Boolean = false,
+    val selectedOnlineGameId: String = "grid",
     val selectedGame: ArenaGameId = ArenaGameId.GRID,
+    val waitingByGame: Map<String, Int> = emptyMap(),
+    val onlinePlayers: Int = 0,
+    val emberTrack: Int = 0,
+    val emberCarCount: Int = 4,
+    val emberLevel: Int = 1,
+    val debugServerUrl: String = "",
     val userId: String? = null,
     val displayName: String = "Player",
     val profile: ProfileDto? = null,
@@ -87,6 +95,15 @@ class OnlineViewModel(
     private val savedMatchIds = HashSet<String>()
 
     init {
+        viewModelScope.launch {
+            if (BuildConfig.DEBUG) {
+                val savedUrl = prefs.settingsFlow.first().debugServerOverride
+                if (savedUrl.isNotEmpty()) {
+                    api.setDebugServerUrlOverride(savedUrl)
+                    _ui.update { it.copy(isConfigured = api.isConfigured, debugServerUrl = savedUrl) }
+                }
+            }
+        }
         viewModelScope.launch {
             api.wsState.collect { st ->
                 _ui.update { it.copy(connectionState = st) }
@@ -182,7 +199,72 @@ class OnlineViewModel(
     }
 
     fun selectGame(game: ArenaGameId) {
-        _ui.update { it.copy(selectedGame = game, errorBanner = null, selectedSquare = -1, pendingPromoMoves = emptyList()) }
+        _ui.update {
+            it.copy(
+                selectedOnlineGameId = game.id,
+                selectedGame = game,
+                errorBanner = null,
+                selectedSquare = -1,
+                pendingPromoMoves = emptyList(),
+            )
+        }
+    }
+
+    fun selectOnlineGame(gameId: String) {
+        val boardGame = ArenaGameId.fromId(gameId)
+        _ui.update {
+            it.copy(
+                selectedOnlineGameId = if (gameId == "ember") "ember" else (boardGame?.id ?: "grid"),
+                selectedGame = boardGame ?: it.selectedGame,
+                errorBanner = null,
+                selectedSquare = -1,
+                pendingPromoMoves = emptyList(),
+            )
+        }
+    }
+
+    fun selectEmberConfig(track: Int? = null, carCount: Int? = null, level: Int? = null) {
+        _ui.update {
+            it.copy(
+                emberTrack = (track ?: it.emberTrack).coerceIn(0, 2),
+                emberCarCount = (carCount ?: it.emberCarCount).coerceIn(2, 6),
+                emberLevel = (level ?: it.emberLevel).coerceIn(0, 2),
+            )
+        }
+    }
+
+    fun applyDebugServerUrl(rawUrl: String) {
+        if (!BuildConfig.DEBUG) return
+        val cleaned = rawUrl.trim().trimEnd('/')
+        if (cleaned.isNotEmpty() && !cleaned.startsWith("http://") && !cleaned.startsWith("https://")) {
+            _ui.update { it.copy(errorBanner = "Debug URL must start with http:// or https://") }
+            return
+        }
+        reconnectJob?.cancel()
+        api.setDebugServerUrlOverride(cleaned)
+        viewModelScope.launch {
+            prefs.setDebugServerOverride(cleaned)
+            prefs.clearOnlineSession(deleteKey = false)
+            token = null
+            _ui.update {
+                it.copy(
+                    isConfigured = api.isConfigured,
+                    debugServerUrl = cleaned,
+                    userId = null,
+                    profile = null,
+                    searchingMode = null,
+                    privateRoom = null,
+                    activeMatch = null,
+                    waitingByGame = emptyMap(),
+                    onlinePlayers = 0,
+                    errorBanner = null,
+                    infoBanner = if (cleaned.isEmpty()) "Reset to build default endpoint." else "Switched debug server to $cleaned",
+                )
+            }
+            if (api.isConfigured) {
+                initializeIfConfigured()
+            }
+        }
     }
 
     fun startQueue(mode: String) { // "QUICK" or "RANKED"
@@ -190,17 +272,23 @@ class OnlineViewModel(
             _ui.update { it.copy(errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
             return
         }
-        val game = _ui.value.selectedGame
-        if (mode == "RANKED" && !game.rankedEligible) {
-            _ui.update { it.copy(errorBanner = "${game.title} uses dice and is unranked. Choose Quick Match.") }
+        val cur = _ui.value
+        val gameId = cur.selectedOnlineGameId
+        val boardGame = ArenaGameId.fromId(gameId)
+        if (mode == "RANKED" && (boardGame == null || !boardGame.rankedEligible)) {
+            val label = if (gameId == "ember") "Ember Pass Sprint" else boardGame?.title ?: gameId
+            _ui.update { it.copy(errorBanner = "$label is unranked. Choose Quick Match or Play a Friend.") }
             return
         }
         val ok = api.sendEnvelope(
             WsEnvelope(
                 type = "queue_join",
                 mode = mode,
-                gameId = game.id,
-                rulesVersion = game.rulesVersion,
+                gameId = gameId,
+                rulesVersion = boardGame?.rulesVersion ?: 1,
+                emberTrack = if (gameId == "ember") cur.emberTrack else null,
+                emberCarCount = if (gameId == "ember") cur.emberCarCount else null,
+                emberLevel = if (gameId == "ember") cur.emberLevel else null,
             ),
         )
         if (!ok) {
@@ -216,9 +304,36 @@ class OnlineViewModel(
     }
 
     fun createPrivateRoom() {
-        val game = _ui.value.selectedGame
-        if (!api.sendEnvelope(WsEnvelope(type = "room_create", gameId = game.id, rulesVersion = game.rulesVersion))) {
+        val cur = _ui.value
+        val gameId = cur.selectedOnlineGameId
+        val boardGame = ArenaGameId.fromId(gameId)
+        if (
+            !api.sendEnvelope(
+                WsEnvelope(
+                    type = "room_create",
+                    gameId = gameId,
+                    rulesVersion = boardGame?.rulesVersion ?: 1,
+                    emberTrack = if (gameId == "ember") cur.emberTrack else null,
+                    emberCarCount = if (gameId == "ember") cur.emberCarCount else null,
+                    emberLevel = if (gameId == "ember") cur.emberLevel else null,
+                ),
+            )
+        ) {
             _ui.update { it.copy(errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
+        }
+    }
+
+    fun submitEmberFinish(matchId: String, finishMillis: Long, topSpeedKmh: Int) {
+        val ok = api.sendEnvelope(
+            WsEnvelope(
+                type = "ember_finish",
+                matchId = matchId,
+                finishMillis = finishMillis,
+                topSpeedKmh = topSpeedKmh,
+            ),
+        )
+        if (!ok) {
+            _ui.update { it.copy(errorBanner = "Could not deliver race finish to server. Reconnect to sync.") }
         }
     }
 
@@ -359,6 +474,10 @@ class OnlineViewModel(
         val t = token ?: return
         val gameId = _ui.value.selectedGame.let { if (it.rankedEligible) it.id else "grid" }
         viewModelScope.launch {
+            val lobby = api.fetchLobby()
+            if (lobby is ApiOutcome.Ok) {
+                _ui.update { it.copy(waitingByGame = lobby.value.waitingByGame, onlinePlayers = lobby.value.onlinePlayers) }
+            }
             val lb = api.fetchLeaderboard(t, gameId)
             if (lb is ApiOutcome.Ok) _ui.update { it.copy(leaderboard = lb.value) }
             val hist = api.fetchOnlineHistory(t)
@@ -480,7 +599,17 @@ class OnlineViewModel(
                     cur.copy(
                         userId = env.userId ?: cur.userId,
                         profile = updatedProfile,
+                        waitingByGame = env.waitingByGame ?: cur.waitingByGame,
+                        onlinePlayers = env.onlinePlayers ?: cur.onlinePlayers,
                         errorBanner = null,
+                    )
+                }
+            }
+            "lobby_status" -> {
+                _ui.update {
+                    it.copy(
+                        waitingByGame = env.waitingByGame ?: it.waitingByGame,
+                        onlinePlayers = env.onlinePlayers ?: it.onlinePlayers,
                     )
                 }
             }
@@ -499,13 +628,15 @@ class OnlineViewModel(
             }
             "room_state" -> {
                 val code = env.roomCode ?: return
-                val roomGame = ArenaGameId.fromId(env.gameId ?: _ui.value.selectedGame.id) ?: _ui.value.selectedGame
+                val rawGameId = env.gameId ?: _ui.value.selectedOnlineGameId
+                val roomGame = ArenaGameId.fromId(rawGameId) ?: _ui.value.selectedGame
                 _ui.update {
                     it.copy(
+                        selectedOnlineGameId = if (rawGameId == "ember") "ember" else roomGame.id,
                         selectedGame = roomGame,
                         privateRoom = PrivateRoomUi(
                             roomCode = code,
-                            gameId = roomGame.id,
+                            gameId = if (rawGameId == "ember") "ember" else roomGame.id,
                             hostName = env.hostName,
                             guestName = env.guestName,
                             hostReady = env.hostReady ?: false,
@@ -519,12 +650,13 @@ class OnlineViewModel(
             "match_state" -> {
                 val snap = env.snapshot ?: return
                 val offset = snap.serverNowMs - System.currentTimeMillis()
-                val matchGame = ArenaGameId.fromId(snap.gameId) ?: _ui.value.selectedGame
+                val matchGame = ArenaGameId.fromId(snap.gameId)
                 val arena = snap.arenaState
-                val legal = if (arena != null && !arena.isTerminal()) ArenaRules.actions(arena) else emptyList()
+                val legal = if (snap.gameId != "ember" && arena != null && !arena.isTerminal()) ArenaRules.actions(arena) else emptyList()
                 _ui.update {
                     it.copy(
-                        selectedGame = matchGame,
+                        selectedOnlineGameId = snap.gameId,
+                        selectedGame = matchGame ?: it.selectedGame,
                         activeMatch = snap,
                         legalActions = legal,
                         selectedSquare = -1,

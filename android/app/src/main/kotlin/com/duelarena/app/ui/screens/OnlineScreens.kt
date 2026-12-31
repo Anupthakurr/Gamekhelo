@@ -1,6 +1,7 @@
 package com.duelarena.app.ui.screens
 
 import android.content.Intent
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,8 +31,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.duelarena.app.BuildConfig
 import com.duelarena.app.data.local.UserSettings
 import com.duelarena.app.data.remote.SocketConnectionState
 import com.duelarena.app.ui.components.ArenaBoardHost
@@ -45,6 +48,7 @@ import com.duelarena.app.vm.OnlineUiState
 import com.duelarena.core.ArenaAction
 import com.duelarena.core.ArenaGameId
 import com.duelarena.core.CellCoord
+import com.duelarena.core.EmberEngine
 import com.duelarena.core.GameStatus
 import com.duelarena.core.PlayerMark
 
@@ -54,7 +58,9 @@ fun OnlineHubScreen(
     ui: OnlineUiState,
     settings: UserSettings,
     onRetryConnect: () -> Unit,
-    onSelectGame: (ArenaGameId) -> Unit,
+    onSelectOnlineGame: (String) -> Unit,
+    onSelectEmberConfig: (track: Int?, carCount: Int?, level: Int?) -> Unit,
+    onApplyDebugServerUrl: (String) -> Unit,
     onQueueQuick: () -> Unit,
     onQueueRanked: () -> Unit,
     onCancelQueue: () -> Unit,
@@ -68,6 +74,7 @@ fun OnlineHubScreen(
     onOnlineRollDie: () -> Unit,
     onChooseOnlinePromotion: (ArenaAction) -> Unit,
     onCancelOnlinePromotion: () -> Unit,
+    onLaunchOnlineEmberSprint: (matchId: String, track: Int, carCount: Int, level: Int) -> Unit,
     onResignOnline: () -> Unit,
     onRematchOnline: () -> Unit,
     onExitFinishedMatch: () -> Unit,
@@ -79,19 +86,16 @@ fun OnlineHubScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val config = LocalConfiguration.current
+    val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE || config.screenHeightDp < 520
+
     var roomCodeInput by remember { mutableStateOf("") }
+    var debugUrlInput by remember(ui.debugServerUrl) { mutableStateOf(ui.debugServerUrl) }
     var myReady by remember { mutableStateOf(false) }
     var confirmResign by remember { mutableStateOf(false) }
 
     val match = ui.activeMatch
     if (match != null) {
-        val matchGame = ArenaGameId.fromId(match.gameId) ?: ArenaGameId.GRID
-        val arena = match.arenaState
-        val mySeat = if (match.yourMark == PlayerMark.P1) 0 else 1
-        val myTurn = if (arena != null) (!arena.isTerminal() && arena.turn == mySeat) else (!match.state.isTerminal() && match.state.currentPlayer == match.yourMark)
-        val oppUserId = if (match.yourMark == PlayerMark.P1) match.playerP2Id else match.playerP1Id
-        val myDelta = if (match.yourMark == PlayerMark.P1) match.ratingDeltaP1 else match.ratingDeltaP2
-
         if (confirmResign) {
             AlertDialog(
                 onDismissRequest = { confirmResign = false },
@@ -111,30 +115,156 @@ fun OnlineHubScreen(
             )
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(PrintColors.Paper)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("${matchGame.title.uppercase()} · ${match.mode} · PLY ${arena?.ply ?: match.state.moveCount}", style = MaterialTheme.typography.labelLarge, color = PrintColors.Ink)
-                // Distinct server turn clock (60s Chess, 20s others; absent in untimed computer mode!)
-                Text(
-                    text = if (!match.state.isTerminal() && ui.remainingTurnSec != null) {
-                        "CLOCK ${ui.remainingTurnSec}s"
-                    } else if (ui.connectionState is SocketConnectionState.Connected) "ONLINE" else "RECONNECTING",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if ((ui.remainingTurnSec ?: 20) <= 5) PrintColors.Vermilion else PrintColors.Ink,
-                )
-            }
+        val oppUserId = if (match.yourMark == PlayerMark.P1) match.playerP2Id else match.playerP1Id
+        val myDelta = if (match.yourMark == PlayerMark.P1) match.ratingDeltaP1 else match.ratingDeltaP2
 
+        // Ember Pass Online Sprint lobby/card view
+        if (match.gameId == "ember") {
+            val es = match.emberState
+            val trackIdx = (es?.track ?: ui.emberTrack).coerceIn(0, EmberEngine.tracks.lastIndex)
+            val carCount = (es?.carCount ?: ui.emberCarCount).coerceIn(2, 6)
+            val levelIdx = (es?.level ?: ui.emberLevel).coerceIn(0, 2)
+            val myFinishMs = if (match.yourMark == PlayerMark.P1) es?.p1FinishMs else es?.p2FinishMs
+            val oppFinishMs = if (match.yourMark == PlayerMark.P1) es?.p2FinishMs else es?.p1FinishMs
+            val oppName = if (match.yourMark == PlayerMark.P1) match.playerP2Name else match.playerP1Name
+            val myName = if (match.yourMark == PlayerMark.P1) match.playerP1Name else match.playerP2Name
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(PrintColors.Paper)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("EMBER PASS SPRINT · ${match.mode}", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
+                    Text(
+                        text = if (!match.state.isTerminal() && ui.remainingTurnSec != null) "CLOCK ${ui.remainingTurnSec}s" else "ONLINE",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PrintColors.Vermilion,
+                    )
+                }
+
+                PortraitVsHeader(
+                    p1Name = match.playerP1Name,
+                    p2Name = match.playerP2Name,
+                    activePlayer = null,
+                    p1Sub = es?.p1FinishMs?.let { EmberEngine.formatLapMillis(it) } ?: "Racing…",
+                    p2Sub = es?.p2FinishMs?.let { EmberEngine.formatLapMillis(it) } ?: "Racing…",
+                    compact = isLandscape,
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(PrintColors.PaperRecessed)
+                        .border(1.5.dp, PrintColors.Ink)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "COURSE: ${EmberEngine.tracks[trackIdx].name.uppercase()} · $carCount CARS · ${listOf("ROOKIE", "SPORT", "PRO")[levelIdx]}",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = PrintColors.Ink,
+                    )
+                    Text(
+                        "$myName: ${myFinishMs?.let { EmberEngine.formatLapMillis(it) } ?: "Not finished"}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = PrintColors.Ink,
+                    )
+                    Text(
+                        "$oppName: ${oppFinishMs?.let { EmberEngine.formatLapMillis(it) } ?: "Still racing…"}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = PrintColors.Muted,
+                    )
+
+                    if (!match.state.isTerminal() && myFinishMs == null) {
+                        PrintPrimaryButton(
+                            text = "Launch 3D Sprint Race >>",
+                            onClick = { onLaunchOnlineEmberSprint(match.matchId, trackIdx, carCount, levelIdx) },
+                            reducedMotion = settings.reducedMotion,
+                        )
+                    } else if (!match.state.isTerminal()) {
+                        Text(
+                            "Your time is locked! Waiting for opponent to finish the course…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PrintColors.Vermilion,
+                        )
+                    }
+                }
+
+                if (match.state.isTerminal()) {
+                    val heading = when {
+                        match.state.status == GameStatus.VOID_OUTAGE -> "Sprint Voided (Outage)"
+                        match.state.status == GameStatus.DRAW -> "Dead Heat"
+                        match.state.winner == match.yourMark -> "Fastest Time — Victory!"
+                        else -> "2nd Place — Defeat"
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(PrintColors.PaperRecessed)
+                            .border(1.5.dp, PrintColors.Ink)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(heading.uppercase(), style = MaterialTheme.typography.headlineSmall, color = PrintColors.Vermilion)
+                        Text("Arena Coins earned: +${match.coinsAwardedYou}", style = MaterialTheme.typography.bodySmall, color = PrintColors.Ink)
+                        PrintPrimaryButton(
+                            text = "Rematch",
+                            onClick = onRematchOnline,
+                            reducedMotion = settings.reducedMotion,
+                            modifier = Modifier.height(48.dp),
+                        )
+                        OutlineActionButton("Back to Lobby", onClick = onExitFinishedMatch, modifier = Modifier.fillMaxWidth())
+                    }
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlineActionButton("Forfeit Sprint", onClick = { confirmResign = true }, accent = true)
+                        OutlineActionButton("Report", onClick = { onReportOpponent(oppUserId, match.matchId, "STALLING") })
+                        OutlineActionButton("Block", onClick = { onBlockOpponent(oppUserId) })
+                    }
+                }
+            }
+            return
+        }
+
+        val matchGame = ArenaGameId.fromId(match.gameId) ?: ArenaGameId.GRID
+        val arena = match.arenaState
+        val mySeat = if (match.yourMark == PlayerMark.P1) 0 else 1
+        val myTurn = if (arena != null) (!arena.isTerminal() && arena.turn == mySeat) else (!match.state.isTerminal() && match.state.currentPlayer == match.yourMark)
+
+        val onlineBoardBlock: @Composable (Modifier) -> Unit = { mod ->
+            Box(modifier = mod) {
+                if (arena != null) {
+                    ArenaBoardHost(
+                        game = matchGame,
+                        state = arena,
+                        legalActions = ui.legalActions,
+                        selectedSquare = ui.selectedSquare,
+                        enabled = myTurn,
+                        reducedMotion = settings.reducedMotion,
+                        onSquareTap = onOnlineSquareTap,
+                        onDirectAction = onOnlineDirectAction,
+                    )
+                } else {
+                    GridDuelBoard(
+                        state = match.state,
+                        enabled = myTurn,
+                        reducedMotion = settings.reducedMotion,
+                        boardStyle = settings.boardStyle,
+                        onCellClick = onOnlineMove,
+                    )
+                }
+            }
+        }
+
+        val onlineControlsBlock: @Composable () -> Unit = {
             if (ui.opponentGraceSec != null && ui.opponentGraceSec > 0) {
                 Box(
                     modifier = Modifier
@@ -151,83 +281,54 @@ fun OnlineHubScreen(
                 }
             }
 
-            PortraitVsHeader(
-                p1Name = match.playerP1Name,
-                p2Name = match.playerP2Name,
-                activePlayer = match.state.currentPlayer,
-                p1Sub = if (matchGame.rankedEligible) "${match.playerP1Rating} Elo" else "Fox",
-                p2Sub = if (matchGame.rankedEligible) "${match.playerP2Rating} Elo" else "Raven",
-            )
-
-            if (arena != null) {
-                ArenaBoardHost(
-                    game = matchGame,
-                    state = arena,
-                    legalActions = ui.legalActions,
-                    selectedSquare = ui.selectedSquare,
-                    enabled = myTurn,
-                    reducedMotion = settings.reducedMotion,
-                    onSquareTap = onOnlineSquareTap,
-                    onDirectAction = onOnlineDirectAction,
-                )
-
-                if (ui.pendingPromoMoves.isNotEmpty()) {
-                    Column(
-                        Modifier.fillMaxWidth().background(PrintColors.PaperRecessed).border(1.5.dp, PrintColors.Ink).padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("PROMOTE PAWN", style = MaterialTheme.typography.labelLarge, color = PrintColors.Ink)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ui.pendingPromoMoves.forEach { pm ->
-                                val label = when (pm.promote) {
-                                    5 -> "Queen"
-                                    4 -> "Rook"
-                                    3 -> "Bishop"
-                                    else -> "Knight"
-                                }
-                                OutlineActionButton(label, accent = pm.promote == 5, onClick = { onChooseOnlinePromotion(pm) })
+            if (arena != null && ui.pendingPromoMoves.isNotEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().background(PrintColors.PaperRecessed).border(1.5.dp, PrintColors.Ink).padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("PROMOTE PAWN", style = MaterialTheme.typography.labelLarge, color = PrintColors.Ink)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ui.pendingPromoMoves.forEach { pm ->
+                            val label = when (pm.promote) {
+                                5 -> "Queen"
+                                4 -> "Rook"
+                                3 -> "Bishop"
+                                else -> "Knight"
                             }
-                            OutlineActionButton("Cancel", onClick = onCancelOnlinePromotion)
+                            OutlineActionButton(label, accent = pm.promote == 5, onClick = { onChooseOnlinePromotion(pm) })
                         }
+                        OutlineActionButton("Cancel", onClick = onCancelOnlinePromotion)
                     }
                 }
+            }
 
-                if (matchGame.isDiceGame && !arena.isTerminal()) {
-                    val needsRoll = myTurn && ui.legalActions.any { it.roll == true }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PrintDieFace(
-                            value = if (matchGame == ArenaGameId.LUDO && arena.die > 0) arena.die else (match.rolledDie ?: arena.last?.die ?: 0),
-                            size = 48.dp,
+            if (arena != null && matchGame.isDiceGame && !arena.isTerminal()) {
+                val needsRoll = myTurn && ui.legalActions.any { it.roll == true }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PrintDieFace(
+                        value = if (matchGame == ArenaGameId.LUDO && arena.die > 0) arena.die else (match.rolledDie ?: arena.last?.die ?: 0),
+                        size = 48.dp,
+                    )
+                    if (needsRoll) {
+                        PrintPrimaryButton(
+                            text = "Roll Fair Die (Server)",
+                            onClick = onOnlineRollDie,
+                            reducedMotion = settings.reducedMotion,
+                            modifier = Modifier.weight(1f).height(48.dp),
                         )
-                        if (needsRoll) {
-                            PrintPrimaryButton(
-                                text = "Roll Fair Die (Server)",
-                                onClick = onOnlineRollDie,
-                                reducedMotion = settings.reducedMotion,
-                                modifier = Modifier.weight(1f).height(48.dp),
-                            )
-                        } else {
-                            Text(
-                                text = if (myTurn && matchGame == ArenaGameId.LUDO && arena.die > 0) "Tap highlighted token A–D" else if (myTurn) "Choose your move" else "Waiting for opponent…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = PrintColors.Muted,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                    } else {
+                        Text(
+                            text = if (myTurn && matchGame == ArenaGameId.LUDO && arena.die > 0) "Tap highlighted token A–D" else if (myTurn) "Choose your move" else "Waiting for opponent…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = PrintColors.Muted,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
-            } else {
-                GridDuelBoard(
-                    state = match.state,
-                    enabled = myTurn,
-                    reducedMotion = settings.reducedMotion,
-                    boardStyle = settings.boardStyle,
-                    onCellClick = onOnlineMove,
-                )
             }
 
             if (match.state.isTerminal()) {
@@ -268,6 +369,68 @@ fun OnlineHubScreen(
                     OutlineActionButton("Resign", onClick = { confirmResign = true }, accent = true)
                     OutlineActionButton("Report", onClick = { onReportOpponent(oppUserId, match.matchId, "STALLING") })
                     OutlineActionButton("Block", onClick = { onBlockOpponent(oppUserId) })
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(PrintColors.Paper)
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("${matchGame.title.uppercase()} · ${match.mode} · PLY ${arena?.ply ?: match.state.moveCount}", style = MaterialTheme.typography.labelLarge, color = PrintColors.Ink)
+                Text(
+                    text = if (!match.state.isTerminal() && ui.remainingTurnSec != null) {
+                        "CLOCK ${ui.remainingTurnSec}s"
+                    } else if (ui.connectionState is SocketConnectionState.Connected) "ONLINE" else "RECONNECTING",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if ((ui.remainingTurnSec ?: 20) <= 5) PrintColors.Vermilion else PrintColors.Ink,
+                )
+            }
+
+            if (isLandscape) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    onlineBoardBlock(Modifier.weight(1f))
+                    Column(
+                        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PortraitVsHeader(
+                            p1Name = match.playerP1Name,
+                            p2Name = match.playerP2Name,
+                            activePlayer = match.state.currentPlayer,
+                            p1Sub = if (matchGame.rankedEligible) "${match.playerP1Rating} Elo" else "Fox",
+                            p2Sub = if (matchGame.rankedEligible) "${match.playerP2Rating} Elo" else "Raven",
+                            compact = true,
+                        )
+                        onlineControlsBlock()
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PortraitVsHeader(
+                        p1Name = match.playerP1Name,
+                        p2Name = match.playerP2Name,
+                        activePlayer = match.state.currentPlayer,
+                        p1Sub = if (matchGame.rankedEligible) "${match.playerP1Rating} Elo" else "Fox",
+                        p2Sub = if (matchGame.rankedEligible) "${match.playerP2Rating} Elo" else "Raven",
+                    )
+                    onlineBoardBlock(Modifier.fillMaxWidth())
+                    onlineControlsBlock()
                 }
             }
         }
@@ -342,7 +505,35 @@ fun OnlineHubScreen(
             Text(ui.infoBanner, style = MaterialTheme.typography.bodySmall, color = PrintColors.Vermilion)
         }
 
+        if (BuildConfig.DEBUG) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(PrintColors.PaperRecessed)
+                    .border(1.dp, PrintColors.RuleDecorative)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("DEBUG LAN SERVER OVERRIDE", style = MaterialTheme.typography.labelLarge, color = PrintColors.Ink)
+                OutlinedTextField(
+                    value = debugUrlInput,
+                    onValueChange = { debugUrlInput = it },
+                    label = { Text("Local Wrangler URL (e.g. http://192.168.1.5:8787)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlineActionButton("Connect URL", accent = true, onClick = { onApplyDebugServerUrl(debugUrlInput) })
+                    if (debugUrlInput.isNotEmpty()) {
+                        OutlineActionButton("Clear", onClick = { debugUrlInput = ""; onApplyDebugServerUrl("") })
+                    }
+                }
+            }
+        }
+
         if (ui.isConfigured) {
+            val isEmber = ui.selectedOnlineGameId == "ember"
+            val selectedTitle = if (isEmber) "Ember Pass Sprint" else ui.selectedGame.title
             if (ui.searchingMode != null) {
                 Column(
                     modifier = Modifier
@@ -353,12 +544,12 @@ fun OnlineHubScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        "SEARCHING ${ui.selectedGame.title.uppercase()} ${ui.searchingMode} · ${ui.searchElapsedSec}s",
+                        "SEARCHING ${selectedTitle.uppercase()} ${ui.searchingMode} · ${ui.searchElapsedSec}s",
                         style = MaterialTheme.typography.headlineSmall,
                         color = PrintColors.Ink,
                     )
                     Text(
-                        "Waiting for another human player. Bots are never silently substituted.",
+                        "Waiting for another human player playing ${selectedTitle}. Bots are never silently substituted.",
                         style = MaterialTheme.typography.bodySmall,
                         color = PrintColors.Muted,
                     )
@@ -369,7 +560,7 @@ fun OnlineHubScreen(
                 }
             } else if (ui.privateRoom != null) {
                 val room = ui.privateRoom
-                val roomGame = ArenaGameId.fromId(room.gameId) ?: ui.selectedGame
+                val roomTitle = if (room.gameId == "ember") "Ember Pass Sprint" else (ArenaGameId.fromId(room.gameId)?.title ?: ui.selectedGame.title)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -378,7 +569,7 @@ fun OnlineHubScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("${roomGame.title.uppercase()} · CODE: ${room.roomCode}", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Vermilion)
+                    Text("${roomTitle.uppercase()} · CODE: ${room.roomCode}", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Vermilion)
                     Text("Host: ${room.hostName ?: "Waiting"} (${if (room.hostReady) "Ready" else "Not ready"})", color = PrintColors.Ink)
                     Text("Guest: ${room.guestName ?: "Waiting"} (${if (room.guestReady) "Ready" else "Not ready"})", color = PrintColors.Ink)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -390,7 +581,7 @@ fun OnlineHubScreen(
                         OutlineActionButton("Share Code", onClick = {
                             val intent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, "Join my ${roomGame.title} room on DuelArena! Code: ${room.roomCode}")
+                                putExtra(Intent.EXTRA_TEXT, "Join my $roomTitle room on DuelArena! Code: ${room.roomCode}")
                             }
                             context.startActivity(Intent.createChooser(intent, "Share Room Code"))
                         })
@@ -398,27 +589,74 @@ fun OnlineHubScreen(
                     }
                 }
             } else {
-                Text("SELECT ONLINE GAME", style = MaterialTheme.typography.labelLarge, color = PrintColors.Muted)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ArenaGameId.entries.forEach { g ->
-                        OutlineActionButton(
-                            label = g.title,
-                            accent = ui.selectedGame == g,
-                            onClick = { onSelectGame(g) },
-                        )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("SELECT ONLINE GAME (MATCH SAME GAME)", style = MaterialTheme.typography.labelLarge, color = PrintColors.Muted)
+                    if (ui.onlinePlayers > 0) {
+                        Text("${ui.onlinePlayers} ONLINE", style = MaterialTheme.typography.labelSmall, color = PrintColors.Vermilion)
                     }
                 }
-                Text(
-                    "${ui.selectedGame.title} · ${ui.selectedGame.onlineTurnSeconds}s clock${if (!ui.selectedGame.rankedEligible) " · Dice game (Unranked)" else " · Elo Ranked eligible"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = PrintColors.Muted,
-                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ArenaGameId.entries.forEach { g ->
+                        val waitCount = ui.waitingByGame[g.id] ?: 0
+                        OutlineActionButton(
+                            label = if (waitCount > 0) "${g.title} ($waitCount)" else g.title,
+                            accent = ui.selectedOnlineGameId == g.id,
+                            onClick = { onSelectOnlineGame(g.id) },
+                        )
+                    }
+                    val emberWait = ui.waitingByGame["ember"] ?: 0
+                    OutlineActionButton(
+                        label = if (emberWait > 0) "Ember Pass ($emberWait)" else "Ember Pass",
+                        accent = isEmber,
+                        onClick = { onSelectOnlineGame("ember") },
+                    )
+                }
+
+                if (isEmber) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(PrintColors.PaperRecessed)
+                            .border(1.dp, PrintColors.RuleDecorative)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "Ember Pass Sprint · Track ${EmberEngine.tracks[ui.emberTrack].name} · ${ui.emberCarCount} Cars",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PrintColors.Ink,
+                        )
+                        Text("TRACK", style = MaterialTheme.typography.labelSmall, color = PrintColors.Muted)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            EmberEngine.tracks.forEachIndexed { idx, t ->
+                                OutlineActionButton(t.name, accent = ui.emberTrack == idx, onClick = { onSelectEmberConfig(idx, null, null) })
+                            }
+                        }
+                        Text("NUMBER OF CARS", style = MaterialTheme.typography.labelSmall, color = PrintColors.Muted)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            (2..6).forEach { cnt ->
+                                OutlineActionButton("$cnt Cars", accent = ui.emberCarCount == cnt, onClick = { onSelectEmberConfig(null, cnt, null) })
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        "${ui.selectedGame.title} · ${ui.selectedGame.onlineTurnSeconds}s clock${if (!ui.selectedGame.rankedEligible) " · Dice game (Unranked)" else " · Elo Ranked eligible"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PrintColors.Muted,
+                    )
+                }
+
                 PrintPrimaryButton(
-                    text = "Quick Match (${ui.selectedGame.title})",
+                    text = "Quick Match ($selectedTitle)",
                     onClick = onQueueQuick,
                     reducedMotion = settings.reducedMotion,
                 )
-                if (ui.selectedGame.rankedEligible) {
+                if (!isEmber && ui.selectedGame.rankedEligible) {
                     OutlineActionButton(
                         label = "Ranked Match (Elo)",
                         onClick = onQueueRanked,
@@ -433,7 +671,7 @@ fun OnlineHubScreen(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("PRIVATE FRIEND ROOM (${ui.selectedGame.title.uppercase()})", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
+                    Text("PRIVATE FRIEND ROOM (${selectedTitle.uppercase()})", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
                     OutlineActionButton("Create 6-Char Room", onClick = onCreateRoom, modifier = Modifier.fillMaxWidth().height(44.dp))
                     OutlinedTextField(
                         value = roomCodeInput,

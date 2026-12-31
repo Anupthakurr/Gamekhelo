@@ -30,6 +30,7 @@ data class EmberSettings(
     val tiltEnabled: Boolean = false,
     val steerSensitivity: Float = 1.0f,
     val fps30Cap: Boolean = false,
+    val raceCarCount: Int = 4,
     val bestTimesMs: List<Long> = listOf(0L, 0L, 0L),
 )
 
@@ -45,6 +46,7 @@ class EmberStorage(private val context: Context) {
         val TILT = booleanPreferencesKey("ember_tilt")
         val SENSITIVITY = floatPreferencesKey("ember_sensitivity")
         val FPS30 = booleanPreferencesKey("ember_fps30")
+        val CAR_COUNT = intPreferencesKey("ember_car_count")
         val PHYSICS_VER = intPreferencesKey("ember_physics_ver")
         val BEST_0 = longPreferencesKey("ember_best_0")
         val BEST_1 = longPreferencesKey("ember_best_1")
@@ -68,6 +70,7 @@ class EmberStorage(private val context: Context) {
             tiltEnabled = p[Keys.TILT] ?: false,
             steerSensitivity = (p[Keys.SENSITIVITY] ?: 1.0f).coerceIn(0.6f, 1.6f),
             fps30Cap = p[Keys.FPS30] ?: false,
+            raceCarCount = (p[Keys.CAR_COUNT] ?: 4).coerceIn(2, 6),
             bestTimesMs = if (sameVersion) {
                 listOf(
                     p[Keys.BEST_0] ?: 0L,
@@ -93,6 +96,7 @@ class EmberStorage(private val context: Context) {
                 tiltEnabled = p[Keys.TILT] ?: false,
                 steerSensitivity = (p[Keys.SENSITIVITY] ?: 1.0f).coerceIn(0.6f, 1.6f),
                 fps30Cap = p[Keys.FPS30] ?: false,
+                raceCarCount = (p[Keys.CAR_COUNT] ?: 4).coerceIn(2, 6),
             )
             val next = transform(current)
             p[Keys.AUTO] = next.autoThrottle
@@ -105,6 +109,7 @@ class EmberStorage(private val context: Context) {
             p[Keys.TILT] = next.tiltEnabled
             p[Keys.SENSITIVITY] = next.steerSensitivity.coerceIn(0.6f, 1.6f)
             p[Keys.FPS30] = next.fps30Cap
+            p[Keys.CAR_COUNT] = next.raceCarCount.coerceIn(2, 6)
         }
     }
 

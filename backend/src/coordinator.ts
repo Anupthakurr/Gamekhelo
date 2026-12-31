@@ -2,9 +2,14 @@ import {
   ARENA_GAME_META,
   ArenaEngineState,
   ArenaGameId,
+  EmberOnlineState,
+  ONLINE_GAME_META,
+  OnlineGameId,
   applyServerAction,
   createArenaGame,
+  createEmberOnlineState,
   isArenaGameId,
+  isOnlineGameId,
 } from './arenaAdapter';
 import {
   DISCONNECT_GRACE_MS,
@@ -85,6 +90,7 @@ interface RoomRow {
   guest_id: string | null;
   game_id: string;
   rules_version: number;
+  options_json?: string | null;
   host_ready: number;
   guest_ready: number;
   active_match_id: string | null;
@@ -110,6 +116,11 @@ interface WsIncoming {
   col?: number;
   action?: Record<string, unknown>;
   ready?: boolean;
+  emberTrack?: number;
+  emberCarCount?: number;
+  emberLevel?: number;
+  finishMillis?: number;
+  topSpeedKmh?: number;
 }
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -141,8 +152,10 @@ export class DuelArenaCoordinator {
     const optionalAlters = [
       `ALTER TABLE queue ADD COLUMN game_id TEXT NOT NULL DEFAULT 'grid'`,
       `ALTER TABLE queue ADD COLUMN rules_version INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE queue ADD COLUMN options_json TEXT`,
       `ALTER TABLE rooms ADD COLUMN game_id TEXT NOT NULL DEFAULT 'grid'`,
       `ALTER TABLE rooms ADD COLUMN rules_version INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE rooms ADD COLUMN options_json TEXT`,
       `ALTER TABLE matches ADD COLUMN game_id TEXT NOT NULL DEFAULT 'grid'`,
       `ALTER TABLE matches ADD COLUMN rules_version INTEGER NOT NULL DEFAULT 1`,
       `ALTER TABLE matches ADD COLUMN turn_duration_ms INTEGER NOT NULL DEFAULT 20000`,
@@ -171,12 +184,12 @@ export class DuelArenaCoordinator {
     this.initialized = true;
   }
 
-  private resolveGameSelection(rawGameId?: unknown, rawVersion?: unknown): { ok: true; gameId: ArenaGameId; rulesVersion: number } | { ok: false; code: string; message: string } {
+  private resolveGameSelection(rawGameId?: unknown, rawVersion?: unknown): { ok: true; gameId: OnlineGameId; rulesVersion: number } | { ok: false; code: string; message: string } {
     const gameIdRaw = rawGameId === undefined || rawGameId === null || rawGameId === '' ? 'grid' : rawGameId;
-    if (!isArenaGameId(gameIdRaw)) {
+    if (!isOnlineGameId(gameIdRaw)) {
       return { ok: false, code: 'BAD_GAME', message: 'Selected game is not eligible for online play.' };
     }
-    const meta = ARENA_GAME_META[gameIdRaw];
+    const meta = ONLINE_GAME_META[gameIdRaw];
     if (rawVersion !== undefined && rawVersion !== null) {
       if (typeof rawVersion !== 'number' || rawVersion !== meta.rulesVersion) {
         return { ok: false, code: 'RULES_VERSION_MISMATCH', message: 'Update your app to match server rules version.' };
@@ -185,7 +198,7 @@ export class DuelArenaCoordinator {
     return { ok: true, gameId: gameIdRaw, rulesVersion: meta.rulesVersion };
   }
 
-  private getGameStats(userId: string, gameId: ArenaGameId): { rating: number; wins: number; losses: number; draws: number } {
+  private getGameStats(userId: string, gameId: OnlineGameId): { rating: number; wins: number; losses: number; draws: number } {
     const rows = this.sql.exec<{ rating: number; wins: number; losses: number; draws: number }>(
       `SELECT rating, wins, losses, draws FROM ratings WHERE user_id = ? AND game_id = ?`,
       userId,
@@ -193,6 +206,33 @@ export class DuelArenaCoordinator {
     ).toArray();
     if (rows.length > 0) return rows[0];
     return { rating: DEFAULT_RATING, wins: 0, losses: 0, draws: 0 };
+  }
+
+  private buildLobbyStatus(): { waitingByGame: Record<string, number>; onlinePlayers: number } {
+    const waitingByGame: Record<string, number> = {
+      grid: 0, chess: 0, ludo: 0, checkers: 0, boxes: 0, snakes: 0, ember: 0,
+    };
+    const qRows = this.sql.exec<{ game_id: string; cnt: number }>(
+      `SELECT game_id, COUNT(*) AS cnt FROM queue GROUP BY game_id`,
+    ).toArray();
+    for (const r of qRows) {
+      if (r.game_id in waitingByGame) waitingByGame[r.game_id] = r.cnt;
+    }
+    const connected = new Set<string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as WsAttachment | null;
+      if (att?.userId) connected.add(att.userId);
+    }
+    return { waitingByGame, onlinePlayers: connected.size };
+  }
+
+  private broadcastLobbyStatus(): void {
+    const summary = this.buildLobbyStatus();
+    const payload = { type: 'lobby_status', ...summary };
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as WsAttachment | null;
+      if (att?.userId) this.sendWs(ws, payload);
+    }
   }
 
   private now(): number {
@@ -456,6 +496,10 @@ export class DuelArenaCoordinator {
           matches: u.wins + u.losses + u.draws,
         })),
       );
+    }
+
+    if (path === '/api/lobby' && request.method === 'GET') {
+      return this.jsonResponse(this.buildLobbyStatus());
     }
 
     if (path === '/api/tournaments' && request.method === 'GET') {
@@ -735,6 +779,7 @@ export class DuelArenaCoordinator {
         coins: user.coins,
         serverNowMs: this.now(),
       });
+      this.broadcastLobbyStatus();
       // Handle reconnection immediately if user has an active match
       this.handleUserReconnected(user.user_id, ws);
       return;
@@ -759,14 +804,23 @@ export class DuelArenaCoordinator {
 
     switch (msg.type) {
       case 'queue_join':
-        this.handleQueueJoin(user, ws, msg.mode === 'RANKED' ? 'RANKED' : 'QUICK', msg.gameId, msg.rulesVersion);
+        this.handleQueueJoin(user, ws, msg.mode === 'RANKED' ? 'RANKED' : 'QUICK', msg.gameId, msg.rulesVersion, {
+          track: msg.emberTrack,
+          carCount: msg.emberCarCount,
+          level: msg.emberLevel,
+        });
         break;
       case 'queue_cancel':
         this.sql.exec(`DELETE FROM queue WHERE user_id = ?`, user.user_id);
         this.sendWs(ws, { type: 'queue_cancelled' });
+        this.broadcastLobbyStatus();
         break;
       case 'room_create':
-        this.handleRoomCreate(user, ws, msg.gameId, msg.rulesVersion);
+        this.handleRoomCreate(user, ws, msg.gameId, msg.rulesVersion, {
+          track: msg.emberTrack,
+          carCount: msg.emberCarCount,
+          level: msg.emberLevel,
+        });
         break;
       case 'room_join':
         this.handleRoomJoin(user, ws, typeof msg.roomCode === 'string' ? msg.roomCode : '', msg.gameId, msg.rulesVersion);
@@ -779,6 +833,9 @@ export class DuelArenaCoordinator {
         break;
       case 'move':
         this.handleMove(user, ws, msg);
+        break;
+      case 'ember_finish':
+        this.handleEmberFinish(user, ws, msg);
         break;
       case 'resign':
         this.handleResign(user, ws, typeof msg.matchId === 'string' ? msg.matchId : '');
@@ -873,8 +930,26 @@ export class DuelArenaCoordinator {
         continue;
       }
 
-      // Check active player turn timeout (60s Chess, 20s others; 2 consecutive missed turns forfeits)
+      // Check active player deadline (60s Chess, 20s other boards, or Ember finish cutoff)
       if (m.turn_deadline_ms !== null && now >= m.turn_deadline_ms) {
+        if (m.game_id === 'ember') {
+          const es = state as unknown as EmberOnlineState;
+          if (es.p1FinishMs !== null && es.p2FinishMs === null) {
+            this.finalizeAndSaveMatch(m, state, 'FORFEIT', 0, 'TIMEOUT_FORFEIT', m.missed_p1, m.missed_p2, now);
+          } else if (es.p2FinishMs !== null && es.p1FinishMs === null) {
+            this.finalizeAndSaveMatch(m, state, 'FORFEIT', 1, 'TIMEOUT_FORFEIT', m.missed_p1, m.missed_p2, now);
+          } else {
+            this.sql.exec(
+              `UPDATE matches SET status = 'VOID_OUTAGE', winner_seat = NULL, end_reason = 'TIMEOUT_VOID',
+               turn_deadline_ms = NULL, rewards_settled = 1, updated_at_ms = ? WHERE match_id = ?`,
+              now, m.match_id,
+            );
+            const refreshed = this.sql.exec<MatchRow>(`SELECT * FROM matches WHERE match_id = ?`, m.match_id).one();
+            this.recordHistoryOnly(refreshed, 'VOID', 'TIMEOUT_VOID');
+          }
+          this.broadcastMatch(m.match_id);
+          continue;
+        }
         const missP1 = state.turn === 0 ? m.missed_p1 + 1 : m.missed_p1;
         const missP2 = state.turn === 1 ? m.missed_p2 + 1 : m.missed_p2;
         if (missP1 >= 2 || missP2 >= 2) {
@@ -958,18 +1033,19 @@ export class DuelArenaCoordinator {
     mode: 'QUICK' | 'RANKED',
     rawGameId?: unknown,
     rawRulesVersion?: unknown,
+    emberOpts?: { track?: unknown; carCount?: unknown; level?: unknown },
   ): void {
     const sel = this.resolveGameSelection(rawGameId, rawRulesVersion);
     if (!sel.ok) {
       this.sendWs(ws, { type: 'error', code: sel.code, message: sel.message });
       return;
     }
-    const meta = ARENA_GAME_META[sel.gameId];
+    const meta = ONLINE_GAME_META[sel.gameId];
     if (mode === 'RANKED' && !meta.rankedEligible) {
       this.sendWs(ws, {
         type: 'error',
         code: 'UNRANKED_GAME',
-        message: 'Dice games are unranked. Use Quick Match or Play a Friend.',
+        message: 'Selected game is unranked. Use Quick Match or Play a Friend.',
       });
       return;
     }
@@ -986,32 +1062,58 @@ export class DuelArenaCoordinator {
       return;
     }
 
-    // Look for a DISTINCT waiting human in the same mode + game + rulesVersion who is not blocked either way
-    const waitingCandidates = this.sql.exec<{ user_id: string; rating: number }>(
-      `SELECT user_id, rating FROM queue WHERE mode = ? AND game_id = ? AND rules_version = ? AND user_id != ? ORDER BY joined_at_ms ASC LIMIT 10`,
+    const cleanTrack = typeof emberOpts?.track === 'number' ? Math.max(0, Math.min(2, Math.trunc(emberOpts.track))) : 0;
+    const cleanCars = typeof emberOpts?.carCount === 'number' ? Math.max(2, Math.min(6, Math.trunc(emberOpts.carCount))) : 4;
+    const cleanLevel = typeof emberOpts?.level === 'number' ? Math.max(0, Math.min(2, Math.trunc(emberOpts.level))) : 1;
+    const optsJson = sel.gameId === 'ember' ? JSON.stringify({ track: cleanTrack, carCount: cleanCars, level: cleanLevel }) : null;
+
+    // Match waiting human in the exact SAME (mode, game_id, rules_version) who is not blocked either way
+    const now = this.now();
+    const playerRating = this.getGameStats(user.user_id, sel.gameId).rating;
+    const waitingCandidates = this.sql.exec<{ user_id: string; rating: number; joined_at_ms: number; options_json: string | null }>(
+      `SELECT user_id, rating, joined_at_ms, options_json FROM queue
+       WHERE mode = ? AND game_id = ? AND rules_version = ? AND user_id != ?
+       ORDER BY joined_at_ms ASC LIMIT 20`,
       mode,
       sel.gameId,
       sel.rulesVersion,
       user.user_id,
-    ).toArray();
-    const waiting = waitingCandidates.filter((c) => !this.isBlockedEitherWay(user.user_id, c.user_id));
+    ).toArray().filter((c) => !this.isBlockedEitherWay(user.user_id, c.user_id));
 
-    const playerRating = this.getGameStats(user.user_id, sel.gameId).rating;
-    if (waiting.length === 0) {
+    let matchedCandidate: (typeof waitingCandidates)[number] | null = waitingCandidates[0] ?? null;
+    if (mode === 'RANKED' && waitingCandidates.length > 0) {
+      // Prefer closest skill rating, expanding range gradually every 5 seconds of wait
+      const eligible = waitingCandidates.filter((c) => {
+        const waitMs = Math.max(0, now - c.joined_at_ms);
+        if (waitMs >= 25_000) return true;
+        const maxGap = 250 + Math.floor(waitMs / 5000) * 100;
+        return Math.abs(c.rating - playerRating) <= maxGap;
+      });
+      if (eligible.length > 0) {
+        eligible.sort((a, b) => Math.abs(a.rating - playerRating) - Math.abs(b.rating - playerRating));
+        matchedCandidate = eligible[0];
+      } else {
+        matchedCandidate = null;
+      }
+    }
+
+    if (!matchedCandidate) {
       if (this.countActiveMatches() >= this.maxConcurrentMatches()) {
         this.sendWs(ws, { type: 'error', code: 'UNAVAILABLE', message: 'Online play is temporarily unavailable' });
         return;
       }
       this.sql.exec(
-        `INSERT INTO queue (user_id, mode, game_id, rules_version, rating, joined_at_ms) VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO queue (user_id, mode, game_id, rules_version, options_json, rating, joined_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?)`,
         user.user_id,
         mode,
         sel.gameId,
         sel.rulesVersion,
+        optsJson,
         playerRating,
-        this.now(),
+        now,
       );
-      this.sendWs(ws, { type: 'queued', mode, gameId: sel.gameId, rulesVersion: sel.rulesVersion, queuedAtMs: this.now() });
+      this.sendWs(ws, { type: 'queued', mode, gameId: sel.gameId, rulesVersion: sel.rulesVersion, queuedAtMs: now });
+      this.broadcastLobbyStatus();
       return;
     }
 
@@ -1020,14 +1122,35 @@ export class DuelArenaCoordinator {
       return;
     }
 
-    const oppId = waiting[0].user_id;
+    let matchOpts = { track: cleanTrack, carCount: cleanCars, level: cleanLevel };
+    if (matchedCandidate.options_json) {
+      try {
+        const parsed = JSON.parse(matchedCandidate.options_json) as { track?: number; carCount?: number; level?: number };
+        matchOpts = {
+          track: parsed.track ?? cleanTrack,
+          carCount: parsed.carCount ?? cleanCars,
+          level: parsed.level ?? cleanLevel,
+        };
+      } catch {
+        // fallback cleanly
+      }
+    }
+
+    const oppId = matchedCandidate.user_id;
     this.sql.exec(`DELETE FROM queue WHERE user_id IN (?, ?)`, user.user_id, oppId);
-    const matchId = this.createMatch(mode, sel.gameId, null, oppId, user.user_id);
+    const matchId = this.createMatch(mode, sel.gameId, null, oppId, user.user_id, undefined, matchOpts);
     this.broadcastMatch(matchId);
+    this.broadcastLobbyStatus();
     void this.scheduleNextAlarm();
   }
 
-  private handleRoomCreate(user: UserRow, ws: WebSocket, rawGameId?: unknown, rawRulesVersion?: unknown): void {
+  private handleRoomCreate(
+    user: UserRow,
+    ws: WebSocket,
+    rawGameId?: unknown,
+    rawRulesVersion?: unknown,
+    emberOpts?: { track?: unknown; carCount?: unknown; level?: unknown },
+  ): void {
     const sel = this.resolveGameSelection(rawGameId, rawRulesVersion);
     if (!sel.ok) {
       this.sendWs(ws, { type: 'error', code: sel.code, message: sel.message });
@@ -1051,14 +1174,19 @@ export class DuelArenaCoordinator {
       if (exists === 0) break;
       code = generateRoomCode();
     }
+    const cleanTrack = typeof emberOpts?.track === 'number' ? Math.max(0, Math.min(2, Math.trunc(emberOpts.track))) : 0;
+    const cleanCars = typeof emberOpts?.carCount === 'number' ? Math.max(2, Math.min(6, Math.trunc(emberOpts.carCount))) : 4;
+    const cleanLevel = typeof emberOpts?.level === 'number' ? Math.max(0, Math.min(2, Math.trunc(emberOpts.level))) : 1;
+    const optsJson = sel.gameId === 'ember' ? JSON.stringify({ track: cleanTrack, carCount: cleanCars, level: cleanLevel }) : null;
     const expires = this.now() + ROOM_TTL_MS;
     this.sql.exec(
-      `INSERT INTO rooms (room_code, host_id, guest_id, game_id, rules_version, host_ready, guest_ready, active_match_id, expires_at_ms)
-       VALUES (?, ?, NULL, ?, ?, 0, 0, NULL, ?)`,
+      `INSERT INTO rooms (room_code, host_id, guest_id, game_id, rules_version, options_json, host_ready, guest_ready, active_match_id, expires_at_ms)
+       VALUES (?, ?, NULL, ?, ?, ?, 0, 0, NULL, ?)`,
       code,
       user.user_id,
       sel.gameId,
       sel.rulesVersion,
+      optsJson,
       expires,
     );
     this.sendRoomState(code);
@@ -1118,8 +1246,16 @@ export class DuelArenaCoordinator {
     }
     const updated = this.sql.exec<RoomRow>(`SELECT * FROM rooms WHERE room_code = ?`, code).one();
     if (updated.guest_id && updated.host_ready === 1 && updated.guest_ready === 1 && !updated.active_match_id) {
-      const gameId: ArenaGameId = isArenaGameId(updated.game_id) ? updated.game_id : 'grid';
-      const matchId = this.createMatch('PRIVATE', gameId, code, updated.host_id, updated.guest_id);
+      const gameId: OnlineGameId = isOnlineGameId(updated.game_id) ? updated.game_id : 'grid';
+      let emberOpts: { track?: number; carCount?: number; level?: number } | undefined;
+      if (updated.options_json) {
+        try {
+          emberOpts = JSON.parse(updated.options_json) as { track?: number; carCount?: number; level?: number };
+        } catch {
+          emberOpts = undefined;
+        }
+      }
+      const matchId = this.createMatch('PRIVATE', gameId, code, updated.host_id, updated.guest_id, undefined, emberOpts);
       this.sql.exec(`UPDATE rooms SET active_match_id = ? WHERE room_code = ?`, matchId, code);
       this.broadcastMatch(matchId);
       void this.scheduleNextAlarm();
@@ -1142,19 +1278,25 @@ export class DuelArenaCoordinator {
 
   private createMatch(
     mode: string,
-    gameId: ArenaGameId,
+    gameId: OnlineGameId,
     roomCode: string | null,
     p1Id: string,
     p2Id: string,
     firstSeatOverride?: number,
+    emberOpts?: { track?: number; carCount?: number; level?: number },
   ): string {
     const matchId = generateShortId('m');
     const now = this.now();
-    const meta = ARENA_GAME_META[gameId];
-    // Chess opens on seat 0 (light pieces); alternate starter on rematches across games
-    const firstSeat = gameId === 'chess' ? 0 : (firstSeatOverride ?? (now & 1));
-    const state = createArenaGame(gameId);
-    state.turn = firstSeat;
+    const meta = ONLINE_GAME_META[gameId];
+    // Chess opens on seat 0 (light pieces); alternate starter on rematches across board games
+    const firstSeat = gameId === 'chess' || gameId === 'ember' ? 0 : (firstSeatOverride ?? (now & 1));
+    const state = gameId === 'ember'
+      ? createEmberOnlineState(emberOpts?.track ?? 0, emberOpts?.carCount ?? 4, emberOpts?.level ?? 1)
+      : (() => {
+          const s = createArenaGame(gameId);
+          s.turn = firstSeat;
+          return s;
+        })();
 
     this.sql.exec(
       `INSERT INTO matches (
@@ -1178,6 +1320,60 @@ export class DuelArenaCoordinator {
     return matchId;
   }
 
+  private handleEmberFinish(user: UserRow, ws: WebSocket, msg: WsIncoming): void {
+    const matchId = typeof msg.matchId === 'string' ? msg.matchId : '';
+    const finishMillis = msg.finishMillis;
+    const topSpeedKmh = typeof msg.topSpeedKmh === 'number' && Number.isFinite(msg.topSpeedKmh)
+      ? Math.max(0, Math.min(320, Math.trunc(msg.topSpeedKmh)))
+      : 0;
+    if (!matchId || typeof finishMillis !== 'number' || !Number.isFinite(finishMillis) || finishMillis < 10_000 || finishMillis > 600_000) {
+      this.sendWs(ws, { type: 'error', code: 'BAD_TIME', message: 'Invalid sprint finish time.' });
+      return;
+    }
+    const match = this.sql.exec<MatchRow>(`SELECT * FROM matches WHERE match_id = ?`, matchId).toArray()[0];
+    if (!match || match.game_id !== 'ember' || match.status !== 'IN_PROGRESS') return;
+    const seat = match.p1_id === user.user_id ? 0 : match.p2_id === user.user_id ? 1 : -1;
+    if (seat < 0) {
+      this.sendWs(ws, { type: 'error', code: 'UNAUTHORIZED', message: 'Not a participant.' });
+      return;
+    }
+
+    const st = JSON.parse(match.state_json) as EmberOnlineState;
+    const cleanMs = Math.round(finishMillis);
+    if (seat === 0 && st.p1FinishMs !== null) return;
+    if (seat === 1 && st.p2FinishMs !== null) return;
+
+    if (seat === 0) {
+      st.p1FinishMs = cleanMs;
+      st.p1TopKmh = topSpeedKmh;
+    } else {
+      st.p2FinishMs = cleanMs;
+      st.p2TopKmh = topSpeedKmh;
+    }
+    st.ply += 1;
+
+    const now = this.now();
+    if (st.p1FinishMs !== null && st.p2FinishMs !== null) {
+      const winnerSeat = st.p1FinishMs === st.p2FinishMs ? null : (st.p1FinishMs < st.p2FinishMs ? 0 : 1);
+      const status = winnerSeat === null ? 'DRAW' : 'WIN';
+      const endReason = winnerSeat === null ? 'DEAD_HEAT' : 'FASTEST_TIME';
+      st.result = winnerSeat === null ? 2 : winnerSeat;
+      st.reason = endReason;
+      this.finalizeAndSaveMatch(match, st as unknown as ArenaEngineState, status, winnerSeat, endReason, match.missed_p1, match.missed_p2, now);
+    } else {
+      const nextDeadline = Math.min(now + 45_000, match.turn_deadline_ms ?? now + 45_000);
+      this.sql.exec(
+        `UPDATE matches SET state_json = ?, turn_deadline_ms = ?, updated_at_ms = ? WHERE match_id = ?`,
+        JSON.stringify(st),
+        nextDeadline,
+        now,
+        matchId,
+      );
+    }
+    this.broadcastMatch(matchId);
+    void this.scheduleNextAlarm();
+  }
+
   private handleMove(user: UserRow, ws: WebSocket, msg: WsIncoming): void {
     const matchId = typeof msg.matchId === 'string' ? msg.matchId : '';
     const actionId = typeof msg.actionId === 'string' ? msg.actionId : '';
@@ -1191,6 +1387,10 @@ export class DuelArenaCoordinator {
     const match = this.sql.exec<MatchRow>(`SELECT * FROM matches WHERE match_id = ?`, matchId).toArray()[0];
     if (!match) {
       this.sendWs(ws, { type: 'error', code: 'MATCH_NOT_FOUND', message: 'Match not found.' });
+      return;
+    }
+    if (match.game_id === 'ember') {
+      this.sendWs(ws, { type: 'error', code: 'BAD_MOVE', message: 'Use ember_finish to submit sprint time.' });
       return;
     }
     if (typeof msg.gameId === 'string' && msg.gameId.length > 0 && msg.gameId !== match.game_id) {
@@ -1368,11 +1568,20 @@ export class DuelArenaCoordinator {
     this.sql.exec(`UPDATE matches SET ${colName} = 1, updated_at_ms = ? WHERE match_id = ?`, this.now(), matchId);
     const updated = this.sql.exec<MatchRow>(`SELECT * FROM matches WHERE match_id = ?`, matchId).one();
     if (updated.rematch_p1 === 1 && updated.rematch_p2 === 1) {
-      const gameId: ArenaGameId = isArenaGameId(match.game_id) ? match.game_id : 'grid';
+      const gameId: OnlineGameId = isOnlineGameId(match.game_id) ? match.game_id : 'grid';
       const nextP1 = gameId === 'chess' ? match.p2_id : match.p1_id;
       const nextP2 = gameId === 'chess' ? match.p1_id : match.p2_id;
-      const nextFirst = gameId === 'chess' ? 0 : (1 - match.first_seat);
-      const nextMatchId = this.createMatch(match.mode, gameId, match.room_code, nextP1, nextP2, nextFirst);
+      const nextFirst = gameId === 'chess' || gameId === 'ember' ? 0 : (1 - match.first_seat);
+      let emberOpts: { track?: number; carCount?: number; level?: number } | undefined;
+      if (gameId === 'ember') {
+        try {
+          const prev = JSON.parse(match.state_json) as Partial<EmberOnlineState>;
+          emberOpts = { track: prev.track ?? 0, carCount: prev.carCount ?? 4, level: prev.level ?? 1 };
+        } catch {
+          emberOpts = undefined;
+        }
+      }
+      const nextMatchId = this.createMatch(match.mode, gameId, match.room_code, nextP1, nextP2, nextFirst, emberOpts);
       if (match.room_code) {
         this.sql.exec(`UPDATE rooms SET active_match_id = ? WHERE room_code = ?`, nextMatchId, match.room_code);
       }
@@ -1392,9 +1601,10 @@ export class DuelArenaCoordinator {
     if (others.length > 0) return;
 
     this.sql.exec(`DELETE FROM queue WHERE user_id = ?`, userId);
+    this.broadcastLobbyStatus();
 
     const match = this.findActiveMatchForUser(userId);
-    if (!match) return;
+    if (!match || match.game_id === 'ember') return;
     const isP1 = match.p1_id === userId;
     const graceUsed = isP1 ? match.p1_grace_used === 1 : match.p2_grace_used === 1;
     const alreadyGrace = isP1 ? match.p1_disconnected_until_ms : match.p2_disconnected_until_ms;
@@ -1485,8 +1695,8 @@ export class DuelArenaCoordinator {
   ): void {
     if (match.rewards_settled === 1) return;
 
-    const gameId: ArenaGameId = isArenaGameId(match.game_id) ? match.game_id : 'grid';
-    const meta = ARENA_GAME_META[gameId];
+    const gameId: OnlineGameId = isOnlineGameId(match.game_id) ? match.game_id : 'grid';
+    const meta = ONLINE_GAME_META[gameId];
     const p1 = this.sql.exec<UserRow>(`SELECT * FROM users WHERE user_id = ?`, match.p1_id).toArray()[0];
     const p2 = this.sql.exec<UserRow>(`SELECT * FROM users WHERE user_id = ?`, match.p2_id).toArray()[0];
 
@@ -1655,24 +1865,29 @@ export class DuelArenaCoordinator {
   private buildSnapshot(match: MatchRow, forUserId: string, rolledDie: number | null = null) {
     const p1 = this.sql.exec<UserRow>(`SELECT * FROM users WHERE user_id = ?`, match.p1_id).toArray()[0];
     const p2 = this.sql.exec<UserRow>(`SELECT * FROM users WHERE user_id = ?`, match.p2_id).toArray()[0];
-    const arenaState = JSON.parse(match.state_json) as ArenaEngineState;
-    const gameId: ArenaGameId = isArenaGameId(match.game_id) ? match.game_id : 'grid';
+    const rawState = JSON.parse(match.state_json) as Record<string, unknown>;
+    const gameId: OnlineGameId = isOnlineGameId(match.game_id) ? match.game_id : 'grid';
+    const isEmber = gameId === 'ember';
+    const emberState = isEmber ? (rawState as unknown as EmberOnlineState) : null;
+    const arenaState = isEmber ? null : (rawState as unknown as ArenaEngineState);
     const isP1 = forUserId === match.p1_id;
     const winnerMark: PlayerMark | null = match.winner_seat === 0 ? 'P1' : match.winner_seat === 1 ? 'P2' : null;
-    const currentMark: PlayerMark | null = match.status === 'IN_PROGRESS' ? (arenaState.turn === 0 ? 'P1' : 'P2') : null;
+    const currentTurn = isEmber ? 0 : (arenaState?.turn ?? 0);
+    const plyCount = isEmber ? (emberState?.ply ?? 0) : (arenaState?.ply ?? 0);
+    const currentMark: PlayerMark | null = match.status === 'IN_PROGRESS' ? (currentTurn === 0 ? 'P1' : 'P2') : null;
     const firstMark: PlayerMark = match.first_seat === 0 ? 'P1' : 'P2';
-    const lastObj = arenaState.last as Record<string, unknown> | null;
+    const lastObj = arenaState?.last as Record<string, unknown> | null | undefined;
     const lastTo = lastObj && typeof lastObj.to === 'number' ? lastObj.to : null;
-    const winIndices = Array.isArray(arenaState.line) ? (arenaState.line as number[]) : [];
+    const winIndices = Array.isArray(arenaState?.line) ? (arenaState.line as number[]) : [];
 
     const p1GameRating = this.getGameStats(match.p1_id, gameId).rating;
     const p2GameRating = this.getGameStats(match.p2_id, gameId).rating;
 
-    // Backwards-compatible Grid view + full 6-game typed `arenaState`
+    // Backwards-compatible Grid view + full typed `arenaState` / `emberState`
     const legacyState = {
       boardSize: gameId === 'grid' ? 7 : 0,
       connectLength: gameId === 'grid' ? 5 : 0,
-      cells: gameId === 'grid' ? arenaState.b : [],
+      cells: gameId === 'grid' ? (arenaState?.b ?? []) : [],
       firstPlayer: firstMark,
       currentPlayer: currentMark,
       status: match.status,
@@ -1680,8 +1895,8 @@ export class DuelArenaCoordinator {
       endReason: match.end_reason,
       winningLine: gameId === 'grid' ? winIndices.map((idx) => ({ row: Math.floor(idx / 7), col: idx % 7 })) : [],
       lastMove: gameId === 'grid' && lastTo !== null ? { row: Math.floor(lastTo / 7), col: lastTo % 7 } : null,
-      moveCount: arenaState.ply,
-      version: arenaState.ply,
+      moveCount: plyCount,
+      version: plyCount,
       missedTurnsP1: match.missed_p1,
       missedTurnsP2: match.missed_p2,
     };
@@ -1703,6 +1918,7 @@ export class DuelArenaCoordinator {
       yourMark: isP1 ? 'P1' : 'P2',
       state: legacyState,
       arenaState,
+      emberState,
       turnDeadlineMs: match.turn_deadline_ms,
       serverNowMs: this.now(),
       p1DisconnectedUntilMs: match.p1_disconnected_until_ms,
