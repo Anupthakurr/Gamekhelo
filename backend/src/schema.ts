@@ -199,4 +199,17 @@ export const SCHEMA_STATEMENTS: ReadonlyArray<string> = [
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS clubs (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    tag TEXT NOT NULL,
+    motto TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS club_members (
+    club_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    joined_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (user_id)
+  )`,
 ];

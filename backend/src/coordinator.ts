@@ -175,11 +175,19 @@ export class DuelArenaCoordinator {
         // Column already exists
       }
     }
-    // Seed one free pilot tournament idempotently
+    // Seed one free pilot tournament idempotently + Season clubs
+    const seedNow = Date.now();
     this.sql.exec(
       `INSERT OR IGNORE INTO tournaments (id, title, status, max_players, badge_reward, winner_name, created_at_ms)
        VALUES ('pilot_cup_1', 'Weekend Free Cup', 'OPEN', 4, 'Pilot Champion', NULL, ?)`,
-      Date.now(),
+      seedNow,
+    );
+    this.sql.exec(
+      `INSERT OR IGNORE INTO clubs (id, name, tag, motto, created_at_ms)
+       VALUES ('fox_apex', 'Apex Foxes', 'FOX', 'Precision Apex & Fast Clean Laps', ?),
+              ('ghat_runners', 'Ghat Runners 4x4', 'GHAT', 'Monsoon Hairpins & Thar Endurance', ?),
+              ('raven_tactics', 'Raven Tacticians', 'RAVN', 'Grandmaster Boards & Strategy', ?)`,
+      seedNow, seedNow, seedNow,
     );
     this.initialized = true;
   }
@@ -208,7 +216,12 @@ export class DuelArenaCoordinator {
     return { rating: DEFAULT_RATING, wins: 0, losses: 0, draws: 0 };
   }
 
-  private buildLobbyStatus(): { waitingByGame: Record<string, number>; onlinePlayers: number } {
+  private buildLobbyStatus(): {
+    waitingByGame: Record<string, number>;
+    onlinePlayers: number;
+    seasonName: string;
+    crossplayEnabled: boolean;
+  } {
     const waitingByGame: Record<string, number> = {
       grid: 0, chess: 0, ludo: 0, checkers: 0, boxes: 0, snakes: 0, ember: 0,
     };
@@ -223,7 +236,12 @@ export class DuelArenaCoordinator {
       const att = ws.deserializeAttachment() as WsAttachment | null;
       if (att?.userId) connected.add(att.userId);
     }
-    return { waitingByGame, onlinePlayers: connected.size };
+    return {
+      waitingByGame,
+      onlinePlayers: connected.size,
+      seasonName: 'Season 1 · Monsoon Sprint',
+      crossplayEnabled: true,
+    };
   }
 
   private broadcastLobbyStatus(): void {
@@ -337,6 +355,7 @@ export class DuelArenaCoordinator {
     this.sql.exec(`DELETE FROM blocks WHERE blocker_id = ? OR blocked_id = ?`, userId, userId);
     this.sql.exec(`DELETE FROM reports WHERE reporter_id = ?`, userId);
     this.sql.exec(`DELETE FROM tournament_entries WHERE user_id = ?`, userId);
+    this.sql.exec(`DELETE FROM club_members WHERE user_id = ?`, userId);
     this.sql.exec(`DELETE FROM users WHERE user_id = ?`, userId);
   }
 
@@ -502,6 +521,29 @@ export class DuelArenaCoordinator {
       return this.jsonResponse(this.buildLobbyStatus());
     }
 
+    if (path === '/api/clubs' && request.method === 'GET') {
+      const authed = await this.authenticateRequest(request);
+      const myClub = authed
+        ? this.sql.exec<{ club_id: string }>(`SELECT club_id FROM club_members WHERE user_id = ?`, authed.user_id).toArray()[0]?.club_id ?? null
+        : null;
+      const rows = this.sql.exec<{ id: string; name: string; tag: string; motto: string }>(
+        `SELECT id, name, tag, motto FROM clubs ORDER BY created_at_ms ASC LIMIT 12`,
+      ).toArray();
+      return this.jsonResponse(
+        rows.map((c) => {
+          const members = this.sql.exec<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM club_members WHERE club_id = ?`, c.id).one().cnt;
+          return {
+            id: c.id,
+            name: c.name,
+            tag: c.tag,
+            motto: c.motto,
+            memberCount: members,
+            isMember: myClub === c.id,
+          };
+        }),
+      );
+    }
+
     if (path === '/api/tournaments' && request.method === 'GET') {
       const authed = await this.authenticateRequest(request);
       const rows = this.sql.exec<{
@@ -555,6 +597,18 @@ export class DuelArenaCoordinator {
       this.sql.exec(`UPDATE users SET display_name = ?, updated_at_ms = ? WHERE user_id = ?`, nextName, this.now(), user.user_id);
       const updated = this.sql.exec<UserRow>(`SELECT * FROM users WHERE user_id = ?`, user.user_id).one();
       return this.jsonResponse(this.toProfileDto(updated));
+    }
+
+    const clubJoinMatch = path.match(/^\/api\/clubs\/([a-z0-9_]+)\/join$/);
+    if (clubJoinMatch && request.method === 'POST') {
+      const clubId = clubJoinMatch[1];
+      const club = this.sql.exec<{ id: string; name: string }>(`SELECT id, name FROM clubs WHERE id = ?`, clubId).toArray()[0];
+      if (!club) return this.jsonResponse({ code: 'CLUB_NOT_FOUND', message: 'Club not found.' }, 404);
+      this.sql.exec(
+        `INSERT OR REPLACE INTO club_members (club_id, user_id, joined_at_ms) VALUES (?, ?, ?)`,
+        clubId, user.user_id, this.now(),
+      );
+      return this.jsonResponse({ ok: true, clubId: club.id, clubName: club.name });
     }
 
     if (path === '/api/auth/logout' && request.method === 'POST') {
@@ -1062,7 +1116,7 @@ export class DuelArenaCoordinator {
       return;
     }
 
-    const cleanTrack = typeof emberOpts?.track === 'number' ? Math.max(0, Math.min(2, Math.trunc(emberOpts.track))) : 0;
+    const cleanTrack = typeof emberOpts?.track === 'number' ? Math.max(0, Math.min(4, Math.trunc(emberOpts.track))) : 0;
     const cleanCars = typeof emberOpts?.carCount === 'number' ? Math.max(2, Math.min(6, Math.trunc(emberOpts.carCount))) : 4;
     const cleanLevel = typeof emberOpts?.level === 'number' ? Math.max(0, Math.min(2, Math.trunc(emberOpts.level))) : 1;
     const optsJson = sel.gameId === 'ember' ? JSON.stringify({ track: cleanTrack, carCount: cleanCars, level: cleanLevel }) : null;
@@ -1174,7 +1228,7 @@ export class DuelArenaCoordinator {
       if (exists === 0) break;
       code = generateRoomCode();
     }
-    const cleanTrack = typeof emberOpts?.track === 'number' ? Math.max(0, Math.min(2, Math.trunc(emberOpts.track))) : 0;
+    const cleanTrack = typeof emberOpts?.track === 'number' ? Math.max(0, Math.min(4, Math.trunc(emberOpts.track))) : 0;
     const cleanCars = typeof emberOpts?.carCount === 'number' ? Math.max(2, Math.min(6, Math.trunc(emberOpts.carCount))) : 4;
     const cleanLevel = typeof emberOpts?.level === 'number' ? Math.max(0, Math.min(2, Math.trunc(emberOpts.level))) : 1;
     const optsJson = sel.gameId === 'ember' ? JSON.stringify({ track: cleanTrack, carCount: cleanCars, level: cleanLevel }) : null;

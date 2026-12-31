@@ -6,25 +6,35 @@ import kotlin.math.abs
 import kotlin.math.sign
 
 /**
- * Thread-safe multi-source driving input state read by the 120 Hz fixed-step accumulator
- * and written from multi-touch pedals, calibrated tilt sensor, hardware keyboard, and gamepad.
+ * Thread-safe multi-source driving input state for P1 (touch, tilt, keyboard, gamepad)
+ * AND simultaneous P2 (Split-Screen multi-touch zones + keyboard).
  */
 class EmberControlState {
     private val lock = Any()
 
-    // Track multi-touch pointer IDs per button so releasing one finger preserves others
+    // Player 1 touch pointer sets
     private val leftPointers = HashSet<Int>()
     private val rightPointers = HashSet<Int>()
     private val brakePointers = HashSet<Int>()
     private val boostPointers = HashSet<Int>()
     private val gasPointers = HashSet<Int>()
 
-    // Keyboard state
+    // Player 2 touch pointer sets (Split-Screen)
+    private val p2LeftPointers = HashSet<Int>()
+    private val p2RightPointers = HashSet<Int>()
+    private val p2BrakePointers = HashSet<Int>()
+    private val p2BoostPointers = HashSet<Int>()
+
+    // Keyboard state P1 + P2
     private var keyLeft = false
     private var keyRight = false
     private var keyBrake = false
     private var keyBoost = false
     private var keyGas = false
+    private var p2KeyLeft = false
+    private var p2KeyRight = false
+    private var p2KeyBrake = false
+    private var p2KeyBoost = false
 
     // Gamepad state (normalized axes with explicit 0.12 deadzone)
     private var padSteer = 0f
@@ -42,6 +52,10 @@ class EmberControlState {
     @Volatile var uiBrakeHeld: Boolean = false; private set
     @Volatile var uiBoostHeld: Boolean = false; private set
     @Volatile var uiGasHeld: Boolean = false; private set
+    @Volatile var uiP2LeftHeld: Boolean = false; private set
+    @Volatile var uiP2RightHeld: Boolean = false; private set
+    @Volatile var uiP2BrakeHeld: Boolean = false; private set
+    @Volatile var uiP2BoostHeld: Boolean = false; private set
 
     fun setTouchButton(button: String, pointerId: Int, down: Boolean) {
         synchronized(lock) {
@@ -51,6 +65,10 @@ class EmberControlState {
                 "brake" -> brakePointers
                 "boost" -> boostPointers
                 "gas" -> gasPointers
+                "p2_left" -> p2LeftPointers
+                "p2_right" -> p2RightPointers
+                "p2_brake" -> p2BrakePointers
+                "p2_boost" -> p2BoostPointers
                 else -> return
             }
             if (down) set.add(pointerId) else set.remove(pointerId)
@@ -58,13 +76,27 @@ class EmberControlState {
         }
     }
 
-    fun setKeyState(left: Boolean? = null, right: Boolean? = null, gas: Boolean? = null, brake: Boolean? = null, boost: Boolean? = null) {
+    fun setKeyState(
+        left: Boolean? = null,
+        right: Boolean? = null,
+        gas: Boolean? = null,
+        brake: Boolean? = null,
+        boost: Boolean? = null,
+        p2Left: Boolean? = null,
+        p2Right: Boolean? = null,
+        p2Brake: Boolean? = null,
+        p2Boost: Boolean? = null,
+    ) {
         synchronized(lock) {
             if (left != null) keyLeft = left
             if (right != null) keyRight = right
             if (gas != null) keyGas = gas
             if (brake != null) keyBrake = brake
             if (boost != null) keyBoost = boost
+            if (p2Left != null) p2KeyLeft = p2Left
+            if (p2Right != null) p2KeyRight = p2Right
+            if (p2Brake != null) p2KeyBrake = p2Brake
+            if (p2Boost != null) p2KeyBoost = p2Boost
             syncFlagsLocked()
         }
     }
@@ -98,15 +130,13 @@ class EmberControlState {
             brakePointers.clear()
             boostPointers.clear()
             gasPointers.clear()
-            keyLeft = false
-            keyRight = false
-            keyGas = false
-            keyBrake = false
-            keyBoost = false
-            padSteer = 0f
-            padGas = 0f
-            padBrake = false
-            padBoost = false
+            p2LeftPointers.clear()
+            p2RightPointers.clear()
+            p2BrakePointers.clear()
+            p2BoostPointers.clear()
+            keyLeft = false; keyRight = false; keyGas = false; keyBrake = false; keyBoost = false
+            p2KeyLeft = false; p2KeyRight = false; p2KeyBrake = false; p2KeyBoost = false
+            padSteer = 0f; padGas = 0f; padBrake = false; padBoost = false
             syncFlagsLocked()
         }
     }
@@ -117,6 +147,10 @@ class EmberControlState {
         uiBrakeHeld = brakePointers.isNotEmpty() || keyBrake || padBrake
         uiBoostHeld = boostPointers.isNotEmpty() || keyBoost || padBoost
         uiGasHeld = gasPointers.isNotEmpty() || keyGas || padGas > 0.12f
+        uiP2LeftHeld = p2LeftPointers.isNotEmpty() || p2KeyLeft
+        uiP2RightHeld = p2RightPointers.isNotEmpty() || p2KeyRight
+        uiP2BrakeHeld = p2BrakePointers.isNotEmpty() || p2KeyBrake
+        uiP2BoostHeld = p2BoostPointers.isNotEmpty() || p2KeyBoost
     }
 
     fun snapshot(settings: EmberSettings): EmberInput {
@@ -157,6 +191,26 @@ class EmberControlState {
             EmberInput(
                 turn = turn,
                 gas = gas,
+                brake = brake,
+                boost = boost,
+                assist = if (settings.assist) 0.5 else 0.0,
+                response = settings.response,
+            )
+        }
+    }
+
+    fun snapshotPlayer2(settings: EmberSettings): EmberInput {
+        return synchronized(lock) {
+            val turn = when {
+                (p2LeftPointers.isNotEmpty() || p2KeyLeft) && !(p2RightPointers.isNotEmpty() || p2KeyRight) -> -1.0
+                (p2RightPointers.isNotEmpty() || p2KeyRight) && !(p2LeftPointers.isNotEmpty() || p2KeyLeft) -> 1.0
+                else -> 0.0
+            } * settings.steerSensitivity
+            val brake = p2BrakePointers.isNotEmpty() || p2KeyBrake
+            val boost = p2BoostPointers.isNotEmpty() || p2KeyBoost
+            EmberInput(
+                turn = EmberEngine.clamp(turn, -1.0, 1.0),
+                gas = if (brake) 0.0 else 1.0,
                 brake = brake,
                 boost = boost,
                 assist = if (settings.assist) 0.5 else 0.0,

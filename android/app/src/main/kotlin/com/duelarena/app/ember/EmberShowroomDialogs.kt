@@ -1,0 +1,757 @@
+package com.duelarena.app.ember
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.duelarena.app.ui.theme.BarlowCondensed
+import com.duelarena.app.ui.theme.DmSans
+import com.duelarena.core.EmberBodyKit
+import com.duelarena.core.EmberBodyShape
+import com.duelarena.core.EmberCarClass
+import com.duelarena.core.EmberCarSpec
+import com.duelarena.core.EmberCustomTrackConfig
+import com.duelarena.core.EmberDecalStyle
+import com.duelarena.core.EmberDriverOutfit
+import com.duelarena.core.EmberEngine
+import com.duelarena.core.EmberTimeOfDay
+import com.duelarena.core.EmberTuningConfig
+import com.duelarena.core.EmberWeather
+import com.duelarena.core.EmberWheelStyle
+import com.duelarena.core.EmberWorldCatalog
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EmberGarageLobbyOverlay(
+    ui: EmberHudUiState,
+    onUnlockOrSelectCar: (String) -> Boolean,
+    onPurchaseOrSelectPart: (Int, (EmberSettings) -> EmberSettings) -> Boolean,
+    onUpdateSettings: ((EmberSettings) -> EmberSettings) -> Unit,
+    onBack: () -> Unit,
+    onDrive: () -> Unit,
+) {
+    var activeTab by remember { mutableIntStateOf(0) } // 0=Cars, 1=Paint/Decals, 2=Kits/Wheels, 3=Tuning/Plate/Outfit
+    var activeFilter by remember { mutableStateOf(EmberCarClass.ALL) }
+    var statusMsg by remember { mutableStateOf<String?>(null) }
+    var plateInput by remember(ui.settings.numberPlate) { mutableStateOf(ui.settings.numberPlate) }
+
+    val selectedCar = EmberEngine.carSpecById(ui.selectedCarId)
+    val filtered = if (activeFilter == EmberCarClass.ALL) {
+        EmberEngine.carCatalog
+    } else {
+        EmberEngine.carCatalog.filter { it.carClass == activeFilter }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    0.0f to Color(0xCC0C1620),
+                    0.28f to Color(0xE80C1620),
+                    1.0f to Color(0xFA0C1620),
+                ),
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        val isLandscape = maxWidth > maxHeight
+        val cols = when {
+            maxWidth >= 820.dp -> 3
+            maxWidth >= 540.dp || isLandscape -> 2
+            else -> 1
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                EmberSlantedTab("<  BACK", selected = false, onClick = onBack, modifier = Modifier.width(96.dp).height(38.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                    Text(
+                        text = "GARAGE · LVL ${(ui.settings.xp / 300) + 1} · ${ui.settings.credits} CR · [${ui.settings.numberPlate}]",
+                        fontFamily = BarlowCondensed,
+                        fontSize = 13.sp,
+                        color = Color(0xFFFFD06F),
+                    )
+                    Text(
+                        text = selectedCar.name.uppercase(),
+                        fontFamily = BarlowCondensed,
+                        fontSize = if (isLandscape) 22.sp else 26.sp,
+                        fontStyle = FontStyle.Italic,
+                        color = Color(0xFFFFF1D4),
+                    )
+                }
+                EmberActionButton("DRIVE >>", accent = true, onClick = onDrive, modifier = Modifier.height(40.dp))
+            }
+
+            if (statusMsg != null) {
+                Spacer(Modifier.height(4.dp))
+                Text(statusMsg!!, fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFFF9471))
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            // Showroom Sub-Tabs
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("CARS (${EmberEngine.carCatalog.size})", "PAINT", "KITS", "TUNE").forEachIndexed { idx, label ->
+                    EmberSlantedTab(
+                        label = label,
+                        selected = activeTab == idx,
+                        onClick = { activeTab = idx; statusMsg = null },
+                        modifier = Modifier.weight(1f).height(38.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                when (activeTab) {
+                    0 -> {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            EmberCarClass.entries.forEach { cls ->
+                                EmberSlantedTab(cls.label, selected = activeFilter == cls, onClick = { activeFilter = cls }, modifier = Modifier.height(32.dp))
+                            }
+                        }
+                        filtered.chunked(cols).forEach { rowCars ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                rowCars.forEach { car ->
+                                    val unlocked = car.id in ui.settings.unlockedCarIds
+                                    val cost = EmberWorldCatalog.unlockCostForCar(car)
+                                    EmberGarageCarCard(
+                                        car = car,
+                                        selected = car.id == selectedCar.id,
+                                        unlocked = unlocked,
+                                        unlockCost = cost,
+                                        onClick = {
+                                            if (!onUnlockOrSelectCar(car.id)) {
+                                                statusMsg = "Need $cost Credits to unlock ${car.name}. Win races or grab track stars!"
+                                            } else {
+                                                statusMsg = if (!unlocked) "Unlocked ${car.name}!" else null
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                repeat(cols - rowCars.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+
+                    1 -> {
+                        Text("BODY PAINT SWATCHES", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            EmberWorldCatalog.paintSwatches.forEachIndexed { idx, (name, palette) ->
+                                val col = if (idx == 0) Color(selectedCar.skinColors[0]) else Color(palette[0])
+                                val sel = ui.settings.paintIndex == idx
+                                Column(
+                                    modifier = Modifier
+                                        .width(104.dp)
+                                        .background(if (sel) Color(0xFF1A2937) else Color(0xFF223441))
+                                        .border(if (sel) 2.dp else 1.dp, if (sel) Color(0xFFFFD06F) else Color(0x44FFF1D4))
+                                        .clickable { onUpdateSettings { it.copy(paintIndex = idx) } }
+                                        .padding(8.dp),
+                                ) {
+                                    Box(Modifier.fillMaxWidth().height(18.dp).background(col))
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(name, fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFFFF1D4))
+                                }
+                            }
+                        }
+                        Text("RACING DECALS", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            EmberDecalStyle.entries.forEach { dec ->
+                                val sel = ui.settings.decalId == dec.id
+                                val tag = if (dec.cost > 0 && !sel) "${dec.label} (${dec.cost} CR)" else dec.label
+                                EmberSlantedTab(
+                                    label = tag,
+                                    selected = sel,
+                                    onClick = {
+                                        if (!onPurchaseOrSelectPart(if (sel) 0 else 0) { it.copy(decalId = dec.id) }) {
+                                            statusMsg = "Insufficient Credits"
+                                        }
+                                    },
+                                    modifier = Modifier.height(38.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    2 -> {
+                        Text("AERO BODY KITS (REAL GRIP / SPEED IMPACT)", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                        EmberBodyKit.entries.forEach { kit ->
+                            val sel = ui.settings.bodyKitId == kit.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (sel) Color(0xFF1A2937) else Color(0xFF223441))
+                                    .border(if (sel) 2.dp else 1.dp, if (sel) Color(0xFFFFD06F) else Color(0x33FFF1D4))
+                                    .clickable { onUpdateSettings { it.copy(bodyKitId = kit.id) } }
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column {
+                                    Text(kit.label.uppercase(), fontFamily = BarlowCondensed, fontSize = 19.sp, color = Color(0xFFFFF1D4))
+                                    Text(
+                                        "Grip +${(kit.gripBonus * 100).toInt()}% · Speed ${(kit.speedBonus * 100).toInt()}%",
+                                        fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFEBC294),
+                                    )
+                                }
+                                Text(if (sel) "EQUIPPED" else "EQUIP", fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFFFFD06F))
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text("ALLOY WHEEL RIMS", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            EmberWheelStyle.entries.forEach { wh ->
+                                val sel = ui.settings.wheelId == wh.id
+                                EmberSlantedTab(
+                                    label = wh.label,
+                                    selected = sel,
+                                    onClick = { onUpdateSettings { it.copy(wheelId = wh.id) } },
+                                    modifier = Modifier.height(38.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    3 -> {
+                        val tune = ui.settings.tuning
+                        Text("MECHANICAL TUNING", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                        TuneStepRow("Final Gear Ratio", tune.gearRatio, "-2 Accel", "+2 Top Spd") { next ->
+                            onUpdateSettings { it.copy(tuning = it.tuning.copy(gearRatio = next).clamped()) }
+                        }
+                        TuneStepRow("Suspension Stiffness", tune.suspension, "-2 Drift", "+2 Grip") { next ->
+                            onUpdateSettings { it.copy(tuning = it.tuning.copy(suspension = next).clamped()) }
+                        }
+                        TuneStepRow("Nitro Injection Mix", tune.nitroMix, "-2 Regen", "+2 Surge") { next ->
+                            onUpdateSettings { it.copy(tuning = it.tuning.copy(nitroMix = next).clamped()) }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text("CUSTOM NUMBER PLATE", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = plateInput,
+                                onValueChange = {
+                                    plateInput = it.uppercase().take(10)
+                                    onUpdateSettings { s -> s.copy(numberPlate = plateInput) }
+                                },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                label = { Text("Plate (e.g. THAR-4X4)", color = Color(0xFFEBC294)) },
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text("DRIVER OUTFIT", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            EmberDriverOutfit.entries.forEach { out ->
+                                val sel = ui.settings.outfitId == out.id
+                                EmberSlantedTab(out.label, selected = sel, onClick = { onUpdateSettings { it.copy(outfitId = out.id) } }, modifier = Modifier.height(38.dp))
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TuneStepRow(title: String, value: Int, minLabel: String, maxLabel: String, onChange: (Int) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF223441))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column {
+            Text(title, fontFamily = DmSans, fontSize = 13.sp, color = Color(0xFFFFF1D4))
+            Text("$minLabel  ·  Now: ${if (value > 0) "+$value" else "$value"}  ·  $maxLabel", fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFEBC294))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            EmberSlantedTab("-", selected = false, onClick = { onChange((value - 1).coerceIn(-2, 2)) }, modifier = Modifier.size(36.dp))
+            EmberSlantedTab("+", selected = false, onClick = { onChange((value + 1).coerceIn(-2, 2)) }, modifier = Modifier.size(36.dp))
+        }
+    }
+}
+
+@Composable
+internal fun EmberGarageCarCard(
+    car: EmberCarSpec,
+    selected: Boolean,
+    unlocked: Boolean,
+    unlockCost: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val primary = Color(car.skinColors[0])
+    val hi = Color(car.skinColors[1])
+    val edge = Color(car.skinColors[4])
+    Column(
+        modifier = modifier
+            .background(if (selected) Color(0xFF1A2937) else Color(0xFF223441).copy(alpha = 0.94f))
+            .border(if (selected) 2.dp else 1.dp, if (selected) Color(0xFFFFD06F) else Color(0x40FFF1D4))
+            .clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .background(Brush.horizontalGradient(listOf(primary, hi, edge))),
+        )
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.background(primary).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                            Text(car.badge, fontFamily = BarlowCondensed, fontSize = 11.sp, color = Color.White)
+                        }
+                        Text(car.carClass.label, fontFamily = BarlowCondensed, fontSize = 12.sp, color = Color(0xFFFFD06F))
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = car.name.uppercase(),
+                        fontFamily = BarlowCondensed,
+                        fontSize = 22.sp,
+                        fontStyle = FontStyle.Italic,
+                        color = Color(0xFFFFF1D4),
+                        lineHeight = 24.sp,
+                    )
+                    Text(car.subtitle, fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFEBC294))
+                }
+                Box(
+                    modifier = Modifier
+                        .background(if (selected) Color(0xFFFFD06F) else if (unlocked) Color(0xFF2D4353) else Color(0xFFED421F))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = if (selected) "ACTIVE" else if (unlocked) "OWNED" else "$unlockCost CR",
+                        fontFamily = BarlowCondensed,
+                        fontSize = 12.sp,
+                        color = if (selected) Color(0xFF141E25) else Color(0xFFFFF1D4),
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .background(Color(0xB80C1620))
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                EmberCarSilhouetteIcon(shape = car.shape, bodyColor = primary, trimColor = edge, modifier = Modifier.fillMaxSize())
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                EmberStatBar("SPEED", car.speedStat, Color(0xFFED421F))
+                EmberStatBar("ACCEL", car.accelStat, Color(0xFFFFD06F))
+                EmberStatBar("GRIP", car.gripStat, Color(0xFF66D19E))
+                EmberStatBar("NITRO", car.nitroStat, Color(0xFF69C5F5))
+            }
+            Text(car.perk, fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFFFF1D4))
+        }
+    }
+}
+
+@Composable
+private fun EmberStatBar(label: String, value: Int, fillCol: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(label, fontFamily = BarlowCondensed, fontSize = 12.sp, color = Color(0xFFEBC294), modifier = Modifier.width(42.dp))
+        Box(modifier = Modifier.weight(1f).height(6.dp).background(Color(0x38FFFFFF))) {
+            Box(modifier = Modifier.fillMaxWidth((value.coerceIn(0, 100) / 100f)).fillMaxHeight().background(fillCol))
+        }
+        Spacer(Modifier.width(8.dp))
+        Text("$value", fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFFFFF1D4), modifier = Modifier.width(24.dp), textAlign = TextAlign.End)
+    }
+}
+
+@Composable
+internal fun EmberCarSilhouetteIcon(
+    shape: EmberBodyShape,
+    bodyColor: Color,
+    trimColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val path = Path()
+        when (shape) {
+            EmberBodyShape.BOXY_4X4_SUV -> {
+                path.moveTo(w * 0.14f, h * 0.72f)
+                path.lineTo(w * 0.16f, h * 0.22f)
+                path.lineTo(w * 0.56f, h * 0.22f)
+                path.lineTo(w * 0.66f, h * 0.44f)
+                path.lineTo(w * 0.89f, h * 0.46f)
+                path.lineTo(w * 0.91f, h * 0.72f)
+                path.close()
+                drawPath(path, bodyColor)
+                drawRect(Color(0xFF141E25), topLeft = Offset(w * 0.16f, h * 0.22f), size = Size(w * 0.40f, h * 0.08f))
+                drawCircle(Color(0xFF141E25), radius = h * 0.16f, center = Offset(w * 0.12f, h * 0.50f))
+                drawCircle(trimColor, radius = h * 0.07f, center = Offset(w * 0.12f, h * 0.50f))
+            }
+            EmberBodyShape.HYPER_WEDGE -> {
+                path.moveTo(w * 0.09f, h * 0.72f)
+                path.lineTo(w * 0.12f, h * 0.42f)
+                path.lineTo(w * 0.24f, h * 0.44f)
+                path.lineTo(w * 0.46f, h * 0.25f)
+                path.lineTo(w * 0.70f, h * 0.42f)
+                path.lineTo(w * 0.93f, h * 0.60f)
+                path.lineTo(w * 0.92f, h * 0.74f)
+                path.close()
+                drawPath(path, bodyColor)
+                drawLine(trimColor, Offset(w * 0.08f, h * 0.36f), Offset(w * 0.19f, h * 0.36f), strokeWidth = 3f)
+            }
+            EmberBodyShape.LOW_SUPERCAR -> {
+                path.moveTo(w * 0.10f, h * 0.72f)
+                path.lineTo(w * 0.14f, h * 0.45f)
+                path.lineTo(w * 0.36f, h * 0.28f)
+                path.lineTo(w * 0.62f, h * 0.30f)
+                path.lineTo(w * 0.74f, h * 0.48f)
+                path.lineTo(w * 0.92f, h * 0.58f)
+                path.lineTo(w * 0.91f, h * 0.74f)
+                path.close()
+                drawPath(path, bodyColor)
+                drawLine(trimColor, Offset(w * 0.09f, h * 0.38f), Offset(w * 0.20f, h * 0.38f), strokeWidth = 3f)
+            }
+            EmberBodyShape.MUSCLE_GT -> {
+                path.moveTo(w * 0.10f, h * 0.72f)
+                path.lineTo(w * 0.12f, h * 0.40f)
+                path.lineTo(w * 0.31f, h * 0.26f)
+                path.lineTo(w * 0.60f, h * 0.26f)
+                path.lineTo(w * 0.72f, h * 0.46f)
+                path.lineTo(w * 0.91f, h * 0.48f)
+                path.lineTo(w * 0.90f, h * 0.74f)
+                path.close()
+                drawPath(path, bodyColor)
+                drawLine(trimColor, Offset(w * 0.24f, h * 0.60f), Offset(w * 0.86f, h * 0.60f), strokeWidth = 2.5f)
+            }
+            EmberBodyShape.TRACK_COUPE -> {
+                path.moveTo(w * 0.10f, h * 0.72f)
+                path.lineTo(w * 0.15f, h * 0.44f)
+                path.lineTo(w * 0.38f, h * 0.27f)
+                path.lineTo(w * 0.60f, h * 0.28f)
+                path.lineTo(w * 0.75f, h * 0.48f)
+                path.lineTo(w * 0.91f, h * 0.56f)
+                path.lineTo(w * 0.90f, h * 0.74f)
+                path.close()
+                drawPath(path, bodyColor)
+            }
+        }
+        val wheelR = if (shape == EmberBodyShape.BOXY_4X4_SUV) h * 0.18f else h * 0.15f
+        for (wx in floatArrayOf(w * 0.27f, w * 0.75f)) {
+            drawCircle(Color(0xFF0E121A), radius = wheelR, center = Offset(wx, h * 0.76f))
+            drawCircle(trimColor, radius = wheelR * 0.48f, center = Offset(wx, h * 0.76f))
+        }
+    }
+}
+
+@Composable
+internal fun EmberCareerHubOverlay(
+    ui: EmberHudUiState,
+    onStartCareerEvent: (String) -> Unit,
+    onUpdateClubName: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    var clubInput by remember(ui.settings.clubName) { mutableStateOf(ui.settings.clubName) }
+    val lvl = (ui.settings.xp / 300) + 1
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xEB0C1620))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(16.dp),
+    ) {
+        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                EmberSlantedTab("<  MENU", selected = false, onClick = onBack, modifier = Modifier.width(96.dp).height(38.dp))
+                Text("CAREER · EVENTS · CLUBS", fontFamily = BarlowCondensed, fontSize = 24.sp, color = Color(0xFFFFF1D4))
+                Box(Modifier.background(Color(0xFF223441)).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Text("LVL $lvl · ${ui.settings.xp} XP", fontFamily = BarlowCondensed, fontSize = 14.sp, color = Color(0xFFFFD06F))
+                }
+            }
+
+            // Racing Club Tag
+            Row(
+                modifier = Modifier.fillMaxWidth().background(Color(0xFF1A2937)).border(1.dp, Color(0x44FFF1D4)).padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = clubInput,
+                    onValueChange = { clubInput = it.take(18); onUpdateClubName(clubInput) },
+                    label = { Text("Racing Club Name", color = Color(0xFFEBC294)) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Text("${ui.settings.credits} CR", fontFamily = BarlowCondensed, fontSize = 20.sp, color = Color(0xFFFFD06F))
+            }
+
+            Text("CAREER CHAMPIONSHIP STAGES", fontFamily = BarlowCondensed, fontSize = 18.sp, color = Color(0xFFFFD06F))
+            EmberWorldCatalog.careerEvents.forEach { ev ->
+                val done = ev.id in ui.settings.completedEventIds
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (done) Color(0xFF172B24) else Color(0xFF223441))
+                        .border(1.dp, if (done) Color(0xFF66D19E) else Color(0x33FFF1D4))
+                        .clickable { onStartCareerEvent(ev.id) }
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "STAGE ${ev.stageNumber} · ${ev.title.uppercase()} ${if (done) "✓" else ""}",
+                            fontFamily = BarlowCondensed, fontSize = 20.sp, color = Color(0xFFFFF1D4),
+                        )
+                        Text(ev.subtitle, fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFEBC294))
+                        Text("${ev.recommendedClass} · +${ev.xpReward} XP · +${ev.coinReward} CR", fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFFFD06F))
+                    }
+                    EmberActionButton("RACE", accent = !done, onClick = { onStartCareerEvent(ev.id) }, modifier = Modifier.height(38.dp))
+                }
+            }
+
+            Text("LIVE TIMED EVENTS & CHALLENGES", fontFamily = BarlowCondensed, fontSize = 18.sp, color = Color(0xFFFFD06F))
+            EmberWorldCatalog.trackEventsList.forEach { (title, sub) ->
+                Box(Modifier.fillMaxWidth().background(Color(0xFF182430)).border(1.dp, Color(0xFFED421F)).padding(10.dp)) {
+                    Column {
+                        Text(title, fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFF9471))
+                        Text(sub, fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFFFF1D4))
+                    }
+                }
+            }
+            EmberWorldCatalog.liveEvents.forEach { ch ->
+                val done = ch.id in ui.settings.completedChallengeIds
+                Row(
+                    modifier = Modifier.fillMaxWidth().background(Color(0xFF223441)).padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(ch.title, fontFamily = BarlowCondensed, fontSize = 16.sp, color = Color(0xFFFFF1D4))
+                        Text(ch.description, fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFEBC294))
+                    }
+                    Text(if (done) "DONE" else "+${ch.rewardCredits} CR", fontFamily = BarlowCondensed, fontSize = 15.sp, color = if (done) Color(0xFF66D19E) else Color(0xFFFFD06F))
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EmberTrackEditorOverlay(
+    ui: EmberHudUiState,
+    onSaveCustomTrack: (EmberCustomTrackConfig) -> Unit,
+    onBack: () -> Unit,
+) {
+    val existing = ui.settings.customTracks.firstOrNull() ?: EmberCustomTrackConfig()
+    var name by remember { mutableStateOf(existing.name) }
+    var lengthKm by remember { mutableFloatStateOf(existing.lengthMeters / 1000f) }
+    var curviness by remember { mutableFloatStateOf(existing.curvinessPct.toFloat()) }
+    var elevation by remember { mutableFloatStateOf(existing.elevationPct.toFloat()) }
+    var tunnels by remember { mutableStateOf(existing.hasTunnels) }
+    var jumps by remember { mutableStateOf(existing.hasJumps) }
+    var weather by remember { mutableStateOf(existing.weather) }
+    var tod by remember { mutableStateOf(existing.timeOfDay) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xEB0C1620))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxSize()
+                .background(Color(0xFF13202D))
+                .border(1.dp, Color(0x44FFF1D4))
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                EmberSlantedTab("< BACK", selected = false, onClick = onBack, modifier = Modifier.width(88.dp).height(36.dp))
+                Text("TRACK EDITOR", fontFamily = BarlowCondensed, fontSize = 26.sp, color = Color(0xFFFFF1D4))
+                Spacer(Modifier.width(88.dp))
+            }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(24) },
+                label = { Text("Circuit Name", color = Color(0xFFEBC294)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Text("LENGTH: ${"%.1f".format(lengthKm)} KM", fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFFFFD06F))
+            Slider(value = lengthKm, onValueChange = { lengthKm = it }, valueRange = 1.5f..5.5f, colors = SliderDefaults.colors(thumbColor = Color(0xFFFFD06F), activeTrackColor = Color(0xFFED421F)))
+
+            Text("CORNER INTENSITY: ${curviness.toInt()}%", fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFFFFD06F))
+            Slider(value = curviness, onValueChange = { curviness = it }, valueRange = 25f..120f, colors = SliderDefaults.colors(thumbColor = Color(0xFFFFD06F), activeTrackColor = Color(0xFFED421F)))
+
+            Text("ELEVATION CRESTS: ${elevation.toInt()}%", fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFFFFD06F))
+            Slider(value = elevation, onValueChange = { elevation = it }, valueRange = 10f..130f, colors = SliderDefaults.colors(thumbColor = Color(0xFFFFD06F), activeTrackColor = Color(0xFFED421F)))
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                EmberSlantedTab(if (tunnels) "Tunnels: ON" else "Tunnels: OFF", selected = tunnels, onClick = { tunnels = !tunnels }, modifier = Modifier.height(36.dp))
+                EmberSlantedTab(if (jumps) "Ramps: ON" else "Ramps: OFF", selected = jumps, onClick = { jumps = !jumps }, modifier = Modifier.height(36.dp))
+            }
+
+            Text("WEATHER & TIME OF DAY", fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFFFFD06F))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                EmberWeather.entries.forEach { w ->
+                    EmberSlantedTab(w.label, selected = weather == w.name, onClick = { weather = w.name }, modifier = Modifier.height(34.dp))
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                EmberTimeOfDay.entries.forEach { t ->
+                    EmberSlantedTab(t.label, selected = tod == t.name, onClick = { tod = t.name }, modifier = Modifier.height(34.dp))
+                }
+            }
+
+            EmberActionButton(
+                label = "SAVE & USE TRACK >>",
+                accent = true,
+                onClick = {
+                    onSaveCustomTrack(
+                        EmberCustomTrackConfig(
+                            id = "custom_user_1",
+                            name = name.ifBlank { "Custom Peak" },
+                            lengthMeters = (lengthKm * 1000).toInt(),
+                            curvinessPct = curviness.toInt(),
+                            elevationPct = elevation.toInt(),
+                            hazardDensity = 2,
+                            hasTunnels = tunnels,
+                            hasJumps = jumps,
+                            hasShortcuts = true,
+                            hasCollectibles = true,
+                            weather = weather,
+                            timeOfDay = tod,
+                        ),
+                    )
+                },
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun EmberPhotoModeOverlay(
+    ui: EmberHudUiState,
+    onUpdatePhotoCamera: (Float, Float) -> Unit,
+    onClose: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.background(Color(0xB80C1620)).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Text("PHOTO MODE · ${EmberEngine.carSpecById(ui.selectedCarId).name.uppercase()}", fontFamily = BarlowCondensed, fontSize = 18.sp, color = Color(0xFFFFD06F))
+            }
+            EmberActionButton("DONE", accent = true, onClick = onClose, modifier = Modifier.height(40.dp))
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .background(Color(0xCE0C1620))
+                .border(1.dp, Color(0x44FFF1D4))
+                .padding(12.dp),
+        ) {
+            Text("ORBIT ANGLE (${ui.photoOrbitDeg.toInt()}°)", fontFamily = BarlowCondensed, fontSize = 14.sp, color = Color(0xFFFFF1D4))
+            Slider(
+                value = ui.photoOrbitDeg,
+                onValueChange = { onUpdatePhotoCamera(it, ui.photoZoom) },
+                valueRange = -180f..180f,
+                colors = SliderDefaults.colors(thumbColor = Color(0xFFFFD06F), activeTrackColor = Color(0xFFED421F)),
+            )
+            Text("CAMERA ZOOM (${"%.1f".format(ui.photoZoom)}x)", fontFamily = BarlowCondensed, fontSize = 14.sp, color = Color(0xFFFFF1D4))
+            Slider(
+                value = ui.photoZoom,
+                onValueChange = { onUpdatePhotoCamera(ui.photoOrbitDeg, it) },
+                valueRange = 0.6f..1.8f,
+                colors = SliderDefaults.colors(thumbColor = Color(0xFFFFD06F), activeTrackColor = Color(0xFFED421F)),
+            )
+        }
+    }
+}

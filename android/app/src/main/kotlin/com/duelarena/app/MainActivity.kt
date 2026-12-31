@@ -25,6 +25,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.duelarena.app.ember.EmberPassHost
 import com.duelarena.app.ember.EmberRaceViewModel
+import com.duelarena.app.ember.EmberSettings
 import com.duelarena.app.ui.components.DuelIntroOverlay
 import com.duelarena.app.ui.components.MainNavTab
 import com.duelarena.app.ui.components.PrintBottomRail
@@ -74,6 +75,7 @@ class MainActivity : ComponentActivity() {
                     )
 
                     val settings by arenaVm.settings.collectAsState()
+                    val emberSettings by container.emberStorage.settingsFlow.collectAsState(initial = EmberSettings())
                     val matchUi by arenaVm.ui.collectAsState()
                     val savedGameIds by arenaVm.savedGameIds.collectAsState()
                     val onlineUi by onlineVm.ui.collectAsState()
@@ -252,6 +254,10 @@ class MainActivity : ComponentActivity() {
                                         OnlineHubScreen(
                                             ui = onlineUi,
                                             settings = settings,
+                                            selectedEmberCarId = emberSettings.selectedCarId,
+                                            onSelectEmberCar = { id ->
+                                                scope.launch { container.emberStorage.updateSettings { it.copy(selectedCarId = id) } }
+                                            },
                                             onRetryConnect = onlineVm::initializeIfConfigured,
                                             onSelectOnlineGame = onlineVm::selectOnlineGame,
                                             onSelectEmberConfig = onlineVm::selectEmberConfig,
@@ -298,6 +304,7 @@ class MainActivity : ComponentActivity() {
                                             localHistory = history,
                                             onRefreshOnline = onlineVm::refreshMeta,
                                             onJoinTournament = onlineVm::joinTournament,
+                                            onJoinClub = onlineVm::joinClub,
                                             onPlayComputerFallback = {
                                                 arenaVm.startFresh(ArenaGameId.GRID, OfflineMode.COMPUTER, settings.aiDifficulty, 0)
                                                 navController.navigate("play") { launchSingleTop = true }

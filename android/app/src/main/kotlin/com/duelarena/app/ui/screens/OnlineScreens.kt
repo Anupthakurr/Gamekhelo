@@ -57,6 +57,8 @@ import com.duelarena.core.PlayerMark
 fun OnlineHubScreen(
     ui: OnlineUiState,
     settings: UserSettings,
+    selectedEmberCarId: String = "gt_ember",
+    onSelectEmberCar: (String) -> Unit = {},
     onRetryConnect: () -> Unit,
     onSelectOnlineGame: (String) -> Unit,
     onSelectEmberConfig: (track: Int?, carCount: Int?, level: Int?) -> Unit,
@@ -594,7 +596,14 @@ fun OnlineHubScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("SELECT ONLINE GAME (MATCH SAME GAME)", style = MaterialTheme.typography.labelLarge, color = PrintColors.Muted)
+                    Column {
+                        Text("SELECT ONLINE GAME (MATCH SAME GAME)", style = MaterialTheme.typography.labelLarge, color = PrintColors.Muted)
+                        Text(
+                            "${ui.seasonName} · ${if (ui.crossplayEnabled) "Crossplay HTTPS/WSS Ready" else "Mobile Only"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PrintColors.Ink,
+                        )
+                    }
                     if (ui.onlinePlayers > 0) {
                         Text("${ui.onlinePlayers} ONLINE", style = MaterialTheme.typography.labelSmall, color = PrintColors.Vermilion)
                     }
@@ -617,6 +626,7 @@ fun OnlineHubScreen(
                 }
 
                 if (isEmber) {
+                    val chosenCar = EmberEngine.carSpecById(selectedEmberCarId)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -626,20 +636,30 @@ fun OnlineHubScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            "Ember Pass Sprint · Track ${EmberEngine.tracks[ui.emberTrack].name} · ${ui.emberCarCount} Cars",
+                            "Ember Pass Sprint · ${EmberEngine.tracks[ui.emberTrack].name} · ${ui.emberCarCount} Cars · ${chosenCar.name}",
                             style = MaterialTheme.typography.bodySmall,
                             color = PrintColors.Ink,
                         )
-                        Text("TRACK", style = MaterialTheme.typography.labelSmall, color = PrintColors.Muted)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("TRACK (${EmberEngine.tracks.size} COURSES)", style = MaterialTheme.typography.labelSmall, color = PrintColors.Muted)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             EmberEngine.tracks.forEachIndexed { idx, t ->
                                 OutlineActionButton(t.name, accent = ui.emberTrack == idx, onClick = { onSelectEmberConfig(idx, null, null) })
                             }
                         }
                         Text("NUMBER OF CARS", style = MaterialTheme.typography.labelSmall, color = PrintColors.Muted)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             (2..6).forEach { cnt ->
                                 OutlineActionButton("$cnt Cars", accent = ui.emberCarCount == cnt, onClick = { onSelectEmberConfig(null, cnt, null) })
+                            }
+                        }
+                        Text("YOUR GARAGE CAR (${chosenCar.badge})", style = MaterialTheme.typography.labelSmall, color = PrintColors.Muted)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            EmberEngine.carCatalog.forEach { spec ->
+                                OutlineActionButton(
+                                    label = spec.name,
+                                    accent = spec.id == chosenCar.id,
+                                    onClick = { onSelectEmberCar(spec.id) },
+                                )
                             }
                         }
                     }

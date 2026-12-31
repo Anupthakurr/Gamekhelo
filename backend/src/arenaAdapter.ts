@@ -46,7 +46,7 @@ export function createEmberOnlineState(track = 0, carCount = 4, level = 1): Embe
   return {
     id: 'ember',
     v: 1,
-    track: Math.max(0, Math.min(2, Math.trunc(track))),
+    track: Math.max(0, Math.min(4, Math.trunc(track))),
     carCount: Math.max(2, Math.min(6, Math.trunc(carCount))),
     level: Math.max(0, Math.min(2, Math.trunc(level))),
     p1FinishMs: null,

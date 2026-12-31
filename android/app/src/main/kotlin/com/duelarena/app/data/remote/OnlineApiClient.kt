@@ -1,6 +1,7 @@
 package com.duelarena.app.data.remote
 
 import com.duelarena.core.BlockedPlayerDto
+import com.duelarena.core.ClubDto
 import com.duelarena.core.CosmeticItemDto
 import com.duelarena.core.DeletionCodeResponse
 import com.duelarena.core.GuestAuthResponse
@@ -137,6 +138,18 @@ class OnlineApiClient(
         return executeJson("GET", "/api/lobby", null, null) {
             json.decodeFromString<LobbyStatusDto>(it)
         }
+    }
+
+    suspend fun fetchClubs(token: String?): ApiOutcome<List<ClubDto>> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("GET", "/api/clubs", null, token) {
+            json.decodeFromString<List<ClubDto>>(it)
+        }
+    }
+
+    suspend fun joinClub(token: String, clubId: String): ApiOutcome<Unit> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("POST", "/api/clubs/$clubId/join", "{}", token) { Unit }
     }
 
     suspend fun fetchOnlineHistory(token: String): ApiOutcome<List<OnlineMatchRecordDto>> {

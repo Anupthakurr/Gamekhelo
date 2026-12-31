@@ -114,6 +114,7 @@ fun RanksScreen(
     localHistory: List<MatchHistoryEntity>,
     onRefreshOnline: () -> Unit,
     onJoinTournament: (String) -> Unit,
+    onJoinClub: (String) -> Unit = {},
     onPlayComputerFallback: () -> Unit,
 ) {
     Column(
@@ -125,9 +126,33 @@ fun RanksScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("RANKS & HISTORY", style = MaterialTheme.typography.headlineLarge, color = PrintColors.Ink)
+            Column {
+                Text("RANKS & CLUBS", style = MaterialTheme.typography.headlineLarge, color = PrintColors.Ink)
+                Text(onlineUi.seasonName.uppercase(), style = MaterialTheme.typography.labelSmall, color = PrintColors.Vermilion)
+            }
             if (onlineUi.isConfigured) {
                 OutlineActionButton("Refresh", onClick = onRefreshOnline)
+            }
+        }
+
+        if (onlineUi.clubs.isNotEmpty()) {
+            Text("CLUBS & TEAMS", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
+            onlineUi.clubs.forEach { club ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().border(1.dp, if (club.isMember) PrintColors.Vermilion else PrintColors.GridEssential).padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("[${club.tag}] ${club.name}", style = MaterialTheme.typography.titleMedium, color = PrintColors.Ink)
+                        Text("${club.motto} · ${club.memberCount} members", style = MaterialTheme.typography.bodySmall, color = PrintColors.Muted)
+                    }
+                    if (club.isMember) {
+                        Text("JOINED", style = MaterialTheme.typography.labelLarge, color = PrintColors.Vermilion)
+                    } else {
+                        OutlineActionButton("Join Club", onClick = { onJoinClub(club.id) }, accent = true)
+                    }
+                }
             }
         }
 

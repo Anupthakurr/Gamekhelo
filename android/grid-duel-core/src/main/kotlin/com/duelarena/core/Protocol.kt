@@ -101,9 +101,21 @@ data class CosmeticItemDto(
 )
 
 @Serializable
+data class ClubDto(
+    val id: String,
+    val name: String,
+    val tag: String,
+    val motto: String,
+    val memberCount: Int = 0,
+    val isMember: Boolean = false,
+)
+
+@Serializable
 data class LobbyStatusDto(
     val waitingByGame: Map<String, Int> = emptyMap(),
     val onlinePlayers: Int = 0,
+    val seasonName: String = "Season 1 · Monsoon Sprint",
+    val crossplayEnabled: Boolean = true,
 )
 
 @Serializable

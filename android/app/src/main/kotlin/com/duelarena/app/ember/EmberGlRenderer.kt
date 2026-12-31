@@ -13,9 +13,22 @@ import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import android.opengl.Matrix
 import com.duelarena.app.R
+import com.duelarena.core.EmberBodyKit
+import com.duelarena.core.EmberBodyShape
+import com.duelarena.core.EmberCameraMode
 import com.duelarena.core.EmberCar
+import com.duelarena.core.EmberCarSpec
+import com.duelarena.core.EmberColorBlindMode
+import com.duelarena.core.EmberDecalStyle
 import com.duelarena.core.EmberEngine
+import com.duelarena.core.EmberFeatureKind
+import com.duelarena.core.EmberRoadFeature
 import com.duelarena.core.EmberRun
+import com.duelarena.core.EmberTimeOfDay
+import com.duelarena.core.EmberTrack
+import com.duelarena.core.EmberWeather
+import com.duelarena.core.EmberWheelStyle
+import com.duelarena.core.EmberWorldCatalog
 import com.duelarena.core.RoadNode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -40,8 +53,10 @@ import kotlin.math.sqrt
  */
 data class EmberRenderCarPose(
     val index: Int,
+    val specId: String = "gt_ember",
     val s: Double,
     val x: Double,
+    val jumpY: Double = 0.0,
     val v: Double,
     val yaw: Double,
     val roll: Double,
@@ -52,11 +67,19 @@ data class EmberRenderCarPose(
     val slide: Double,
     val wheelAngleRad: Float,
     val isGhost: Boolean = false,
+    val isPolice: Boolean = false,
+    val eliminated: Boolean = false,
+    val paintIndex: Int = 0,
+    val decalId: String = "none",
+    val bodyKitId: String = "stock",
+    val wheelId: String = "stock",
 )
 
 data class EmberRenderFrame(
     val trackId: Int,
+    val track: EmberTrack = EmberEngine.tracks[0],
     val road: List<RoadNode>,
+    val features: List<EmberRoadFeature> = emptyList(),
     val trackLen: Int,
     val timeSec: Double,
     val cars: List<EmberRenderCarPose>,
@@ -64,8 +87,17 @@ data class EmberRenderFrame(
     val isMenuPreview: Boolean,
     val isPortrait: Boolean,
     val farCamera: Boolean,
+    val cameraMode: EmberCameraMode = EmberCameraMode.CLOSE,
+    val weather: EmberWeather = EmberWeather.CLEAR,
+    val timeOfDay: EmberTimeOfDay = EmberTimeOfDay.SUNSET,
+    val colorBlindMode: EmberColorBlindMode = EmberColorBlindMode.OFF,
+    val isSplitScreen: Boolean = false,
+    val isPhotoMode: Boolean = false,
+    val photoOrbitDeg: Float = 0f,
+    val photoZoom: Float = 1f,
     val reducedMotion: Boolean,
     val lowDetail: Boolean,
+    val hazardsEnabled: Boolean = false,
 )
 
 data class EmberPerfSnapshot(
@@ -128,6 +160,7 @@ class EmberGlRenderer(
     private var sSpanLoc = 0
     private var sTopYLoc = 0
     private var sBottomYLoc = 0
+    private var sSkyTintLoc = 0
 
     // Textures
     private var horizonTexId = 0
@@ -135,6 +168,7 @@ class EmberGlRenderer(
     private var atlasTexId = 0
 
     // Cached Track VBOs
+    private var uploadedTrackKey = ""
     private var roadVboId = 0
     private var roadStartByNode = IntArray(0)
     private var roadCountByNode = IntArray(0)
@@ -144,15 +178,19 @@ class EmberGlRenderer(
     private var trackNodeOffset = 80
     private var trackNodeCount = 0
 
-    // Cached Car & Sky VBOs
-    private val carBodyVboIds = IntArray(6)
-    private val carBodyVertexCounts = IntArray(6)
+    // Cached Car, Wheel & Sky VBOs
+    private val carBodyMeshCache = HashMap<String, Pair<Int, Int>>()
+    private val wheelMeshCache = HashMap<String, Pair<Int, Int>>()
     private var carGhostVboId = 0
     private var carGhostVertexCount = 0
     private var brakeLightVboId = 0
     private var brakeLightCount = 0
     private var tailIdleVboId = 0
     private var tailIdleCount = 0
+    private var policeBarRedVboId = 0
+    private var policeBarBlueVboId = 0
+    private var headlightVboId = 0
+    private var headlightVertexCount = 0
     private var wheelVboId = 0
     private var wheelVertexCount = 0
     private var shadowVboId = 0
@@ -218,10 +256,14 @@ class EmberGlRenderer(
         sSpanLoc = GLES30.glGetUniformLocation(skyProgram, "uSpan")
         sTopYLoc = GLES30.glGetUniformLocation(skyProgram, "uTopY")
         sBottomYLoc = GLES30.glGetUniformLocation(skyProgram, "uBottomY")
+        sSkyTintLoc = GLES30.glGetUniformLocation(skyProgram, "uSkyTint")
 
         horizonTexId = loadHorizonTexture()
         atlasTexId = buildPropAtlasTexture()
+        carBodyMeshCache.clear()
+        wheelMeshCache.clear()
         buildStaticCarAndSkyBuffers()
+        uploadedTrackKey = ""
         uploadedTrackId = -1
     }
 
@@ -258,66 +300,171 @@ class EmberGlRenderer(
         val frame = frameRef.get() ?: return
         if (worldProgram == 0) return
 
-        if (uploadedTrackId != frame.trackId) {
-            uploadTrackVbos(frame.trackId, frame.trackLen, frame.road)
-            uploadedTrackId = frame.trackId
+        val desiredKey = "${frame.trackId}_${frame.track.name}_${frame.track.len}_${frame.track.a}_${frame.hazardsEnabled}_${frame.features.size}"
+        if (uploadedTrackKey != desiredKey) {
+            uploadTrackVbos(frame.track, frame.road, frame.features)
+            uploadedTrackKey = desiredKey
         }
 
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
-        val ratio = viewportW.toFloat() / viewportH.toFloat()
+        val player1 = frame.cars.firstOrNull() ?: return
+        if (frame.isSplitScreen && frame.cars.size >= 2) {
+            val player2 = frame.cars[1]
+            val landscapeSplit = viewportW > viewportH
+            GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
+            if (landscapeSplit) {
+                val halfW = max(1, viewportW / 2)
+                renderViewport(frame, player1, 0, 0, halfW, viewportH, forceHideFocusCar = false)
+                GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
+                renderViewport(frame, player2, halfW, 0, viewportW - halfW, viewportH, forceHideFocusCar = false)
+            } else {
+                val halfH = max(1, viewportH / 2)
+                // Top viewport = Player 1 (y from halfH..viewportH), Bottom viewport = Player 2 (y from 0..halfH)
+                renderViewport(frame, player1, 0, halfH, viewportW, viewportH - halfH, forceHideFocusCar = false)
+                GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
+                renderViewport(frame, player2, 0, 0, viewportW, halfH, forceHideFocusCar = false)
+            }
+            GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+            GLES30.glViewport(0, 0, viewportW, viewportH)
+        } else {
+            renderViewport(frame, player1, 0, 0, viewportW, viewportH, forceHideFocusCar = false)
+        }
+    }
+
+    private fun renderViewport(
+        frame: EmberRenderFrame,
+        focusCar: EmberRenderCarPose,
+        vpX: Int,
+        vpY: Int,
+        vpW: Int,
+        vpH: Int,
+        forceHideFocusCar: Boolean,
+    ) {
+        GLES30.glViewport(vpX, vpY, vpW, vpH)
+        if (frame.isSplitScreen) GLES30.glScissor(vpX, vpY, vpW, vpH)
+
+        val ratio = vpW.toFloat() / max(1, vpH).toFloat()
         val portrait = ratio < 1.02f
-        val player = frame.cars.firstOrNull() ?: return
-        val s = player.s
-        val track = EmberEngine.tracks[frame.trackId]
+        val s = focusCar.s
+        val track = frame.track
         val ref = EmberEngine.at(frame.road, s)
         val low = frame.reducedMotion || frame.lowDetail || adaptiveLowDetail
 
-        val far = frame.farCamera
-        val deep = if (far) 10.8f else if (portrait) 8.95f else 8.15f
-        val camYaw = ref.a * 0.72 + EmberEngine.heading(track, s + 21.0) * 0.28 + player.yaw * 0.1
+        val camMode = if (frame.farCamera && frame.cameraMode == EmberCameraMode.CLOSE) EmberCameraMode.FAR else frame.cameraMode
+        val deep = when {
+            frame.isPhotoMode -> (8.4f * frame.photoZoom).coerceIn(4.5f, 16f)
+            camMode == EmberCameraMode.FAR -> 11.2f
+            camMode == EmberCameraMode.HOOD -> 0.55f
+            camMode == EmberCameraMode.BUMPER -> -1.4f
+            portrait -> 8.95f
+            else -> 8.15f
+        }
+        val baseYaw = ref.a * 0.72 + EmberEngine.heading(track, s + 21.0) * 0.28 + focusCar.yaw * 0.1
+        val camYaw = if (frame.isPhotoMode) {
+            baseYaw + (frame.photoOrbitDeg * PI / 180.0)
+        } else {
+            baseYaw
+        }
         val sa = sin(camYaw)
         val ca = cos(camYaw)
-        val side = player.x - (if (low) 0.0 else player.slide * 0.04)
+        val side = focusCar.x - (if (low) 0.0 else focusCar.slide * 0.04)
 
-        val eyeEngineX = ref.x + cos(ref.a) * side - sa * deep
-        val eyeEngineZ = ref.z - sin(ref.a) * side - ca * deep
+        val carAnchorX = ref.x + cos(ref.a) * side
+        val carAnchorZ = ref.z - sin(ref.a) * side
+        val eyeEngineX = carAnchorX - sa * deep
+        val eyeEngineZ = carAnchorZ - ca * deep
         val grade = (EmberEngine.height(track, s + 8.0) - EmberEngine.height(track, s - 12.0)) / 20.0
-        val camH = (if (far) 3.22 else 2.15) * (if (portrait) 1.38 else 1.0)
-        val eyeY = (ref.y + camH - grade * deep).toFloat()
+        val camH = when {
+            frame.isPhotoMode -> 2.15
+            camMode == EmberCameraMode.FAR -> 3.35
+            camMode == EmberCameraMode.HOOD -> 1.48
+            camMode == EmberCameraMode.BUMPER -> 0.74
+            else -> 2.15
+        } * (if (portrait && camMode != EmberCameraMode.HOOD && camMode != EmberCameraMode.BUMPER) 1.32 else 1.0)
+        val eyeY = (ref.y + focusCar.jumpY + camH - grade * deep).toFloat()
         val eyeX = eyeEngineX.toFloat()
         val eyeZ = -eyeEngineZ.toFloat()
 
-        // Slight menu offset mirrors `ember_menu.jpg` placing cars toward the right side in landscape
         val centerOffsetX = if (frame.isMenuPreview && !portrait) -1.9f else 0f
-        val lookEngineX = eyeEngineX + sa * 28.0 + ca * centerOffsetX
-        val lookEngineZ = eyeEngineZ + ca * 28.0 - sa * centerOffsetX
-        val lookHeight = if (far) 1.65 else if (portrait) 0.68 else 1.25
-        val lookY = (ref.y + lookHeight + grade * 22.0).toFloat()
+        val lookEngineX = if (frame.isPhotoMode) carAnchorX else eyeEngineX + sa * 28.0 + ca * centerOffsetX
+        val lookEngineZ = if (frame.isPhotoMode) carAnchorZ else eyeEngineZ + ca * 28.0 - sa * centerOffsetX
+        val lookHeight = when {
+            frame.isPhotoMode -> 0.95 + focusCar.jumpY
+            camMode == EmberCameraMode.FAR -> 1.65
+            camMode == EmberCameraMode.HOOD -> 1.15
+            camMode == EmberCameraMode.BUMPER -> 0.65
+            portrait -> 0.68
+            else -> 1.25
+        }
+        val lookY = (ref.y + lookHeight + (if (frame.isPhotoMode) 0.0 else grade * 22.0)).toFloat()
 
-        val fovBoost = if (low) 0f else (player.v.toFloat() * 0.09f + player.surge.toFloat() * 7.5f)
+        val fovBoost = if (low || frame.isPhotoMode) 0f else (focusCar.v.toFloat() * 0.09f + focusCar.surge.toFloat() * 7.5f)
         val baseFov = if (portrait) 56f else 48f
         Matrix.perspectiveM(projMatrix, 0, (baseFov + fovBoost).coerceIn(44f, 68f), ratio, 0.35f, 380f)
         Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, lookEngineX.toFloat(), lookY, (-lookEngineZ).toFloat(), 0f, 1f, 0f)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
-        // 1. Sunset Mountain Sky Panorama Backdrop (depth writes off)
-        drawSkyBackdrop(grade.toFloat(), camYaw.toFloat(), portrait, frame.isMenuPreview)
+        val isStormRain = frame.weather == EmberWeather.RAIN || (frame.weather == EmberWeather.DYNAMIC && ((s / 550.0).toInt() % 2 == 1))
+        val isFog = frame.weather == EmberWeather.FOG || isStormRain
+        val skyTintR: Float
+        val skyTintG: Float
+        val skyTintB: Float
+        val fogR: Float
+        val fogG: Float
+        val fogB: Float
+        var worldR = 1f
+        var worldG = 1f
+        var worldB = 1f
+
+        when (frame.timeOfDay) {
+            EmberTimeOfDay.NIGHT -> {
+                skyTintR = 0.22f; skyTintG = 0.28f; skyTintB = 0.46f
+                fogR = 0.07f; fogG = 0.10f; fogB = 0.18f
+                worldR = 0.45f; worldG = 0.49f; worldB = 0.62f
+            }
+            EmberTimeOfDay.DUSK -> {
+                skyTintR = 0.66f; skyTintG = 0.56f; skyTintB = 0.72f
+                fogR = 0.50f; fogG = 0.39f; fogB = 0.52f
+                worldR = 0.78f; worldG = 0.74f; worldB = 0.84f
+            }
+            else -> {
+                skyTintR = if (isStormRain) 0.70f else 1.0f
+                skyTintG = if (isStormRain) 0.74f else 1.0f
+                skyTintB = if (isStormRain) 0.82f else 1.0f
+                fogR = if (isStormRain) 0.55f else 0.953f
+                fogG = if (isStormRain) 0.61f else 0.780f
+                fogB = if (isStormRain) 0.68f else 0.608f
+            }
+        }
+        when (frame.colorBlindMode) {
+            EmberColorBlindMode.DEUTERANOPIA -> { worldR *= 1.04f; worldG *= 0.95f; worldB *= 1.08f }
+            EmberColorBlindMode.PROTANOPIA -> { worldR *= 0.94f; worldG *= 1.04f; worldB *= 1.10f }
+            EmberColorBlindMode.TRITANOPIA -> { worldR *= 1.08f; worldG *= 1.02f; worldB *= 0.92f }
+            EmberColorBlindMode.OFF -> Unit
+        }
+
+        // 1. Sky Panorama Backdrop (depth writes off)
+        drawSkyBackdrop(grade.toFloat(), camYaw.toFloat(), portrait, frame.isMenuPreview, skyTintR, skyTintG, skyTintB)
 
         // 2. Road Ribbon, Cliff / Lake Banks & Steel Guardrails (cached static VBO slice)
-        val fogEnd = if (low) 210f else 265f
-        val fogStart = 64f
+        val fogEnd = when {
+            isFog -> 145f
+            low -> 210f
+            else -> 265f
+        }
+        val fogStart = if (isFog) 28f else 64f
 
         GLES30.glUseProgram(worldProgram)
         Matrix.setIdentityM(modelMatrix, 0)
         GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, vpMatrix, 0)
         GLES30.glUniformMatrix4fv(wModelLoc, 1, false, modelMatrix, 0)
-        GLES30.glUniform3f(wFogColorLoc, 0.953f, 0.780f, 0.608f)
+        GLES30.glUniform3f(wFogColorLoc, fogR, fogG, fogB)
         GLES30.glUniform1f(wFogStartLoc, fogStart)
         GLES30.glUniform1f(wFogEndLoc, fogEnd)
         GLES30.glUniform3f(wLightDirLoc, -0.45f, 0.62f, 0.64f)
         GLES30.glUniform1f(wAlphaLoc, 1.0f)
-        GLES30.glUniform4f(wTintLoc, 1f, 1f, 1f, 1f)
+        GLES30.glUniform4f(wTintLoc, worldR, worldG, worldB, 1f)
 
         val minSeg = (floor(s).toInt() - 16 + trackNodeOffset).coerceIn(0, trackNodeCount - 2)
         val maxSeg = (floor(s).toInt() + (if (low) 210 else 305) + trackNodeOffset).coerceIn(minSeg + 1, trackNodeCount - 2)
@@ -340,7 +487,7 @@ class EmberGlRenderer(
             if (count > 0) {
                 GLES30.glUseProgram(texProgram)
                 GLES30.glUniformMatrix4fv(tMvpLoc, 1, false, vpMatrix, 0)
-                GLES30.glUniform3f(tFogColorLoc, 0.953f, 0.780f, 0.608f)
+                GLES30.glUniform3f(tFogColorLoc, fogR, fogG, fogB)
                 GLES30.glUniform1f(tFogStartLoc, fogStart)
                 GLES30.glUniform1f(tFogEndLoc, fogEnd)
                 GLES30.glUniform1f(tAlphaLoc, 1.0f)
@@ -352,11 +499,15 @@ class EmberGlRenderer(
             }
         }
 
-        // 4. Cars (3 AI Rivals + Player GT) & Non-Colliding Personal Ghost
+        // 4. Cars & Night Headlight Cones & Non-Colliding Personal Ghost
+        val hideFocusMesh = forceHideFocusCar || camMode == EmberCameraMode.HOOD || camMode == EmberCameraMode.BUMPER
+        val lightsNeeded = frame.timeOfDay != EmberTimeOfDay.SUNSET || (track.hasTunnels && ((s.toInt() / 140) % 7 == 3))
         GLES30.glUseProgram(worldProgram)
         for (car in frame.cars) {
+            if (car.index == focusCar.index && hideFocusMesh && !frame.isPhotoMode) continue
             if (car.s - s in -6.0..260.0) {
-                drawCar3D(car, track, frame.road, low, frame.timeSec, alpha = 1.0f)
+                val carAlpha = if (car.eliminated) 0.45f else 1.0f
+                drawCar3D(car, track, frame.road, low, frame.timeSec, alpha = carAlpha, headlightsOn = lightsNeeded)
             }
         }
         val ghost = frame.ghostCar
@@ -364,13 +515,13 @@ class EmberGlRenderer(
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
             GLES30.glDepthMask(false)
-            drawCar3D(ghost, track, frame.road, low = true, timeSec = frame.timeSec, alpha = 0.42f)
+            drawCar3D(ghost, track, frame.road, low = true, timeSec = frame.timeSec, alpha = 0.42f, headlightsOn = false)
             GLES30.glDepthMask(true)
             GLES30.glDisable(GLES30.GL_BLEND)
         }
     }
 
-    private fun drawSkyBackdrop(grade: Float, camYaw: Float, portrait: Boolean, menu: Boolean) {
+    private fun drawSkyBackdrop(grade: Float, camYaw: Float, portrait: Boolean, menu: Boolean, tintR: Float, tintG: Float, tintB: Float) {
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthMask(false)
         GLES30.glUseProgram(skyProgram)
@@ -390,6 +541,7 @@ class EmberGlRenderer(
         GLES30.glUniform1f(sSpanLoc, spanU)
         GLES30.glUniform1f(sTopYLoc, topNdc)
         GLES30.glUniform1f(sBottomYLoc, botNdc)
+        GLES30.glUniform3f(sSkyTintLoc, tintR, tintG, tintB)
 
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, skyQuadVboId)
         GLES30.glEnableVertexAttribArray(0)
@@ -406,21 +558,22 @@ class EmberGlRenderer(
 
     private fun drawCar3D(
         car: EmberRenderCarPose,
-        track: com.duelarena.core.EmberTrack,
+        track: EmberTrack,
         road: List<RoadNode>,
         low: Boolean,
         timeSec: Double,
         alpha: Float,
+        headlightsOn: Boolean = false,
     ) {
         val sample = EmberEngine.at(road, car.s)
         val slope = ((EmberEngine.height(track, car.s + 2.0) - EmberEngine.height(track, car.s - 2.0)) * 0.25).toFloat()
         val aTotal = (sample.a + car.yaw).toFloat()
         val wx = (sample.x + car.x * cos(sample.a)).toFloat()
         val wz = -(sample.z - car.x * sin(sample.a)).toFloat()
-        val wy = sample.y.toFloat()
+        val wy = sample.y.toFloat() + car.jumpY.toFloat()
 
-        // Suspension pitch: nose dips smoothly on braking, lifts cleanly under boost acceleration
-        val pitchOffset = if (low) 0f else (if (car.brake) -0.028f else (car.surge.toFloat() * 0.022f))
+        // Suspension pitch: nose dips smoothly on braking, lifts cleanly under boost or jump
+        val pitchOffset = if (low) 0f else (if (car.jumpY > 0.1) 0.06f else if (car.brake) -0.028f else (car.surge.toFloat() * 0.022f))
         val pitchDeg = -atan2(slope + pitchOffset, 1f) * (180f / PI.toFloat())
         val yawDeg = -aTotal * (180f / PI.toFloat())
         val rollDeg = (car.roll.toFloat() * 22f).coerceIn(-6f, 6f)
@@ -436,7 +589,18 @@ class EmberGlRenderer(
         GLES30.glUniformMatrix4fv(wModelLoc, 1, false, modelMatrix, 0)
         GLES30.glUniform1f(wAlphaLoc, alpha)
 
-        // Contact shadow ellipse directly underneath chassis
+        // Headlight beams projecting forward onto dark asphalt
+        if ((headlightsOn || car.isPolice) && !car.isGhost && headlightVboId != 0 && car.jumpY < 0.3) {
+            GLES30.glEnable(GLES30.GL_BLEND)
+            GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
+            GLES30.glDepthMask(false)
+            bindWorldBuffer(headlightVboId)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, headlightVertexCount)
+            GLES30.glDepthMask(true)
+            GLES30.glDisable(GLES30.GL_BLEND)
+        }
+
+        // Contact shadow ellipse on road ground below car even during jumps
         if (!car.isGhost && shadowVboId != 0) {
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
@@ -447,12 +611,21 @@ class EmberGlRenderer(
             GLES30.glDisable(GLES30.GL_BLEND)
         }
 
-        // Car body mesh
-        val skinIdx = car.index.coerceIn(0, 5)
-        val bodyVbo = if (car.isGhost) carGhostVboId else carBodyVboIds[skinIdx]
-        val bodyCount = if (car.isGhost) carGhostVertexCount else carBodyVertexCounts[skinIdx]
-        bindWorldBuffer(bodyVbo)
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, bodyCount)
+        // Car body mesh (per-car spec + paint + decals + body kit)
+        val (cachedVbo, cachedCount) = if (car.isGhost) {
+            carGhostVboId to carGhostVertexCount
+        } else {
+            getOrCreateCarBodyVbo(car.specId, car.paintIndex, car.decalId, car.bodyKitId, car.isPolice)
+        }
+        bindWorldBuffer(cachedVbo)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, cachedCount)
+
+        // Flashing Police Siren Lightbar (Alternating Red/Blue!)
+        if (car.isPolice && !car.isGhost) {
+            val flashRed = ((timeSec * 6.0).toInt() % 2) == 0
+            bindWorldBuffer(if (flashRed) policeBarRedVboId else policeBarBlueVboId)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 12)
+        }
 
         // Brake / Taillights (glow bright gold-white on active braking)
         if (!car.isGhost) {
@@ -465,7 +638,8 @@ class EmberGlRenderer(
             }
         }
 
-        // 4 Individual 3D Wheels spinning forward (-Z) & front wheels visibly steering
+        // 4 Individual 3D Wheels with Custom Wheel Style
+        val (wVbo, wCount) = getOrCreateWheelVbo(car.wheelId)
         val steerVisualDeg = (-car.steer.toFloat() * 19f).coerceIn(-22f, 22f)
         val spinDeg = -(car.wheelAngleRad * (180f / PI.toFloat()))
         val wheelOffsets = arrayOf(
@@ -476,7 +650,7 @@ class EmberGlRenderer(
         )
         val wheelMatrix = FloatArray(16)
         val wheelMvp = FloatArray(16)
-        bindWorldBuffer(wheelVboId)
+        bindWorldBuffer(wVbo)
         for (wo in wheelOffsets) {
             Matrix.translateM(wheelMatrix, 0, modelMatrix, 0, wo[0], wo[1], wo[2])
             if (wo[3] != 0f) Matrix.rotateM(wheelMatrix, 0, wo[3], 0f, 1f, 0f)
@@ -484,7 +658,7 @@ class EmberGlRenderer(
             Matrix.multiplyMM(wheelMvp, 0, vpMatrix, 0, wheelMatrix, 0)
             GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, wheelMvp, 0)
             GLES30.glUniformMatrix4fv(wModelLoc, 1, false, wheelMatrix, 0)
-            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, wheelVertexCount)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, wCount)
         }
 
         // Twin Boost Jet Plumes extending aft (+Z)
@@ -510,9 +684,12 @@ class EmberGlRenderer(
         }
     }
 
-    private fun uploadTrackVbos(trackId: Int, trackLen: Int, road: List<RoadNode>) {
+    private fun uploadTrackVbos(track: EmberTrack, road: List<RoadNode>, trackFeatures: List<EmberRoadFeature>) {
         if (roadVboId != 0) GLES30.glDeleteBuffers(1, intArrayOf(roadVboId), 0)
         if (propVboId != 0) GLES30.glDeleteBuffers(1, intArrayOf(propVboId), 0)
+
+        val trackId = track.id
+        val trackLen = track.len
 
         trackNodeOffset = 80
         trackNodeCount = road.size
@@ -521,7 +698,7 @@ class EmberGlRenderer(
         propStartByNode = IntArray(trackNodeCount)
         propCountByNode = IntArray(trackNodeCount)
 
-        val roadVerts = WorldMeshBuilder(initialFloats = 450_000)
+        val roadVerts = WorldMeshBuilder(initialFloats = 560_000)
         val propVerts = TexMeshBuilder(initialFloats = 160_000)
 
         // Generate cached course ribbons step 2 meters along s = -80 .. trackLen + 520
@@ -535,7 +712,8 @@ class EmberGlRenderer(
             val p = road[idx1]
             val even = ((sVal shr 1) and 1) == 0
             val sid = ((sVal % 12) + 12) % 12
-            val bridge = sVal > 120 && (sVal / 180) % 5 == 2
+            val inTunnel = track.hasTunnels && sVal in 280 until (trackLen - 160) && ((sVal / 140) % 7 == 3)
+            val bridge = !inTunnel && track.a > 0.0 && sVal > 120 && (sVal / 180) % 5 == 2
             val lakeDir = when (trackId) {
                 0 -> if (((sVal + 155) / 270) % 3 == 0) -1 else 1
                 1 -> 0
@@ -606,7 +784,7 @@ class EmberGlRenderer(
                 }
 
                 // Course Roadside Trees & Banners & Sharp Bend Chevrons (Textured Alpha Cutout VBO)
-                val treeSide = !bridge && lakeDir != dir
+                val treeSide = !bridge && !inTunnel && lakeDir != dir
                 if (sVal < trackLen + 120) {
                     if (treeSide && sVal % 4 == 0) {
                         val u = detHash(sVal * 151 + dir * 77)
@@ -671,6 +849,79 @@ class EmberGlRenderer(
             strip(-0.17f, -0.045f, 0.015f, 0.015f, 0xFFFFBA4B.toInt())
             strip(0.045f, 0.17f, 0.015f, 0.015f, 0xFFFFBA4B.toInt())
 
+            // Rock Tunnel Portal + Interior Basalt Vault (Monsoon Ghats)
+            if (inTunnel) {
+                val wallCol = if (even) 0xFF282B33.toInt() else 0xFF22252C.toInt()
+                val roofCol = if (even) 0xFF1A1D24.toInt() else 0xFF1F2229.toInt()
+                strip(-6.5f, -6.5f, 0f, 5.2f, wallCol)
+                strip(6.5f, 6.5f, 5.2f, 0f, wallCol)
+                roadVerts.quad(pQ(-6.5f, 5.2f), pQ(6.5f, 5.2f), pP(6.5f, 5.2f), pP(-6.5f, 5.2f), roofCol)
+                if (sVal % 16 == 0) {
+                    val lamp = pQ(0f, 4.95f)
+                    addBox(roadVerts, lamp[0] - 0.55f, lamp[0] + 0.55f, lamp[1] - 0.08f, lamp[1] + 0.08f, lamp[2] - 0.14f, lamp[2] + 0.14f, 0xFFFFBA4B.toInt())
+                }
+            }
+
+            // Challenging Road Surface Features & Obstacles (Boost Pads, Wet Slicks, Gravel Slides, Chicane Barriers)
+            for (feat in trackFeatures) {
+                val featStart = feat.s
+                val featEnd = feat.s + feat.length
+                if (sVal + 2.0 < featStart || sVal > featEnd) continue
+                val xL = (feat.x - feat.halfW).toFloat()
+                val xR = (feat.x + feat.halfW).toFloat()
+                when (feat.kind) {
+                    EmberFeatureKind.BOOST_PAD -> {
+                        val padGlow = if (even) 0xFFFF981A.toInt() else 0xFFFF4219.toInt()
+                        strip(xL, xR, 0.024f, 0.024f, padGlow)
+                        strip(xL + 0.25f, xR - 0.25f, 0.030f, 0.030f, 0xFFFFFAF0.toInt())
+                    }
+                    EmberFeatureKind.WET_SLICK -> {
+                        val sheen = if (even) 0xFF1F4E68.toInt() else 0xFF285F7D.toInt()
+                        strip(xL, xR, 0.020f, 0.020f, sheen)
+                    }
+                    EmberFeatureKind.GRAVEL_SLIDE -> {
+                        val dust = if (even) 0xFF9E744B.toInt() else 0xFF8C643E.toInt()
+                        strip(xL, xR, 0.020f, 0.020f, dust)
+                    }
+                    EmberFeatureKind.CHICANE_BARRIER -> {
+                        if (abs(sVal - featStart) <= 1.2) {
+                            val bCenter = pQ(feat.x.toFloat(), 0f)
+                            val hw = feat.halfW.toFloat()
+                            addBox(roadVerts, bCenter[0] - hw, bCenter[0] + hw, bCenter[1], bCenter[1] + 0.92f, bCenter[2] - 0.9f, bCenter[2] + 0.9f, 0xFFD93018.toInt())
+                            addBox(roadVerts, bCenter[0] - hw * 0.72f, bCenter[0] + hw * 0.72f, bCenter[1] + 0.35f, bCenter[1] + 0.68f, bCenter[2] - 0.93f, bCenter[2] + 0.93f, 0xFFFFF1D4.toInt())
+                            addBox(roadVerts, bCenter[0] - 0.22f, bCenter[0] + 0.22f, bCenter[1] + 0.92f, bCenter[1] + 1.15f, bCenter[2] - 0.22f, bCenter[2] + 0.22f, 0xFFFFC845.toInt())
+                        }
+                    }
+                    EmberFeatureKind.JUMP_RAMP -> {
+                        val h0 = ((sVal - featStart) / feat.length).toFloat().coerceIn(0f, 1f) * 1.15f
+                        val h1 = ((sVal + 2.0 - featStart) / feat.length).toFloat().coerceIn(0f, 1f) * 1.15f
+                        strip(xL, xR, h0, h1, if (even) 0xFFFF7D26.toInt() else 0xFFFFD06F.toInt())
+                        strip(xL - 0.1f, xL, 0f, h0, 0xFF282D36.toInt())
+                        strip(xR, xR + 0.1f, h0, 0f, 0xFF282D36.toInt())
+                    }
+                    EmberFeatureKind.PIT_LANE -> {
+                        val pitCol = if (even) 0xFF228858.toInt() else 0xFFF2EDE0.toInt()
+                        strip(xL, xR, 0.022f, 0.022f, pitCol)
+                        if (abs(sVal - featStart) <= 1.2) {
+                            val pt = pQ(feat.x.toFloat(), 0f)
+                            addBox(roadVerts, pt[0] - 0.16f, pt[0] + 0.16f, pt[1], pt[1] + 4.2f, pt[2] - 0.16f, pt[2] + 0.16f, 0xFF228858.toInt())
+                            addBox(roadVerts, pt[0] - 1.1f, pt[0] + 1.1f, pt[1] + 3.8f, pt[1] + 4.5f, pt[2] - 0.2f, pt[2] + 0.2f, 0xFFFFF1D4.toInt())
+                        }
+                    }
+                    EmberFeatureKind.COLLECTIBLE -> {
+                        if (abs(sVal - featStart) <= 1.2) {
+                            val cPos = pQ(feat.x.toFloat(), 0.75f)
+                            addBox(roadVerts, cPos[0] - 0.36f, cPos[0] + 0.36f, cPos[1] - 0.36f, cPos[1] + 0.36f, cPos[2] - 0.36f, cPos[2] + 0.36f, 0xFFFFD43B.toInt())
+                            addBox(roadVerts, cPos[0] - 0.20f, cPos[0] + 0.20f, cPos[1] - 0.52f, cPos[1] + 0.52f, cPos[2] - 0.20f, cPos[2] + 0.20f, 0xFFFFFAF0.toInt())
+                        }
+                    }
+                    EmberFeatureKind.SHORTCUT_ENTRY -> {
+                        val cutCol = if (even) 0xFFBA7C3E.toInt() else 0xFFFFC145.toInt()
+                        strip(xL, xR, 0.021f, 0.021f, cutCol)
+                    }
+                }
+            }
+
             // Start & Finish Checkered Line
             if (sVal == 0 || sVal == trackLen) {
                 for (a in -11..10) {
@@ -713,32 +964,57 @@ class EmberGlRenderer(
         uploadFloatBuffer(propVboId, propVerts.toFloatBuffer())
     }
 
-    private fun buildStaticCarAndSkyBuffers() {
-        val skins = arrayOf(
-            intArrayOf(0xFFF33E1E.toInt(), 0xFFFF7650.toInt(), 0xFFA7150B.toInt(), 0xFF690F15.toInt(), 0xFFFFAB67.toInt()),
-            intArrayOf(0xFFFAF0D8.toInt(), 0xFFFFFCDF.toInt(), 0xFFA8A795.toInt(), 0xFF646A67.toInt(), 0xFFFFFFFF.toInt()),
-            intArrayOf(0xFF117078.toInt(), 0xFF57B0AB.toInt(), 0xFF175059.toInt(), 0xFF11303B.toInt(), 0xFFA4D7C6.toInt()),
-            intArrayOf(0xFFEAA02B.toInt(), 0xFFFFCD63.toInt(), 0xFFA4521B.toInt(), 0xFF782807.toInt(), 0xFFFFF1A6.toInt()),
-            intArrayOf(0xFF3A4958.toInt(), 0xFF687B8E.toInt(), 0xFF212B36.toInt(), 0xFF141B23.toInt(), 0xFFC8D5E0.toInt()),
-            intArrayOf(0xFFC95B24.toInt(), 0xFFF38B4D.toInt(), 0xFF8C3311.toInt(), 0xFF571C08.toInt(), 0xFFFFCBA4.toInt()),
-        )
-
-        val vboList = IntArray(6)
-        GLES30.glGenBuffers(6, vboList, 0)
-        for (i in 0..5) {
-            carBodyVboIds[i] = vboList[i]
-            val mb = buildCarBodyMesh(skins[i], isGhost = false)
-            carBodyVertexCounts[i] = mb.vertexCount
-            uploadFloatBuffer(carBodyVboIds[i], mb.toFloatBuffer())
+    private fun getOrCreateCarBodyVbo(
+        specId: String,
+        paintIdx: Int = 0,
+        decalId: String = "none",
+        bodyKitId: String = "stock",
+        isPolice: Boolean = false,
+    ): Pair<Int, Int> {
+        val spec = EmberEngine.carSpecById(specId)
+        val pIdx = paintIdx.coerceIn(0, EmberWorldCatalog.paintSwatches.lastIndex)
+        val key = "${spec.id}_${pIdx}_${decalId}_${bodyKitId}_${if (isPolice) 1 else 0}"
+        carBodyMeshCache[key]?.let { return it }
+        val skin = when {
+            isPolice -> intArrayOf(0xFF141821.toInt(), 0xFF283042.toInt(), 0xFF0A0D12.toInt(), 0xFF05070A.toInt(), 0xFFFFFFFF.toInt())
+            pIdx > 0 -> EmberWorldCatalog.paintSwatches[pIdx].second
+            else -> spec.skinColors
         }
+        val kit = EmberBodyKit.entries.firstOrNull { it.id == bodyKitId } ?: EmberBodyKit.STOCK
+        val decal = if (isPolice) EmberDecalStyle.CHECKERED else (EmberDecalStyle.entries.firstOrNull { it.id == decalId } ?: EmberDecalStyle.NONE)
+        val ids = IntArray(1)
+        GLES30.glGenBuffers(1, ids, 0)
+        val mb = buildCarBodyMesh(skin, spec.shape, isGhost = false, kit = kit, decal = decal, isPolice = isPolice)
+        uploadFloatBuffer(ids[0], mb.toFloatBuffer())
+        val entry = ids[0] to mb.vertexCount
+        carBodyMeshCache[key] = entry
+        return entry
+    }
 
-        val extraIds = IntArray(7)
-        GLES30.glGenBuffers(7, extraIds, 0)
+    private fun getOrCreateWheelVbo(wheelId: String): Pair<Int, Int> {
+        wheelMeshCache[wheelId]?.let { return it }
+        val style = EmberWheelStyle.entries.firstOrNull { it.id == wheelId } ?: EmberWheelStyle.STOCK_ALLOY
+        val ids = IntArray(1)
+        GLES30.glGenBuffers(1, ids, 0)
+        val mesh = buildWheelMesh(style.rimColorHex)
+        uploadFloatBuffer(ids[0], mesh.toFloatBuffer())
+        val entry = ids[0] to mesh.vertexCount
+        wheelMeshCache[wheelId] = entry
+        return entry
+    }
+
+    private fun buildStaticCarAndSkyBuffers() {
+        getOrCreateCarBodyVbo("gt_ember")
+        val (_, _) = getOrCreateWheelVbo("stock")
+
+        val extraIds = IntArray(10)
+        GLES30.glGenBuffers(10, extraIds, 0)
 
         // Ghost mesh (cyan-cream translucent silhouette)
         carGhostVboId = extraIds[0]
         val ghostMesh = buildCarBodyMesh(
             intArrayOf(0xFFA8D8EA.toInt(), 0xFFEAF7FA.toInt(), 0xFF619BB3.toInt(), 0xFF3E6C80.toInt(), 0xFFFFFFFF.toInt()),
+            shape = EmberBodyShape.TRACK_COUPE,
             isGhost = true,
         )
         carGhostVertexCount = ghostMesh.vertexCount
@@ -755,11 +1031,36 @@ class EmberGlRenderer(
         brakeLightCount = brakeMesh.vertexCount
         uploadFloatBuffer(brakeLightVboId, brakeMesh.toFloatBuffer())
 
-        // 3D Wheel & Alloy Spoke Mesh
+        // 3D Default Wheel
         wheelVboId = extraIds[3]
-        val wheelMesh = buildWheelMesh()
+        val wheelMesh = buildWheelMesh(EmberWheelStyle.STOCK_ALLOY.rimColorHex)
         wheelVertexCount = wheelMesh.vertexCount
         uploadFloatBuffer(wheelVboId, wheelMesh.toFloatBuffer())
+
+        // Police Lightbars (Red/Blue toggle VBOs)
+        policeBarRedVboId = extraIds[7]
+        val pRed = WorldMeshBuilder(initialFloats = 128, negateZ = true).apply {
+            addBox(this, -0.52f, -0.02f, 1.32f, 1.46f, -0.25f, 0.05f, 0xFFFF1A1A.toInt())
+            addBox(this, 0.02f, 0.52f, 1.32f, 1.46f, -0.25f, 0.05f, 0xFF1F3868.toInt())
+        }
+        uploadFloatBuffer(policeBarRedVboId, pRed.toFloatBuffer())
+
+        policeBarBlueVboId = extraIds[8]
+        val pBlue = WorldMeshBuilder(initialFloats = 128, negateZ = true).apply {
+            addBox(this, -0.52f, -0.02f, 1.32f, 1.46f, -0.25f, 0.05f, 0xFF551118.toInt())
+            addBox(this, 0.02f, 0.52f, 1.32f, 1.46f, -0.25f, 0.05f, 0xFF288CFF.toInt())
+        }
+        uploadFloatBuffer(policeBarBlueVboId, pBlue.toFloatBuffer())
+
+        // Forward Headlight Light Cones on Road
+        headlightVboId = extraIds[9]
+        val hl = WorldMeshBuilder(initialFloats = 128, negateZ = true).apply {
+            val glow = 0x55FFF4C4.toInt()
+            quad(floatArrayOf(-0.82f, 0.04f, 2.2f), floatArrayOf(-0.42f, 0.04f, 2.2f), floatArrayOf(-0.15f, 0.04f, 19.0f), floatArrayOf(-2.4f, 0.04f, 19.0f), glow)
+            quad(floatArrayOf(0.42f, 0.04f, 2.2f), floatArrayOf(0.82f, 0.04f, 2.2f), floatArrayOf(2.4f, 0.04f, 19.0f), floatArrayOf(0.15f, 0.04f, 19.0f), glow)
+        }
+        headlightVertexCount = hl.vertexCount
+        uploadFloatBuffer(headlightVboId, hl.toFloatBuffer())
 
         // Ground Contact Shadow Quad
         shadowVboId = extraIds[4]
@@ -795,12 +1096,20 @@ class EmberGlRenderer(
         uploadFloatBuffer(skyQuadVboId, floatArrayToBuffer(skyData))
     }
 
-    private fun buildCarBodyMesh(skin: IntArray, isGhost: Boolean): WorldMeshBuilder {
+    private fun buildCarBodyMesh(
+        skin: IntArray,
+        shape: EmberBodyShape,
+        isGhost: Boolean,
+        kit: EmberBodyKit = EmberBodyKit.STOCK,
+        decal: EmberDecalStyle = EmberDecalStyle.NONE,
+        isPolice: Boolean = false,
+    ): WorldMeshBuilder {
         val (coat, hi, lo, shade, edge) = skin
         val glass = if (isGhost) coat else 0xFF122431.toInt()
         val carbon = if (isGhost) shade else 0xFF11171E.toInt()
         val creamPlate = if (isGhost) edge else 0xFFFFF1D4.toInt()
-        val m = WorldMeshBuilder(initialFloats = 4800, negateZ = true)
+        val m = WorldMeshBuilder(initialFloats = 5600, negateZ = true)
+        val wideExpand = if (kit == EmberBodyKit.WIDEBODY) 0.11f else 0f
 
         fun symQuad(col: Int, a: FloatArray, b: FloatArray, c: FloatArray, d: FloatArray) {
             m.quad(a, b, c, d, col)
@@ -813,82 +1122,158 @@ class EmberGlRenderer(
             )
         }
 
+        if (shape == EmberBodyShape.BOXY_4X4_SUV) {
+            // Rugged Boxy 4x4 SUV Silhouette (Thar Roxx, Scorpio-N, Fortuner, Defender):
+            // High ground clearance, upright boxy roof + roof rack, wide flared wheel arches & tailgate spare tire!
+            val hardTop = if (isGhost) shade else if (isPolice) 0xFFFFFFFF.toInt() else 0xFF1B1F26.toInt()
+            // High hood & boxy front fenders
+            m.quad(floatArrayOf(-0.98f - wideExpand, 1.05f, 0.55f), floatArrayOf(0.98f + wideExpand, 1.05f, 0.55f), floatArrayOf(0.96f + wideExpand, 0.98f, 2.02f), floatArrayOf(-0.96f - wideExpand, 0.98f, 2.02f), hi)
+            // Flat upright matte hardtop roof
+            m.quad(floatArrayOf(-0.88f, 1.78f, -1.68f), floatArrayOf(0.88f, 1.78f, -1.68f), floatArrayOf(0.86f, 1.78f, 0.42f), floatArrayOf(-0.86f, 1.78f, 0.42f), hardTop)
+            // Upright raked front windshield & square rear glass
+            m.quad(floatArrayOf(-0.84f, 1.75f, 0.42f), floatArrayOf(0.84f, 1.75f, 0.42f), floatArrayOf(0.90f, 1.07f, 1.04f), floatArrayOf(-0.90f, 1.07f, 1.04f), glass)
+            m.quad(floatArrayOf(-0.84f, 1.12f, -1.96f), floatArrayOf(0.84f, 1.12f, -1.96f), floatArrayOf(0.84f, 1.74f, -1.68f), floatArrayOf(-0.84f, 1.74f, -1.68f), glass)
+            // Tall slab body sides + matte black wheel flare skirts
+            symQuad(shade, floatArrayOf(1.04f + wideExpand, 0.34f, -2.02f), floatArrayOf(1.04f + wideExpand, 1.08f, -2.02f), floatArrayOf(1.00f + wideExpand, 1.05f, 2.00f), floatArrayOf(1.00f + wideExpand, 0.34f, 2.00f))
+            symQuad(carbon, floatArrayOf(1.05f + wideExpand, 0.30f, -2.05f), floatArrayOf(1.12f + wideExpand, 0.52f, -2.04f), floatArrayOf(1.12f + wideExpand, 0.52f, 1.98f), floatArrayOf(1.05f + wideExpand, 0.30f, 1.98f))
+            // Side cabin pillars & windows
+            symQuad(hardTop, floatArrayOf(0.87f, 1.08f, -1.92f), floatArrayOf(0.86f, 1.76f, -1.68f), floatArrayOf(0.85f, 1.76f, 0.42f), floatArrayOf(0.90f, 1.08f, 0.56f))
+            symQuad(glass, floatArrayOf(0.90f, 1.15f, -1.55f), floatArrayOf(0.88f, 1.66f, -1.42f), floatArrayOf(0.88f, 1.66f, 0.30f), floatArrayOf(0.91f, 1.15f, 0.44f))
+            // Roof rails + Amber LED Light Bar on roof front
+            symQuad(carbon, floatArrayOf(0.76f, 1.78f, -1.55f), floatArrayOf(0.82f, 1.88f, -1.55f), floatArrayOf(0.82f, 1.88f, 0.32f), floatArrayOf(0.76f, 1.78f, 0.32f))
+            m.quad(floatArrayOf(-0.68f, 1.80f, 0.28f), floatArrayOf(0.68f, 1.80f, 0.28f), floatArrayOf(0.68f, 1.92f, 0.36f), floatArrayOf(-0.68f, 1.92f, 0.36f), edge)
+            // Square tailgate (white police panel if interceptor), armored steel rear bumper & plate (flush with rear lights at -2.17f)
+            val tailColor = if (isPolice) 0xFFFFFFFF.toInt() else coat
+            m.quad(floatArrayOf(-1.02f - wideExpand, 0.40f, -2.17f), floatArrayOf(1.02f + wideExpand, 0.40f, -2.17f), floatArrayOf(0.98f + wideExpand, 1.10f, -2.13f), floatArrayOf(-0.98f - wideExpand, 1.10f, -2.13f), tailColor)
+            m.quad(floatArrayOf(-1.08f - wideExpand, 0.24f, -2.24f), floatArrayOf(1.08f + wideExpand, 0.24f, -2.24f), floatArrayOf(1.08f + wideExpand, 0.45f, -2.22f), floatArrayOf(-1.08f - wideExpand, 0.45f, -2.22f), carbon)
+            m.quad(floatArrayOf(-0.62f, 0.50f, -2.19f), floatArrayOf(-0.20f, 0.50f, -2.19f), floatArrayOf(-0.20f, 0.66f, -2.19f), floatArrayOf(-0.62f, 0.66f, -2.19f), creamPlate)
+            if (decal != EmberDecalStyle.NONE) {
+                m.quad(floatArrayOf(-0.34f, 1.79f, -1.5f), floatArrayOf(0.34f, 1.79f, -1.5f), floatArrayOf(0.34f, 1.79f, 0.3f), floatArrayOf(-0.34f, 1.79f, 0.3f), edge)
+            }
+            // Full-size Tailgate-Mounted Spare Tire + Center Alloy Cap!
+            if (!isGhost) {
+                addDisc(m, 0.08f, 0.88f, -2.26f, 0.43f, 0xFF0E121A.toInt(), 16)
+                addDisc(m, 0.08f, 0.88f, -2.30f, 0.24f, 0xFF838896.toInt(), 12)
+                addDisc(m, 0.08f, 0.88f, -2.32f, 0.11f, coat, 10)
+            }
+            return m
+        }
+
+        val roofHeight = when (shape) {
+            EmberBodyShape.LOW_SUPERCAR -> 1.17f
+            EmberBodyShape.HYPER_WEDGE -> 1.15f
+            EmberBodyShape.MUSCLE_GT -> 1.32f
+            else -> 1.30f
+        }
+        val wingHeight = when {
+            kit == EmberBodyKit.GT_AERO -> 1.24f
+            shape == EmberBodyShape.HYPER_WEDGE -> 1.16f
+            shape == EmberBodyShape.LOW_SUPERCAR -> 1.10f
+            shape == EmberBodyShape.MUSCLE_GT -> 1.03f
+            else -> 1.086f
+        }
+
         // Front hood, nose splitter, lower flanks & upper fenders
-        m.quad(floatArrayOf(-0.96f, 0.72f, 0.60f), floatArrayOf(0.96f, 0.72f, 0.60f), floatArrayOf(0.88f, 0.56f, 2.08f), floatArrayOf(-0.88f, 0.56f, 2.08f), hi)
-        m.quad(floatArrayOf(-0.92f, 0.17f, 2.12f), floatArrayOf(0.92f, 0.17f, 2.12f), floatArrayOf(0.88f, 0.56f, 2.08f), floatArrayOf(-0.88f, 0.56f, 2.08f), lo)
+        m.quad(floatArrayOf(-0.96f - wideExpand, 0.72f, 0.60f), floatArrayOf(0.96f + wideExpand, 0.72f, 0.60f), floatArrayOf(0.88f + wideExpand, 0.52f, 2.12f), floatArrayOf(-0.88f - wideExpand, 0.52f, 2.12f), hi)
+        m.quad(floatArrayOf(-0.92f - wideExpand, 0.17f, 2.14f), floatArrayOf(0.92f + wideExpand, 0.17f, 2.14f), floatArrayOf(0.88f + wideExpand, 0.52f, 2.12f), floatArrayOf(-0.88f - wideExpand, 0.52f, 2.12f), lo)
+        if (kit != EmberBodyKit.STOCK) {
+            m.quad(floatArrayOf(-1.12f - wideExpand, 0.12f, -2.34f), floatArrayOf(1.12f + wideExpand, 0.12f, -2.34f), floatArrayOf(1.06f + wideExpand, 0.14f, -2.14f), floatArrayOf(-1.06f - wideExpand, 0.14f, -2.14f), carbon)
+        }
         // Roof, windshield, cabin sides & louvered fastback rear glass
-        m.quad(floatArrayOf(-0.63f, 1.30f, -0.36f), floatArrayOf(0.63f, 1.30f, -0.36f), floatArrayOf(0.62f, 1.305f, 0.57f), floatArrayOf(-0.62f, 1.305f, 0.57f), coat)
-        m.quad(floatArrayOf(-0.62f, 1.29f, 0.57f), floatArrayOf(0.62f, 1.29f, 0.57f), floatArrayOf(0.75f, 0.80f, 1.48f), floatArrayOf(-0.75f, 0.80f, 1.48f), glass)
-        m.quad(floatArrayOf(-0.75f, 0.85f, -1.57f), floatArrayOf(0.75f, 0.85f, -1.57f), floatArrayOf(0.61f, 1.26f, -0.38f), floatArrayOf(-0.61f, 1.26f, -0.38f), glass)
+        m.quad(floatArrayOf(-0.63f, roofHeight, -0.36f), floatArrayOf(0.63f, roofHeight, -0.36f), floatArrayOf(0.62f, roofHeight + 0.005f, 0.57f), floatArrayOf(-0.62f, roofHeight + 0.005f, 0.57f), coat)
+        m.quad(floatArrayOf(-0.62f, roofHeight - 0.01f, 0.57f), floatArrayOf(0.62f, roofHeight - 0.01f, 0.57f), floatArrayOf(0.75f, 0.80f, 1.48f), floatArrayOf(-0.75f, 0.80f, 1.48f), glass)
+        m.quad(floatArrayOf(-0.75f, 0.85f, -1.57f), floatArrayOf(0.75f, 0.85f, -1.57f), floatArrayOf(0.61f, roofHeight - 0.04f, -0.38f), floatArrayOf(-0.61f, roofHeight - 0.04f, -0.38f), glass)
         // Windshield sheen reflection stripe
-        m.quad(floatArrayOf(-0.58f, 1.24f, -0.43f), floatArrayOf(0.58f, 1.24f, -0.43f), floatArrayOf(0.63f, 1.12f, -0.74f), floatArrayOf(-0.62f, 1.05f, -0.94f), 0xFF385566.toInt())
+        m.quad(floatArrayOf(-0.58f, roofHeight - 0.06f, -0.43f), floatArrayOf(0.58f, roofHeight - 0.06f, -0.43f), floatArrayOf(0.63f, roofHeight - 0.18f, -0.74f), floatArrayOf(-0.62f, roofHeight - 0.25f, -0.94f), 0xFF385566.toInt())
+
+        // Decals (Stripes, Side Blade, Checkered or Heritage Tricolor)
+        if (decal == EmberDecalStyle.RACING_STRIPES || shape == EmberBodyShape.MUSCLE_GT || shape == EmberBodyShape.HYPER_WEDGE) {
+            for (sx in floatArrayOf(-0.18f, 0.18f)) {
+                m.quad(floatArrayOf(sx - 0.09f, roofHeight + 0.012f, -0.34f), floatArrayOf(sx + 0.09f, roofHeight + 0.012f, -0.34f), floatArrayOf(sx + 0.09f, roofHeight + 0.015f, 0.55f), floatArrayOf(sx - 0.09f, roofHeight + 0.015f, 0.55f), edge)
+                m.quad(floatArrayOf(sx - 0.10f, 0.865f, -2.08f), floatArrayOf(sx + 0.10f, 0.865f, -2.08f), floatArrayOf(sx + 0.10f, 0.87f, -1.58f), floatArrayOf(sx - 0.10f, 0.87f, -1.58f), edge)
+            }
+        } else if (decal == EmberDecalStyle.TRICOLOR) {
+            val tri = intArrayOf(0xFFFF9933.toInt(), 0xFFFFFFFF.toInt(), 0xFF138808.toInt())
+            tri.forEachIndexed { idx, col ->
+                val sx = -0.20f + idx * 0.20f
+                m.quad(floatArrayOf(sx - 0.09f, roofHeight + 0.013f, -0.34f), floatArrayOf(sx + 0.09f, roofHeight + 0.013f, -0.34f), floatArrayOf(sx + 0.09f, roofHeight + 0.015f, 0.55f), floatArrayOf(sx - 0.09f, roofHeight + 0.015f, 0.55f), col)
+                m.quad(floatArrayOf(sx - 0.09f, 0.866f, -2.08f), floatArrayOf(sx + 0.09f, 0.866f, -2.08f), floatArrayOf(sx + 0.09f, 0.87f, -1.58f), floatArrayOf(sx - 0.09f, 0.87f, -1.58f), col)
+            }
+        } else if (decal == EmberDecalStyle.SIDE_STRIPE || decal == EmberDecalStyle.CHECKERED) {
+            symQuad(edge, floatArrayOf(1.03f + wideExpand, 0.44f, -1.8f), floatArrayOf(1.03f + wideExpand, 0.54f, -1.8f), floatArrayOf(0.99f + wideExpand, 0.56f, 1.4f), floatArrayOf(0.99f + wideExpand, 0.44f, 1.4f))
+        }
+
+        // Center Shark-Fin / Intake on Hyper Wedges & Low Supercars
+        if (shape == EmberBodyShape.HYPER_WEDGE || shape == EmberBodyShape.LOW_SUPERCAR) {
+            m.quad(floatArrayOf(-0.04f, roofHeight, -0.40f), floatArrayOf(0.04f, roofHeight, -0.40f), floatArrayOf(0.02f, roofHeight + 0.18f, -1.48f), floatArrayOf(-0.02f, roofHeight + 0.18f, -1.48f), carbon)
+        }
 
         // Sides & C-pillars & wing mirrors
         symQuad(
             shade,
-            floatArrayOf(0.99f, 0.19f, -2.15f),
-            floatArrayOf(1.02f, 0.56f, -2.14f),
-            floatArrayOf(0.96f, 0.65f, 1.81f),
-            floatArrayOf(0.93f, 0.16f, 2.12f),
+            floatArrayOf(0.99f + wideExpand, 0.19f, -2.15f),
+            floatArrayOf(1.02f + wideExpand, 0.56f, -2.14f),
+            floatArrayOf(0.96f + wideExpand, 0.65f, 1.81f),
+            floatArrayOf(0.93f + wideExpand, 0.16f, 2.12f),
         )
         symQuad(
             hi,
-            floatArrayOf(0.94f, 0.75f, -2.06f),
-            floatArrayOf(1.04f, 0.56f, -1.96f),
-            floatArrayOf(1.00f, 0.61f, 1.42f),
+            floatArrayOf(0.94f + wideExpand, 0.75f, -2.06f),
+            floatArrayOf(1.04f + wideExpand, 0.56f, -1.96f),
+            floatArrayOf(1.00f + wideExpand, 0.61f, 1.42f),
             floatArrayOf(0.79f, 0.84f, 0.64f),
         )
         symQuad(
             glass,
             floatArrayOf(0.80f, 0.82f, -1.20f),
-            floatArrayOf(0.63f, 1.27f, -0.28f),
-            floatArrayOf(0.65f, 1.21f, 0.67f),
+            floatArrayOf(0.63f, roofHeight - 0.03f, -0.28f),
+            floatArrayOf(0.65f, roofHeight - 0.09f, 0.67f),
             floatArrayOf(0.86f, 0.79f, 1.33f),
         )
         symQuad(
             hi,
-            floatArrayOf(0.60f, 1.27f, -0.38f),
-            floatArrayOf(0.66f, 1.28f, -0.38f),
+            floatArrayOf(0.60f, roofHeight - 0.03f, -0.38f),
+            floatArrayOf(0.66f, roofHeight - 0.02f, -0.38f),
             floatArrayOf(0.90f, 0.82f, -1.62f),
             floatArrayOf(0.75f, 0.835f, -1.62f),
         )
         // Side Mirrors
         symQuad(
             coat,
-            floatArrayOf(0.95f, 0.91f, 0.37f),
-            floatArrayOf(1.18f, 0.91f, 0.34f),
-            floatArrayOf(1.16f, 0.98f, 0.49f),
-            floatArrayOf(1.00f, 0.98f, 0.50f),
+            floatArrayOf(0.95f + wideExpand, 0.91f, 0.37f),
+            floatArrayOf(1.18f + wideExpand, 0.91f, 0.34f),
+            floatArrayOf(1.16f + wideExpand, 0.98f, 0.49f),
+            floatArrayOf(1.00f + wideExpand, 0.98f, 0.50f),
         )
 
         // Rear deck & muscular rear fascia
-        m.quad(floatArrayOf(-0.95f, 0.85f, -2.10f), floatArrayOf(0.95f, 0.85f, -2.10f), floatArrayOf(0.91f, 0.86f, -1.57f), floatArrayOf(-0.91f, 0.86f, -1.57f), hi)
-        m.quad(floatArrayOf(-1.02f, 0.19f, -2.18f), floatArrayOf(1.02f, 0.19f, -2.18f), floatArrayOf(0.97f, 0.865f, -2.13f), floatArrayOf(-0.97f, 0.865f, -2.13f), coat)
-        m.quad(floatArrayOf(-0.94f, 0.836f, -2.145f), floatArrayOf(0.94f, 0.836f, -2.145f), floatArrayOf(0.94f, 0.865f, -2.145f), floatArrayOf(-0.94f, 0.865f, -2.145f), edge)
+        m.quad(floatArrayOf(-0.95f - wideExpand, 0.85f, -2.10f), floatArrayOf(0.95f + wideExpand, 0.85f, -2.10f), floatArrayOf(0.91f + wideExpand, 0.86f, -1.57f), floatArrayOf(-0.91f - wideExpand, 0.86f, -1.57f), hi)
+        m.quad(floatArrayOf(-1.02f - wideExpand, 0.19f, -2.18f), floatArrayOf(1.02f + wideExpand, 0.19f, -2.18f), floatArrayOf(0.97f + wideExpand, 0.865f, -2.13f), floatArrayOf(-0.97f - wideExpand, 0.865f, -2.13f), coat)
+        m.quad(floatArrayOf(-0.94f - wideExpand, 0.836f, -2.145f), floatArrayOf(0.94f + wideExpand, 0.836f, -2.145f), floatArrayOf(0.94f + wideExpand, 0.865f, -2.145f), floatArrayOf(-0.94f - wideExpand, 0.865f, -2.145f), edge)
         // Recessed rear lamp carbon panel & diffuser & license plate
         m.quad(floatArrayOf(-0.97f, 0.474f, -2.20f), floatArrayOf(0.97f, 0.474f, -2.20f), floatArrayOf(0.97f, 0.781f, -2.20f), floatArrayOf(-0.97f, 0.781f, -2.20f), carbon)
-        m.quad(floatArrayOf(-1.05f, 0.115f, -2.28f), floatArrayOf(1.05f, 0.115f, -2.28f), floatArrayOf(1.03f, 0.25f, -2.24f), floatArrayOf(-1.03f, 0.25f, -2.24f), carbon)
+        m.quad(floatArrayOf(-1.05f - wideExpand, 0.115f, -2.28f), floatArrayOf(1.05f + wideExpand, 0.115f, -2.28f), floatArrayOf(1.03f + wideExpand, 0.25f, -2.24f), floatArrayOf(-1.03f - wideExpand, 0.25f, -2.24f), carbon)
         m.quad(floatArrayOf(-0.29f, 0.25f, -2.26f), floatArrayOf(0.29f, 0.25f, -2.26f), floatArrayOf(0.29f, 0.43f, -2.26f), floatArrayOf(-0.29f, 0.43f, -2.26f), creamPlate)
         for (r in floatArrayOf(-0.42f, -0.27f, -0.12f, 0.12f, 0.27f, 0.42f)) {
             m.quad(floatArrayOf(r - 0.016f, 0.115f, -2.282f), floatArrayOf(r + 0.016f, 0.115f, -2.282f), floatArrayOf(r + 0.016f, 0.22f, -2.282f), floatArrayOf(r - 0.016f, 0.22f, -2.282f), 0xFF353846.toInt())
         }
 
         // Tall Rear GT Spoiler Wing & Endplates & Pylons
-        m.quad(floatArrayOf(-1.06f, 1.072f, -1.988f), floatArrayOf(1.06f, 1.072f, -1.988f), floatArrayOf(1.02f, 1.086f, -1.67f), floatArrayOf(-1.02f, 1.086f, -1.67f), carbon)
-        m.quad(floatArrayOf(-1.04f, 1.03f, -1.99f), floatArrayOf(1.04f, 1.03f, -1.99f), floatArrayOf(1.04f, 1.09f, -1.98f), floatArrayOf(-1.04f, 1.09f, -1.98f), hi)
+        m.quad(floatArrayOf(-1.06f - wideExpand, wingHeight - 0.014f, -1.988f), floatArrayOf(1.06f + wideExpand, wingHeight - 0.014f, -1.988f), floatArrayOf(1.02f + wideExpand, wingHeight, -1.67f), floatArrayOf(-1.02f - wideExpand, wingHeight, -1.67f), carbon)
+        m.quad(floatArrayOf(-1.04f - wideExpand, wingHeight - 0.056f, -1.99f), floatArrayOf(1.04f + wideExpand, wingHeight - 0.056f, -1.99f), floatArrayOf(1.04f + wideExpand, wingHeight + 0.004f, -1.98f), floatArrayOf(-1.04f - wideExpand, wingHeight + 0.004f, -1.98f), hi)
         symQuad(
             carbon,
-            floatArrayOf(1.04f, 1.00f, -2.02f),
-            floatArrayOf(1.08f, 1.00f, -2.02f),
-            floatArrayOf(1.08f, 1.14f, -1.63f),
-            floatArrayOf(1.03f, 1.14f, -1.63f),
+            floatArrayOf(1.04f + wideExpand, wingHeight - 0.086f, -2.02f),
+            floatArrayOf(1.08f + wideExpand, wingHeight - 0.086f, -2.02f),
+            floatArrayOf(1.08f + wideExpand, wingHeight + 0.054f, -1.63f),
+            floatArrayOf(1.03f + wideExpand, wingHeight + 0.054f, -1.63f),
         )
         symQuad(
             carbon,
             floatArrayOf(0.65f, 0.86f, -1.94f),
             floatArrayOf(0.52f, 0.86f, -1.94f),
-            floatArrayOf(0.60f, 1.08f, -1.80f),
-            floatArrayOf(0.686f, 1.08f, -1.80f),
+            floatArrayOf(0.60f, wingHeight - 0.006f, -1.80f),
+            floatArrayOf(0.686f, wingHeight - 0.006f, -1.80f),
         )
 
         // Exhaust chrome outer rings
@@ -939,14 +1324,14 @@ class EmberGlRenderer(
         return m
     }
 
-    private fun buildWheelMesh(): WorldMeshBuilder {
+    private fun buildWheelMesh(metalColor: Int = 0xFF838896.toInt()): WorldMeshBuilder {
         val m = WorldMeshBuilder(initialFloats = 1600)
         val segs = 16
         val rOuter = 0.365f
         val rRim = 0.25f
         val halfW = 0.14f
         val rubber = 0xFF0E121A.toInt()
-        val metal = 0xFF838896.toInt()
+        val metal = metalColor
         val darkRim = 0xFF1A1E26.toInt()
 
         for (i in 0 until segs) {
@@ -1392,21 +1777,23 @@ uniform float uPan;
 uniform float uSpan;
 uniform float uTopY;
 uniform float uBottomY;
+uniform vec3 uSkyTint;
 out vec4 fragColor;
 void main() {
     if (vScreenPos.y > uTopY) {
-        fragColor = vec4(0.72, 0.62, 0.54, 1.0);
+        fragColor = vec4(vec3(0.72, 0.62, 0.54) * uSkyTint, 1.0);
         return;
     }
     if (vScreenPos.y < uBottomY) {
         float t = clamp((uBottomY - vScreenPos.y) / 1.1, 0.0, 1.0);
         vec3 col = mix(vec3(0.45, 0.35, 0.33), vec3(0.16, 0.20, 0.24), t);
-        fragColor = vec4(col, 1.0);
+        fragColor = vec4(col * uSkyTint, 1.0);
         return;
     }
     float v = clamp((uTopY - vScreenPos.y) / max(0.001, uTopY - uBottomY), 0.0, 1.0);
     float u = clamp(uPan + vUv.x * uSpan, 0.0, 1.0);
-    fragColor = texture(uTex, vec2(u, v));
+    vec4 sampled = texture(uTex, vec2(u, v));
+    fragColor = vec4(sampled.rgb * uSkyTint, sampled.a);
 }"""
     }
 }

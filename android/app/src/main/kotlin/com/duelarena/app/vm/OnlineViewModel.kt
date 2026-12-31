@@ -14,6 +14,7 @@ import com.duelarena.core.ArenaAction
 import com.duelarena.core.ArenaGameId
 import com.duelarena.core.ArenaRules
 import com.duelarena.core.CellCoord
+import com.duelarena.core.ClubDto
 import com.duelarena.core.CosmeticItemDto
 import com.duelarena.core.GameStatus
 import com.duelarena.core.LeaderboardEntryDto
@@ -51,10 +52,13 @@ data class OnlineUiState(
     val selectedGame: ArenaGameId = ArenaGameId.GRID,
     val waitingByGame: Map<String, Int> = emptyMap(),
     val onlinePlayers: Int = 0,
+    val seasonName: String = "Season 1 · Monsoon Sprint",
+    val crossplayEnabled: Boolean = true,
     val emberTrack: Int = 0,
     val emberCarCount: Int = 4,
     val emberLevel: Int = 1,
     val debugServerUrl: String = "",
+    val clubs: List<ClubDto> = emptyList(),
     val userId: String? = null,
     val displayName: String = "Player",
     val profile: ProfileDto? = null,
@@ -226,7 +230,7 @@ class OnlineViewModel(
     fun selectEmberConfig(track: Int? = null, carCount: Int? = null, level: Int? = null) {
         _ui.update {
             it.copy(
-                emberTrack = (track ?: it.emberTrack).coerceIn(0, 2),
+                emberTrack = (track ?: it.emberTrack).coerceIn(0, 4),
                 emberCarCount = (carCount ?: it.emberCarCount).coerceIn(2, 6),
                 emberLevel = (level ?: it.emberLevel).coerceIn(0, 2),
             )
@@ -476,8 +480,17 @@ class OnlineViewModel(
         viewModelScope.launch {
             val lobby = api.fetchLobby()
             if (lobby is ApiOutcome.Ok) {
-                _ui.update { it.copy(waitingByGame = lobby.value.waitingByGame, onlinePlayers = lobby.value.onlinePlayers) }
+                _ui.update {
+                    it.copy(
+                        waitingByGame = lobby.value.waitingByGame,
+                        onlinePlayers = lobby.value.onlinePlayers,
+                        seasonName = lobby.value.seasonName,
+                        crossplayEnabled = lobby.value.crossplayEnabled,
+                    )
+                }
             }
+            val clubRes = api.fetchClubs(t)
+            if (clubRes is ApiOutcome.Ok) _ui.update { it.copy(clubs = clubRes.value) }
             val lb = api.fetchLeaderboard(t, gameId)
             if (lb is ApiOutcome.Ok) _ui.update { it.copy(leaderboard = lb.value) }
             val hist = api.fetchOnlineHistory(t)
@@ -488,6 +501,20 @@ class OnlineViewModel(
             if (cos is ApiOutcome.Ok) _ui.update { it.copy(cosmetics = cos.value) }
             val prof = api.fetchProfile(t)
             if (prof is ApiOutcome.Ok) _ui.update { it.copy(profile = prof.value, displayName = prof.value.displayName) }
+        }
+    }
+
+    fun joinClub(clubId: String) {
+        val t = token ?: return
+        viewModelScope.launch {
+            when (val res = api.joinClub(t, clubId)) {
+                is ApiOutcome.Ok -> {
+                    _ui.update { it.copy(infoBanner = "Joined racing/arena club!") }
+                    refreshMeta()
+                }
+                is ApiOutcome.Unavailable -> _ui.update { it.copy(errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
+                is ApiOutcome.Failure -> _ui.update { it.copy(errorBanner = res.message) }
+            }
         }
     }
 

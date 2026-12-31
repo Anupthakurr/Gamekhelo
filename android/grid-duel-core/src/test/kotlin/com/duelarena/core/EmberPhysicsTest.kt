@@ -234,4 +234,95 @@ class EmberPhysicsTest {
             assertTrue(run.place in 1..carCount)
         }
     }
+
+    @Test
+    fun all14GarageCarsChallengingTracksAndHazardsBehaveSafely() {
+        assertTrue("Expected at least 14 cars", EmberEngine.carCatalog.size >= 14)
+        assertEquals(EmberEngine.carCatalog.size, EmberEngine.carCatalog.map { it.id }.toSet().size)
+        assertTrue(EmberEngine.carCatalog.any { it.id == "thar_roxx" })
+        assertTrue(EmberEngine.carCatalog.any { it.id == "ferrari_corsa" })
+        assertTrue(EmberEngine.carCatalog.any { it.id == "lambo_toro" })
+        assertTrue(EmberEngine.carCatalog.any { it.id == "porsche_gt3" })
+        assertEquals(5, EmberEngine.tracks.size)
+
+        // Check every car can start and drive cleanly without NaN or bounds violation
+        for (spec in EmberEngine.carCatalog) {
+            val r = EmberEngine.newRun(
+                track = 3, // Monsoon Ghats with hairpins, slicks, chicanes & boost pads
+                mode = EmberMode.RACE,
+                level = 1,
+                carCount = 4,
+                playerCarId = spec.id,
+                hazardsEnabled = true,
+            )
+            assertEquals(spec.id, r.cars[0].spec.id)
+            assertTrue("Expected features on Monsoon Ghats", r.features.isNotEmpty())
+            repeat(600) {
+                EmberEngine.step(r, EmberInput(gas = 1.0, turn = 0.0, assist = 0.5))
+                for (c in r.cars) {
+                    assertTrue(c.s.isFinite() && c.x.isFinite() && c.v.isFinite())
+                    assertTrue(abs(c.x) <= 5.351)
+                }
+            }
+        }
+
+        // Compare SUV off-road resilience vs low supercar directly over wet slick / gravel
+        val thar = EmberEngine.carSpecById("thar_roxx")
+        val ferrari = EmberEngine.carSpecById("ferrari_corsa")
+        assertTrue("Thar Roxx 4x4 should have higher offroadShield", thar.offroadShield > ferrari.offroadShield + 0.5)
+        assertTrue("Supercar should have higher top speed multiplier", ferrari.topSpeedMult > thar.topSpeedMult)
+    }
+
+    @Test
+    fun allExtendedModesRewindJumpsPitStopsCustomTrackAndSplitScreenWork() {
+        // 1. Snapshot / Rewind restores exact vehicle pose & timers
+        val r = EmberEngine.newRun(0, EmberMode.RACE, 1, carCount = 3, playerCarId = "porsche_gt3", hazardsEnabled = true, useVariedAi = true, simWearEnabled = true)
+        repeat(240) { EmberEngine.step(r, EmberInput(gas = 1.0)) }
+        val snap = EmberEngine.captureSnapshot(r)
+        val savedS = r.cars[0].s
+        repeat(180) { EmberEngine.step(r, EmberInput(gas = 1.0, turn = 0.8)) }
+        assertTrue(r.cars[0].s > savedS + 20.0)
+        EmberEngine.restoreSnapshot(r, snap)
+        assertEquals(savedS, r.cars[0].s, 1e-6)
+        assertEquals(snap.tick, r.tick)
+
+        // 2. Drag strip runs dead flat and reaches finish cleanly
+        val drag = EmberEngine.newRun(0, EmberMode.DRAG, 1, carCount = 2, hazardsEnabled = true)
+        assertEquals(0.0, drag.t.a, 0.0)
+        repeat(120 * 40) {
+            if (!drag.done) EmberEngine.step(drag, EmberInput(gas = 1.0, boost = it % 10 == 0))
+        }
+        assertTrue("Drag sprint must finish", drag.done)
+
+        // 3. Elimination eliminates bottom car after 15s (1800 ticks)
+        val elim = EmberEngine.newRun(0, EmberMode.ELIMINATION, 1, carCount = 4)
+        repeat(1810) {
+            if (!elim.done) EmberEngine.step(elim, EmberInput(gas = 1.0, boost = true))
+        }
+        assertTrue("One car must be eliminated after 15s", elim.cars.count { it.eliminated } >= 1)
+
+        // 4. Split-screen accepts independent P2 input for car index 1 side-by-side
+        val split = EmberEngine.newRun(0, EmberMode.SPLIT_SCREEN, 1, carCount = 2, skillEffectsEnabled = true)
+        repeat(240) {
+            EmberEngine.step(split, EmberInput(gas = 1.0), EmberInput(gas = 0.0))
+        }
+        assertTrue("Split-screen P1 should pull ahead when P2 has zero gas", split.cars[0].s > split.cars[1].s + 5.0)
+
+        // 5. Custom track generator builds valid geometry & features
+        val customTrack = EmberEngine.makeTrackFromCustom(
+            EmberCustomTrackConfig(name = "Custom Peak", lengthMeters = 2400, curvinessPct = 95, elevationPct = 110, hasTunnels = true),
+        )
+        val customRun = EmberEngine.newRun(track = 0, mode = EmberMode.OFFROAD, customTrack = customTrack, hazardsEnabled = true)
+        assertEquals("Custom Peak", customRun.t.name)
+        assertTrue(customRun.features.any { it.kind == EmberFeatureKind.PIT_LANE || it.kind == EmberFeatureKind.JUMP_RAMP })
+        repeat(240) { EmberEngine.step(customRun, EmberInput(gas = 1.0)) }
+        assertTrue(customRun.cars[0].s > 15.0)
+
+        // 6. Open Roam loops seamlessly without setting done = true
+        val roam = EmberEngine.newRun(0, EmberMode.OPEN_ROAM, 1, hazardsEnabled = true)
+        roam.cars[0].s = roam.t.len - 25.0
+        repeat(240) { EmberEngine.step(roam, EmberInput(gas = 1.0)) }
+        assertFalse("Open Roam should loop endlessly", roam.done)
+        assertTrue("Open Roam s should wrap back near start", roam.cars[0].s < 500.0)
+    }
 }

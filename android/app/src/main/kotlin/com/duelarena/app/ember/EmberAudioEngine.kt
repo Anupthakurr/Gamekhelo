@@ -8,6 +8,8 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.abs
@@ -15,8 +17,8 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Procedural local engine, gear-shift, tyre scrub, and air-rush audio + crisp driving haptics.
- * Produces zero allocations during playback and goes completely silent on mute, pause, or focus loss.
+ * Procedural engine growl + tyre scrub + optional synthwave arcade music track,
+ * offline TextToSpeech race commentator, and crisp event haptics.
  */
 class EmberAudioEngine(context: Context) {
     private val appContext = context.applicationContext
@@ -27,11 +29,17 @@ class EmberAudioEngine(context: Context) {
     private var workerThread: Thread? = null
 
     @Volatile private var audible = false
+    @Volatile private var musicOn = true
+    @Volatile private var commentatorOn = true
     @Volatile private var targetSpeedMs = 0f
     @Volatile private var targetSlide = 0f
     @Volatile private var targetSurge = 0f
     @Volatile private var targetThrottle = 0f
     @Volatile private var reducedMotion = false
+
+    @Volatile private var ttsReady = false
+    @Volatile private var lastCommentMs = 0L
+    private var tts: TextToSpeech? = null
 
     private val vibrator: Vibrator? = run {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -53,9 +61,13 @@ class EmberAudioEngine(context: Context) {
         throttle: Double,
         reducedMotionEnabled: Boolean,
         hapticsEnabled: Boolean,
+        musicEnabled: Boolean = musicOn,
+        commentatorEnabled: Boolean = commentatorOn,
     ) {
         audible = activeAndSoundOn
-        targetSpeedMs = speedMs.toFloat().coerceIn(0f, 80f)
+        musicOn = musicEnabled
+        commentatorOn = commentatorEnabled
+        targetSpeedMs = speedMs.toFloat().coerceIn(0f, 82f)
         targetSlide = slide.toFloat().coerceIn(0f, 1f)
         targetSurge = surge.toFloat().coerceIn(0f, 1f)
         targetThrottle = throttle.toFloat().coerceIn(0f, 1f)
@@ -63,7 +75,30 @@ class EmberAudioEngine(context: Context) {
         hapticsAllowed = hapticsEnabled
     }
 
+    fun speakCommentator(line: String) {
+        if (!audible || !commentatorOn || line.isBlank()) return
+        val now = System.currentTimeMillis()
+        if (now - lastCommentMs < 3600L) return
+        lastCommentMs = now
+        val engine = tts ?: return
+        if (!ttsReady) return
+        runCatching {
+            engine.speak(line, TextToSpeech.QUEUE_FLUSH, null, "ember_${now}")
+        }
+    }
+
     fun start() {
+        if (tts == null) {
+            runCatching {
+                tts = TextToSpeech(appContext) { status ->
+                    if (status == TextToSpeech.SUCCESS) {
+                        tts?.language = Locale.US
+                        tts?.setSpeechRate(1.12f)
+                        ttsReady = true
+                    }
+                }
+            }
+        }
         if (!running.compareAndSet(false, true)) return
         workerThread = Thread(::audioLoop, "ember-audio").apply {
             isDaemon = true
@@ -77,6 +112,10 @@ class EmberAudioEngine(context: Context) {
         val t = workerThread
         workerThread = null
         runCatching { t?.join(200) }
+        runCatching { tts?.stop() }
+        runCatching { tts?.shutdown() }
+        tts = null
+        ttsReady = false
     }
 
     fun triggerCollisionHaptic() {
@@ -153,20 +192,27 @@ class EmberAudioEngine(context: Context) {
         val buffer = ShortArray(frameSamples)
         var phaseMain = 0.0
         var phaseSub = 0.0
+        var musicBassPhase = 0.0
+        var musicLeadPhase = 0.0
+        var sampleCounter = 0L
         var lcg = 0x1234567
         var prevNoise = 0f
         var gainSmooth = 0f
+
+        // Driving D-minor synthwave bassline & arpeggio chord progression (zero assets!)
+        val bassNotes = floatArrayOf(73.42f, 73.42f, 87.31f, 98.00f, 65.41f, 65.41f, 82.41f, 87.31f)
+        val leadNotes = floatArrayOf(293.66f, 349.23f, 440.00f, 349.23f, 261.63f, 329.63f, 392.00f, 523.25f)
 
         try {
             while (running.get()) {
                 val isAudible = audible
                 val targetGain = if (isAudible) 1f else 0f
+                val playMusic = isAudible && musicOn
                 val spd = targetSpeedMs
                 val slide = targetSlide
                 val surge = targetSurge
                 val throttle = targetThrottle
 
-                // 4-step virtual transmission curve matching `drive.js` gear feel
                 val gearFactor = when {
                     spd < 17f -> 1.0f + (spd / 17f) * 0.44f
                     spd < 33f -> 0.86f + ((spd - 17f) / 16f) * 0.56f
@@ -180,6 +226,7 @@ class EmberAudioEngine(context: Context) {
                     gainSmooth += (targetGain - gainSmooth) * 0.015f
                     if (gainSmooth < 0.0005f) {
                         buffer[i] = 0
+                        sampleCounter++
                         continue
                     }
 
@@ -188,13 +235,28 @@ class EmberAudioEngine(context: Context) {
                     if (phaseMain > 2.0 * PI) phaseMain -= 2.0 * PI
                     if (phaseSub > 2.0 * PI) phaseSub -= 2.0 * PI
 
-                    // Warm triangle-ish low-end growl + subtle harmonic bite
                     val tri = (2.0 / PI) * kotlin.math.asin(sin(phaseMain))
                     val harmonic = sin(phaseSub) * (0.35 + 0.35 * throttle)
                     val engineEnv = 0.14f + 0.10f * throttle + 0.14f * surge
                     val engineSample = ((tri + harmonic) * engineEnv).toFloat()
 
-                    // Deterministic LCG noise shaped into tyre screech + air rush
+                    // Procedural driving BGM synth step (138 BPM 16th note = 2396 samples/step)
+                    var musicSample = 0f
+                    if (playMusic) {
+                        val step = ((sampleCounter / 4792L) % 8).toInt()
+                        val subStep = ((sampleCounter / 2396L) % 2).toInt()
+                        val bassF = bassNotes[step]
+                        val leadF = leadNotes[(step + subStep * 2) % 8]
+                        musicBassPhase += (2.0 * PI * bassF) / sampleRate
+                        musicLeadPhase += (2.0 * PI * leadF) / sampleRate
+                        if (musicBassPhase > 2.0 * PI) musicBassPhase -= 2.0 * PI
+                        if (musicLeadPhase > 2.0 * PI) musicLeadPhase -= 2.0 * PI
+                        val pulseGate = if ((sampleCounter % 2396L) < 1750L) 1.0f else 0.35f
+                        val bass = ((2.0 / PI) * kotlin.math.asin(sin(musicBassPhase))).toFloat() * 0.095f * pulseGate
+                        val arp = sin(musicLeadPhase).toFloat() * 0.048f * pulseGate
+                        musicSample = bass + arp
+                    }
+
                     lcg = lcg * 1664525 + 1013904223
                     val rawNoise = ((lcg ushr 16) and 0x7FFF) / 16384f - 1f
                     val bandNoise = (rawNoise - prevNoise) * 0.5f
@@ -204,11 +266,12 @@ class EmberAudioEngine(context: Context) {
                     val tyreLevel = if (reducedMotion) 0f else slide * 0.20f
                     val noiseSample = bandNoise * (windLevel + tyreLevel)
 
-                    val combined = (engineSample + noiseSample) * gainSmooth * 0.42f
+                    val combined = (engineSample + noiseSample + musicSample) * gainSmooth * 0.42f
                     val clamped = abs(combined).let { a ->
                         if (a > 0.95f) kotlin.math.sign(combined) * 0.95f else combined
                     }
                     buffer[i] = (clamped * 32767f).toInt().toShort()
+                    sampleCounter++
                 }
 
                 track.write(buffer, 0, frameSamples)

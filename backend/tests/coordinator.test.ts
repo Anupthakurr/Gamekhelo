@@ -570,9 +570,29 @@ describe('DuelArenaCoordinator (SQLite DO + Hibernation integration)', () => {
       });
       const lobbyRes = await h.coordinator.fetch(new Request('https://duelarena.local/api/lobby'));
       expect(lobbyRes.status).toBe(200);
-      const lobbyJson = (await lobbyRes.json()) as { waitingByGame: Record<string, number>; onlinePlayers: number };
+      const lobbyJson = (await lobbyRes.json()) as {
+        waitingByGame: Record<string, number>;
+        onlinePlayers: number;
+        seasonName: string;
+        crossplayEnabled: boolean;
+      };
       expect(lobbyJson.waitingByGame.ember).toBe(1);
       expect(lobbyJson.onlinePlayers).toBeGreaterThanOrEqual(2);
+      expect(lobbyJson.seasonName).toContain('Season 1');
+      expect(lobbyJson.crossplayEnabled).toBe(true);
+
+      // Clubs list + join works idempotently
+      const clubsRes = await h.coordinator.fetch(new Request('https://duelarena.local/api/clubs', {
+        headers: { Authorization: `Bearer ${racerA.token}` },
+      }));
+      expect(clubsRes.status).toBe(200);
+      const clubs = (await clubsRes.json()) as Array<{ id: string; memberCount: number }>;
+      expect(clubs.length).toBeGreaterThanOrEqual(2);
+      const joinClubRes = await h.coordinator.fetch(new Request('https://duelarena.local/api/clubs/ghat_runners/join', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${racerA.token}` },
+      }));
+      expect(joinClubRes.status).toBe(200);
 
       // Broadcast check on connected socket
       expect((racerB.ws.lastOf('lobby_status')?.waitingByGame as Record<string, number> | undefined)?.ember).toBe(1);
@@ -640,6 +660,28 @@ describe('DuelArenaCoordinator (SQLite DO + Hibernation integration)', () => {
       expect(rematchSnap.gameId).toBe('ember');
       expect(rematchSnap.emberState?.carCount).toBe(6);
       expect(rematchSnap.emberState?.p1FinishMs).toBeNull();
+
+      // Finish cleanly then verify new challenging track 4 (Khardung Ridge) works in private rooms
+      await h.send(racerA.ws, { type: 'resign', matchId: rematchSnap.matchId });
+      await h.send(racerA.ws, {
+        type: 'room_create',
+        gameId: 'ember',
+        emberTrack: 4,
+        emberCarCount: 5,
+        emberLevel: 2,
+      });
+      const emberRoom = racerA.ws.lastOf('room_state');
+      expect(emberRoom?.gameId).toBe('ember');
+      await h.send(racerB.ws, { type: 'room_join', roomCode: emberRoom?.roomCode });
+      await h.send(racerA.ws, { type: 'room_ready', roomCode: emberRoom?.roomCode, ready: true });
+      await h.send(racerB.ws, { type: 'room_ready', roomCode: emberRoom?.roomCode, ready: true });
+      const ridgeMatch = racerA.ws.lastOf('match_state')?.snapshot as {
+        gameId: string;
+        emberState: { track: number; carCount: number } | null;
+      };
+      expect(ridgeMatch.gameId).toBe('ember');
+      expect(ridgeMatch.emberState?.track).toBe(4);
+      expect(ridgeMatch.emberState?.carCount).toBe(5);
 
       h.close();
     } finally {
