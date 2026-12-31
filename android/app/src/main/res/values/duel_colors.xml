@@ -1,0 +1,8 @@
+<resources>
+    <color name="duel_paper">#F8EAD6</color>
+    <color name="duel_ink">#1D1A16</color>
+    <color name="duel_vermilion">#C53119</color>
+    <color name="duel_muted">#675C50</color>
+    <color name="duel_rule">#907F6B</color>
+    <color name="duel_active_dark">#F04B2B</color>
+</resources>

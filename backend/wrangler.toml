@@ -1,0 +1,22 @@
+name = "duelarena-api"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+workers_dev = true
+
+# Strictly ₹0 Free Plan: SQLite-backed Durable Object declared via new_sqlite_classes.
+# Do NOT switch to new_classes (legacy KV-backed DOs are NOT available on the Free plan).
+[durable_objects]
+bindings = [
+  { name = "COORDINATOR", class_name = "DuelArenaCoordinator" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DuelArenaCoordinator"]
+
+[vars]
+# Optional kill switch if you want to immediately pause online play without deleting data
+ONLINE_ENABLED = "true"
+MAX_HISTORY_PER_USER = "30"
+# Conservative admission limit for the ₹0 pilot to preserve quota for existing matches
+MAX_CONCURRENT_MATCHES = "50"

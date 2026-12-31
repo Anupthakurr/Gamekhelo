@@ -1,0 +1,293 @@
+package com.duelarena.app.data.remote
+
+import com.duelarena.core.BlockedPlayerDto
+import com.duelarena.core.CosmeticItemDto
+import com.duelarena.core.DeletionCodeResponse
+import com.duelarena.core.GuestAuthResponse
+import com.duelarena.core.LeaderboardEntryDto
+import com.duelarena.core.OnlineMatchRecordDto
+import com.duelarena.core.ProfileDto
+import com.duelarena.core.TournamentDto
+import com.duelarena.core.WsEnvelope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+sealed class ApiOutcome<out T> {
+    data class Ok<T>(val value: T) : ApiOutcome<T>()
+    data class Unavailable(val message: String = UNAVAILABLE_MESSAGE) : ApiOutcome<Nothing>()
+    data class Failure(val code: String, val message: String) : ApiOutcome<Nothing>()
+
+    companion object {
+        const val UNAVAILABLE_MESSAGE = "Online play is temporarily unavailable"
+    }
+}
+
+sealed class SocketConnectionState {
+    data object Disconnected : SocketConnectionState()
+    data object Connecting : SocketConnectionState()
+    data object Connected : SocketConnectionState()
+    data class Unavailable(val reason: String) : SocketConnectionState()
+}
+
+class OnlineApiClient(
+    private val rawBaseUrl: String,
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
+        .build(),
+) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+    val baseUrl: String = rawBaseUrl.trim().trimEnd('/')
+    val isConfigured: Boolean get() = baseUrl.isNotEmpty()
+
+    private val _wsState = MutableStateFlow<SocketConnectionState>(SocketConnectionState.Disconnected)
+    val wsState: StateFlow<SocketConnectionState> = _wsState.asStateFlow()
+
+    private val _wsEvents = MutableSharedFlow<WsEnvelope>(extraBufferCapacity = 32)
+    val wsEvents: SharedFlow<WsEnvelope> = _wsEvents.asSharedFlow()
+
+    private var activeSocket: WebSocket? = null
+    private var activeToken: String? = null
+
+    private fun wsEndpoint(): String? {
+        if (!isConfigured) return null
+        return when {
+            baseUrl.startsWith("https://") -> baseUrl.replaceFirst("https://", "wss://") + "/ws"
+            baseUrl.startsWith("http://") -> baseUrl.replaceFirst("http://", "ws://") + "/ws"
+            else -> null
+        }
+    }
+
+    suspend fun createGuestSession(displayName: String): ApiOutcome<GuestAuthResponse> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        val body = buildJsonObject { put("displayName", displayName.trim().take(20)) }.toString()
+        return executeJson("POST", "/api/auth/guest", body, token = null) {
+            json.decodeFromString<GuestAuthResponse>(it)
+        }
+    }
+
+    suspend fun fetchProfile(token: String): ApiOutcome<ProfileDto> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("GET", "/api/profile", null, token) {
+            json.decodeFromString<ProfileDto>(it)
+        }
+    }
+
+    suspend fun updateDisplayName(token: String, name: String): ApiOutcome<ProfileDto> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        val body = buildJsonObject { put("displayName", name.trim().take(20)) }.toString()
+        return executeJson("PATCH", "/api/profile", body, token) {
+            json.decodeFromString<ProfileDto>(it)
+        }
+    }
+
+    suspend fun logout(token: String): ApiOutcome<Unit> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("POST", "/api/auth/logout", "{}", token) { Unit }
+    }
+
+    suspend fun deleteAccount(token: String): ApiOutcome<Unit> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("DELETE", "/api/account", null, token) { Unit }
+    }
+
+    suspend fun fetchLeaderboard(token: String?, gameId: String = "grid"): ApiOutcome<List<LeaderboardEntryDto>> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("GET", "/api/leaderboard?gameId=$gameId", null, token) {
+            json.decodeFromString<List<LeaderboardEntryDto>>(it)
+        }
+    }
+
+    suspend fun fetchOnlineHistory(token: String): ApiOutcome<List<OnlineMatchRecordDto>> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("GET", "/api/history", null, token) {
+            json.decodeFromString<List<OnlineMatchRecordDto>>(it)
+        }
+    }
+
+    suspend fun fetchTournaments(token: String?): ApiOutcome<List<TournamentDto>> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("GET", "/api/tournaments", null, token) {
+            json.decodeFromString<List<TournamentDto>>(it)
+        }
+    }
+
+    suspend fun joinTournament(token: String, tournamentId: String): ApiOutcome<TournamentDto> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("POST", "/api/tournaments/$tournamentId/join", "{}", token) {
+            json.decodeFromString<TournamentDto>(it)
+        }
+    }
+
+    suspend fun fetchCosmetics(token: String): ApiOutcome<List<CosmeticItemDto>> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("GET", "/api/cosmetics", null, token) {
+            json.decodeFromString<List<CosmeticItemDto>>(it)
+        }
+    }
+
+    suspend fun unlockCosmetic(token: String, cosmeticId: String): ApiOutcome<ProfileDto> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("POST", "/api/cosmetics/$cosmeticId/unlock", "{}", token) {
+            json.decodeFromString<ProfileDto>(it)
+        }
+    }
+
+    suspend fun generateDeletionCode(token: String): ApiOutcome<DeletionCodeResponse> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("POST", "/api/account/deletion-code", "{}", token) {
+            json.decodeFromString<DeletionCodeResponse>(it)
+        }
+    }
+
+    suspend fun submitReport(token: String, reportedUserId: String, matchId: String?, reason: String): ApiOutcome<Unit> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        val body = buildJsonObject {
+            put("reportedUserId", reportedUserId)
+            if (matchId != null) put("matchId", matchId)
+            put("reason", reason)
+        }.toString()
+        return executeJson("POST", "/api/reports", body, token) { Unit }
+    }
+
+    suspend fun blockPlayer(token: String, blockedUserId: String): ApiOutcome<Unit> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        val body = buildJsonObject { put("blockedUserId", blockedUserId) }.toString()
+        return executeJson("POST", "/api/blocks", body, token) { Unit }
+    }
+
+    suspend fun fetchBlockedPlayers(token: String): ApiOutcome<List<BlockedPlayerDto>> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("GET", "/api/blocks", null, token) {
+            json.decodeFromString<List<BlockedPlayerDto>>(it)
+        }
+    }
+
+    fun connectWebSocket(token: String) {
+        val url = wsEndpoint()
+        if (url == null) {
+            _wsState.value = SocketConnectionState.Unavailable(ApiOutcome.UNAVAILABLE_MESSAGE)
+            return
+        }
+        disconnectWebSocket()
+        activeToken = token
+        _wsState.value = SocketConnectionState.Connecting
+
+        // Credentials are NEVER placed in the WebSocket URL query string.
+        val request = Request.Builder().url(url).build()
+        activeSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                val t = activeToken ?: return
+                sendEnvelope(WsEnvelope(type = "auth", token = t))
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val envelope = runCatching { json.decodeFromString<WsEnvelope>(text) }.getOrNull() ?: return
+                if (envelope.type == "auth_ok") {
+                    _wsState.value = SocketConnectionState.Connected
+                } else if (envelope.type == "error" && envelope.code == "UNAUTHORIZED") {
+                    _wsState.value = SocketConnectionState.Unavailable("Session expired. Please sign in again.")
+                }
+                _wsEvents.tryEmit(envelope)
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (activeSocket === webSocket) {
+                    activeSocket = null
+                    _wsState.value = if (code == 4001) {
+                        SocketConnectionState.Unavailable("Session expired.")
+                    } else {
+                        SocketConnectionState.Disconnected
+                    }
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (activeSocket === webSocket) {
+                    activeSocket = null
+                    _wsState.value = SocketConnectionState.Unavailable(ApiOutcome.UNAVAILABLE_MESSAGE)
+                }
+            }
+        })
+    }
+
+    fun sendEnvelope(envelope: WsEnvelope): Boolean {
+        val ws = activeSocket ?: return false
+        return ws.send(json.encodeToString(envelope))
+    }
+
+    fun disconnectWebSocket() {
+        val ws = activeSocket
+        activeSocket = null
+        activeToken = null
+        runCatching { ws?.close(1000, "client_closed") }
+        _wsState.value = SocketConnectionState.Disconnected
+    }
+
+    private suspend fun <T> executeJson(
+        method: String,
+        path: String,
+        bodyJson: String?,
+        token: String?,
+        parser: (String) -> T,
+    ): ApiOutcome<T> = withContext(Dispatchers.IO) {
+        try {
+            val builder = Request.Builder().url(baseUrl + path)
+            if (token != null) {
+                builder.header("Authorization", "Bearer $token")
+            }
+            val body = bodyJson?.toRequestBody(jsonMedia)
+            when (method) {
+                "GET" -> builder.get()
+                "POST" -> builder.post(body ?: "{}".toRequestBody(jsonMedia))
+                "PATCH" -> builder.patch(body ?: "{}".toRequestBody(jsonMedia))
+                "DELETE" -> builder.delete(body)
+                else -> builder.method(method, body)
+            }
+            httpClient.newCall(builder.build()).execute().use { resp ->
+                val respBody = resp.body?.string().orEmpty()
+                if (resp.code == 429 || resp.code == 502 || resp.code == 503 || resp.code == 504) {
+                    return@withContext ApiOutcome.Unavailable()
+                }
+                if (!resp.isSuccessful) {
+                    val parsedErr = runCatching {
+                        val env = json.decodeFromString<WsEnvelope>(respBody)
+                        (env.code ?: "HTTP_${resp.code}") to (env.message ?: "Request failed")
+                    }.getOrElse { "HTTP_${resp.code}" to "Request failed (${resp.code})" }
+                    return@withContext ApiOutcome.Failure(parsedErr.first, parsedErr.second)
+                }
+                ApiOutcome.Ok(parser(respBody))
+            }
+        } catch (_: IOException) {
+            ApiOutcome.Unavailable()
+        } catch (e: Exception) {
+            ApiOutcome.Failure("CLIENT_ERROR", e.message ?: "Unexpected error")
+        }
+    }
+}

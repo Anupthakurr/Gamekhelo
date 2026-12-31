@@ -1,0 +1,56 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Builds
+dist/
+build/
+.vite/
+*.tsbuildinfo
+
+# Environment
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Testing / Coverage
+coverage/
+playwright-report/
+test-results/
+tests/e2e/.auth/
+
+# Prisma / DB
+*.db
+*.db-journal
+
+# Logs & OS
+logs/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Android / Gradle (local SDK, build outputs, signing keys NEVER committed)
+android/local.properties
+android/local.signing.properties
+local.signing.properties
+android/.gradle/
+android/.kotlin/
+android/build/
+android/*/build/
+android/dev-wallet-demo/.gradle/
+android/dev-wallet-demo/build/
+*.jks
+*.keystore
+*.apk
+*.aab
+android/captures/
+play-store/screenshots/ui_*.xml
+backend/.wrangler/
+backend/dist/
+backend/.dev.vars
+

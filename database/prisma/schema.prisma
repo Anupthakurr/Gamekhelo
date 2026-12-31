@@ -1,0 +1,939 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================================
+// ENUMS
+// ==========================================================
+
+enum UserRole {
+  USER
+  MODERATOR
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum EmailTokenType {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+enum RankTier {
+  BRONZE
+  SILVER
+  GOLD
+  PLATINUM
+  DIAMOND
+  MASTER
+  GRANDMASTER
+  LEGEND
+}
+
+enum MatchMode {
+  QUICK
+  RANKED
+  PRIVATE
+  PRACTICE
+  TOURNAMENT
+}
+
+enum MatchStatus {
+  WAITING
+  COUNTDOWN
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  ABANDONED
+}
+
+enum MatchResult {
+  PENDING
+  WIN
+  LOSS
+  DRAW
+  FORFEIT
+}
+
+enum BotDifficulty {
+  EASY
+  MEDIUM
+  HARD
+  EXPERT
+}
+
+enum QueueStatus {
+  SEARCHING
+  MATCHED
+  CANCELLED
+  EXPIRED
+}
+
+enum RewardTransactionType {
+  REGISTRATION_BONUS
+  MATCH_VICTORY
+  MATCH_DRAW
+  DAILY_CHALLENGE
+  ACHIEVEMENT
+  TUTORIAL
+  TOURNAMENT_PARTICIPATION
+  TOURNAMENT_PRIZE
+  RANK_MILESTONE
+  COSMETIC_PURCHASE
+  ADMIN_ADJUSTMENT
+}
+
+enum FriendRequestStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  CANCELLED
+}
+
+enum PrivateRoomStatus {
+  LOBBY
+  IN_MATCH
+  COMPLETED
+  EXPIRED
+  CLOSED
+}
+
+enum TournamentStatus {
+  UPCOMING
+  REGISTRATION
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum TournamentFormat {
+  SINGLE_ELIMINATION
+}
+
+enum CosmeticCategory {
+  AVATAR_FRAME
+  PROFILE_THEME
+  BOARD_DESIGN
+  CUSTOM_SYMBOL
+  VICTORY_ANIMATION
+  EMOTE
+}
+
+enum CosmeticRarity {
+  COMMON
+  RARE
+  EPIC
+  LEGENDARY
+}
+
+enum MembershipPlan {
+  FREE
+  MONTHLY
+  YEARLY
+}
+
+enum MembershipStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  CREATED
+  PENDING
+  PAID
+  FAILED
+  REFUND_PENDING
+  REFUNDED
+}
+
+enum NotificationType {
+  MATCH_INVITE
+  FRIEND_REQUEST
+  FRIEND_ACCEPTED
+  ACHIEVEMENT_UNLOCKED
+  REWARD_EARNED
+  TOURNAMENT
+  RANK_UP
+  PAYMENT
+  SYSTEM
+  ANNOUNCEMENT
+}
+
+enum ReportStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
+enum AdminRole {
+  SUPPORT
+  MODERATOR
+  ADMIN
+  SUPER_ADMIN
+}
+
+// ==========================================================
+// CORE AUTH & USERS
+// ==========================================================
+
+model User {
+  id                        String     @id @default(cuid())
+  email                     String?    @unique
+  emailVerified             Boolean    @default(false)
+  passwordHash              String?
+  googleId                  String?    @unique
+  isGuest                   Boolean    @default(false)
+  role                      UserRole   @default(USER)
+  status                    UserStatus @default(ACTIVE)
+  birthYear                 Int?
+  suspendedReason           String?
+  suspendedUntil            DateTime?
+  privacyShowOnline         Boolean    @default(true)
+  privacyAllowFriendRequest Boolean    @default(true)
+  privacyAllowInvites       Boolean    @default(true)
+  privacyPublicHistory      Boolean    @default(true)
+  tutorialCompleted         Boolean    @default(false)
+  lastLoginAt               DateTime?
+  lastSeenAt                DateTime?
+  createdAt                 DateTime   @default(now())
+  updatedAt                 DateTime   @updatedAt
+  deletedAt                 DateTime?
+
+  profile               Profile?
+  sessions              Session[]
+  emailTokens           EmailToken[]
+  matchParticipants     MatchParticipant[]
+  gameMoves             GameMove[]
+  matchmakingEntry      MatchmakingQueue?
+  ratings               PlayerRating[]
+  ratingHistory         RatingHistory[]
+  rewardBalance         RewardBalance?
+  rewardTransactions    RewardTransaction[]
+  userAchievements      UserAchievement[]
+  dailyChallengeClaims  UserDailyChallenge[]
+  friends               Friend[]                @relation("UserFriends")
+  friendOf              Friend[]                @relation("FriendOfUser")
+  sentFriendRequests    FriendRequest[]         @relation("SentRequests")
+  recvFriendRequests    FriendRequest[]         @relation("ReceivedRequests")
+  blocksInitiated       UserBlock[]             @relation("Blocker")
+  blocksReceived        UserBlock[]             @relation("Blocked")
+  createdRooms          PrivateRoom[]           @relation("RoomCreator")
+  joinedRooms           PrivateRoom[]           @relation("RoomGuest")
+  tournamentEntries     TournamentParticipant[]
+  inventory             UserInventory[]
+  membership            Membership?
+  paymentOrders         PaymentOrder[]
+  notifications         Notification[]
+  reportsFiled          Report[]                @relation("Reporter")
+  reportsReceived       Report[]                @relation("ReportedUser")
+  adminUser             AdminUser?
+  auditLogs             AuditLog[]              @relation("AuditActor")
+
+  @@index([status])
+  @@index([createdAt])
+  @@index([lastSeenAt])
+}
+
+model Profile {
+  id                    String   @id @default(cuid())
+  userId                String   @unique
+  username              String   @unique
+  playerId              String   @unique
+  displayName           String
+  avatarUrl             String?
+  bio                   String?  @default("")
+  level                 Int      @default(1)
+  xp                    Int      @default(0)
+  equippedFrameId       String?
+  equippedThemeId       String?
+  equippedBoardId       String?
+  equippedSymbolId      String?
+  equippedVictoryAnimId String?
+  totalMatches          Int      @default(0)
+  wins                  Int      @default(0)
+  losses                Int      @default(0)
+  draws                 Int      @default(0)
+  currentStreak         Int      @default(0)
+  bestStreak            Int      @default(0)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([username])
+  @@index([playerId])
+}
+
+model Session {
+  id           String    @id @default(cuid())
+  userId       String
+  tokenHash    String    @unique
+  deviceInfo   String?
+  ipAddress    String?
+  userAgent    String?
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  lastActiveAt DateTime  @default(now())
+  createdAt    DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model EmailToken {
+  id         String         @id @default(cuid())
+  userId     String
+  type       EmailTokenType
+  tokenHash  String         @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime       @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@index([expiresAt])
+}
+
+// ==========================================================
+// GAMES, MATCHES, REPLAYS, MATCHMAKING
+// ==========================================================
+
+model Game {
+  id                String   @id @default(cuid())
+  slug              String   @unique
+  name              String
+  description       String
+  minPlayers        Int      @default(2)
+  maxPlayers        Int      @default(2)
+  isActive          Boolean  @default(true)
+  defaultConfigJson Json
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  matches            Match[]
+  matchmakingQueues  MatchmakingQueue[]
+  ratings            PlayerRating[]
+  ratingHistory      RatingHistory[]
+  privateRooms       PrivateRoom[]
+  tournaments        Tournament[]
+}
+
+model Season {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  name      String
+  isActive  Boolean  @default(false)
+  startsAt  DateTime
+  endsAt    DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  ratings       PlayerRating[]
+  ratingHistory RatingHistory[]
+
+  @@index([isActive])
+}
+
+model Match {
+  id             String      @id @default(cuid())
+  gameId         String
+  mode           MatchMode
+  status         MatchStatus @default(WAITING)
+  privateRoomId  String?
+  tournamentId   String?
+  bestOf         Int         @default(1)
+  turnDurationMs Int         @default(20000)
+  currentRound   Int         @default(1)
+  roundScoresJson Json?
+  winnerId       String?
+  endReason      String?
+  isDraw         Boolean     @default(false)
+  initialSeed    String
+  finalStateJson Json?
+  replayJson     Json?
+  startedAt      DateTime?
+  endedAt        DateTime?
+  durationMs     Int?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  game          Game               @relation(fields: [gameId], references: [id])
+  privateRoom   PrivateRoom?       @relation(fields: [privateRoomId], references: [id], onDelete: SetNull)
+  tournament    Tournament?        @relation(fields: [tournamentId], references: [id], onDelete: SetNull)
+  participants  MatchParticipant[]
+  moves         GameMove[]
+  snapshots     MatchSnapshot[]
+  ratingHistory RatingHistory[]
+  reports       Report[]
+
+  @@index([gameId, mode, status])
+  @@index([status])
+  @@index([startedAt])
+  @@index([endedAt])
+  @@index([privateRoomId])
+  @@index([tournamentId])
+}
+
+model MatchParticipant {
+  id                     String         @id @default(cuid())
+  matchId                String
+  userId                 String?
+  isBot                  Boolean        @default(false)
+  botDifficulty          BotDifficulty?
+  slot                   Int
+  symbol                 String
+  displayName            String
+  score                  Int            @default(0)
+  result                 MatchResult    @default(PENDING)
+  ratingBefore           Int?
+  ratingAfter            Int?
+  ratingDelta            Int?
+  missedTurns            Int            @default(0)
+  consecutiveMissedTurns Int            @default(0)
+  disconnectedAt         DateTime?
+  rejoinedAt             DateTime?
+  coinsEarned            Int            @default(0)
+  xpEarned               Int            @default(0)
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  user  User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([matchId, slot])
+  @@index([userId])
+  @@index([matchId])
+}
+
+model GameMove {
+  id           String   @id @default(cuid())
+  matchId      String
+  roundNumber  Int      @default(1)
+  version      Int
+  playerId     String?
+  slot         Int
+  actionId     String   @unique
+  moveJson     Json
+  stateVersion Int
+  createdAt    DateTime @default(now())
+
+  match  Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  player User? @relation(fields: [playerId], references: [id], onDelete: SetNull)
+
+  @@unique([matchId, stateVersion])
+  @@index([matchId, roundNumber])
+}
+
+model MatchSnapshot {
+  id             String   @id @default(cuid())
+  matchId        String
+  version        Int
+  stateJson      Json
+  activeSlot     Int
+  turnDeadlineAt DateTime
+  createdAt      DateTime @default(now())
+
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, version])
+  @@index([matchId])
+}
+
+model MatchmakingQueue {
+  id             String      @id @default(cuid())
+  userId         String      @unique
+  gameId         String
+  mode           MatchMode
+  rating         Int         @default(1000)
+  minRating      Int         @default(800)
+  maxRating      Int         @default(1200)
+  status         QueueStatus @default(SEARCHING)
+  matchedMatchId String?
+  joinedAt       DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  game Game @relation(fields: [gameId], references: [id])
+
+  @@index([gameId, mode, status, rating])
+}
+
+// ==========================================================
+// RANKINGS & LEADERBOARDS
+// ==========================================================
+
+model PlayerRating {
+  id                 String   @id @default(cuid())
+  userId             String
+  gameId             String
+  seasonId           String
+  rating             Int      @default(1000)
+  peakRating         Int      @default(1000)
+  tier               RankTier @default(BRONZE)
+  matchesPlayed      Int      @default(0)
+  wins               Int      @default(0)
+  losses             Int      @default(0)
+  draws              Int      @default(0)
+  weeklyRatingDelta  Int      @default(0)
+  monthlyRatingDelta Int      @default(0)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  game   Game   @relation(fields: [gameId], references: [id])
+  season Season @relation(fields: [seasonId], references: [id])
+
+  @@unique([userId, gameId, seasonId])
+  @@index([gameId, seasonId, rating(sort: Desc)])
+  @@index([gameId, seasonId, weeklyRatingDelta(sort: Desc)])
+  @@index([gameId, seasonId, monthlyRatingDelta(sort: Desc)])
+}
+
+model RatingHistory {
+  id           String   @id @default(cuid())
+  userId       String
+  gameId       String
+  seasonId     String
+  matchId      String
+  ratingBefore Int
+  ratingAfter  Int
+  delta        Int
+  createdAt    DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  game   Game   @relation(fields: [gameId], references: [id])
+  season Season @relation(fields: [seasonId], references: [id])
+  match  Match  @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, matchId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([gameId, seasonId, createdAt(sort: Desc)])
+}
+
+// ==========================================================
+// VIRTUAL REWARD ECONOMY (ARENA COINS — NON-MONETARY)
+// ==========================================================
+
+model RewardBalance {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  balance     Int      @default(0)
+  totalEarned Int      @default(0)
+  totalSpent  Int      @default(0)
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model RewardTransaction {
+  id             String                @id @default(cuid())
+  userId         String
+  type           RewardTransactionType
+  amount         Int
+  balanceAfter   Int
+  description    String
+  referenceType  String?
+  referenceId    String?
+  idempotencyKey String                @unique
+  metadataJson   Json?
+  createdAt      DateTime              @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([type])
+}
+
+model Achievement {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  title       String
+  description String
+  category    String
+  icon        String
+  coinReward  Int      @default(100)
+  targetValue Int      @default(1)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  userAchievements UserAchievement[]
+}
+
+model UserAchievement {
+  id            String    @id @default(cuid())
+  userId        String
+  achievementId String
+  progress      Int       @default(0)
+  unlockedAt    DateTime?
+  claimedAt     DateTime?
+  updatedAt     DateTime  @updatedAt
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementId])
+  @@index([userId])
+}
+
+model DailyChallenge {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  title       String
+  description String
+  metric      String
+  targetValue Int
+  coinReward  Int      @default(50)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  claims UserDailyChallenge[]
+}
+
+model UserDailyChallenge {
+  id          String    @id @default(cuid())
+  userId      String
+  challengeId String
+  dateKey     String
+  progress    Int       @default(0)
+  completedAt DateTime?
+  claimedAt   DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  challenge DailyChallenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, challengeId, dateKey])
+  @@index([userId, dateKey])
+}
+
+// ==========================================================
+// SOCIAL, PRIVATE ROOMS, TOURNAMENTS
+// ==========================================================
+
+model Friend {
+  id        String   @id @default(cuid())
+  userId    String
+  friendId  String
+  createdAt DateTime @default(now())
+
+  user   User @relation("UserFriends", fields: [userId], references: [id], onDelete: Cascade)
+  friend User @relation("FriendOfUser", fields: [friendId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, friendId])
+  @@index([userId])
+  @@index([friendId])
+}
+
+model FriendRequest {
+  id         String              @id @default(cuid())
+  senderId   String
+  receiverId String
+  status     FriendRequestStatus @default(PENDING)
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+
+  sender   User @relation("SentRequests", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("ReceivedRequests", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@unique([senderId, receiverId])
+  @@index([receiverId, status])
+}
+
+model UserBlock {
+  id        String   @id @default(cuid())
+  blockerId String
+  blockedId String
+  createdAt DateTime @default(now())
+
+  blocker User @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked User @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerId, blockedId])
+  @@index([blockerId])
+}
+
+model PrivateRoom {
+  id             String            @id @default(cuid())
+  code           String            @unique
+  gameId         String
+  creatorId      String
+  guestId        String?
+  mode           MatchMode         @default(PRIVATE)
+  turnDurationMs Int               @default(20000)
+  bestOf         Int               @default(1)
+  totalRounds    Int               @default(1)
+  status         PrivateRoomStatus @default(LOBBY)
+  creatorReady   Boolean           @default(false)
+  guestReady     Boolean           @default(false)
+  activeMatchId  String?
+  expiresAt      DateTime
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  game    Game    @relation(fields: [gameId], references: [id])
+  creator User    @relation("RoomCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  guest   User?   @relation("RoomGuest", fields: [guestId], references: [id], onDelete: SetNull)
+  matches Match[]
+
+  @@index([code])
+  @@index([status, expiresAt])
+}
+
+model Tournament {
+  id                    String           @id @default(cuid())
+  slug                  String           @unique
+  gameId                String
+  title                 String
+  description           String
+  format                TournamentFormat @default(SINGLE_ELIMINATION)
+  maxPlayers            Int              @default(8)
+  status                TournamentStatus @default(REGISTRATION)
+  coinRewardFirst       Int              @default(500)
+  coinRewardSecond      Int              @default(250)
+  coinRewardParticipant Int              @default(50)
+  startAt               DateTime
+  endAt                 DateTime?
+  bracketJson           Json?
+  createdByAdminId      String?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  game         Game                    @relation(fields: [gameId], references: [id])
+  participants TournamentParticipant[]
+  matches      Match[]
+
+  @@index([status, startAt])
+}
+
+model TournamentParticipant {
+  id           String    @id @default(cuid())
+  tournamentId String
+  userId       String
+  seed         Int?
+  status       String    @default("REGISTERED")
+  wins         Int       @default(0)
+  losses       Int       @default(0)
+  finalRank    Int?
+  eliminatedAt DateTime?
+  createdAt    DateTime  @default(now())
+
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tournamentId, userId])
+  @@index([tournamentId])
+  @@index([userId])
+}
+
+// ==========================================================
+// COSMETICS & OPTIONAL PREMIUM MEMBERSHIP (UPI)
+// ==========================================================
+
+model CosmeticItem {
+  id                String           @id @default(cuid())
+  slug              String           @unique
+  name              String
+  description       String
+  category          CosmeticCategory
+  rarity            CosmeticRarity   @default(COMMON)
+  priceCoins        Int              @default(0)
+  isPremiumOnly     Boolean          @default(false)
+  isDefault         Boolean          @default(false)
+  isActive          Boolean          @default(true)
+  previewConfigJson Json
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  inventory UserInventory[]
+
+  @@index([category, isActive])
+}
+
+model UserInventory {
+  id         String   @id @default(cuid())
+  userId     String
+  itemId     String
+  source     String   @default("PURCHASE")
+  acquiredAt DateTime @default(now())
+
+  user User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  item CosmeticItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, itemId])
+  @@index([userId])
+}
+
+model Membership {
+  id            String           @id @default(cuid())
+  userId        String           @unique
+  plan          MembershipPlan   @default(FREE)
+  status        MembershipStatus @default(EXPIRED)
+  startAt       DateTime?
+  endAt         DateTime?
+  autoRenew     Boolean          @default(false)
+  latestOrderId String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, endAt])
+}
+
+model PaymentOrder {
+  id                String         @id @default(cuid())
+  userId            String
+  orderNumber       String         @unique
+  provider          String         @default("sandbox")
+  providerOrderId   String?        @unique
+  providerPaymentId String?
+  plan              MembershipPlan
+  amountInrPaise    Int
+  currency          String         @default("INR")
+  status            PaymentStatus  @default(CREATED)
+  idempotencyKey    String         @unique
+  upiVpaMasked      String?
+  receiptNumber     String?        @unique
+  refundStatus      String?
+  refundAmountPaise Int?
+  refundedAt        DateTime?
+  failureReason     String?
+  metadataJson      Json?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  user   User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events PaymentEvent[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status])
+}
+
+model PaymentEvent {
+  id              String    @id @default(cuid())
+  orderId         String?
+  providerEventId String    @unique
+  eventType       String
+  signatureValid  Boolean   @default(false)
+  payloadJson     Json
+  processedAt     DateTime?
+  createdAt       DateTime  @default(now())
+
+  order PaymentOrder? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+}
+
+// ==========================================================
+// NOTIFICATIONS, MODERATION, ADMIN, AUDIT
+// ==========================================================
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  actionUrl String?
+  dataJson  Json?
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt(sort: Desc)])
+}
+
+model Report {
+  id                String       @id @default(cuid())
+  reporterId        String
+  reportedUserId    String
+  matchId           String?
+  reason            String
+  details           String       @default("")
+  status            ReportStatus @default(OPEN)
+  resolutionNotes   String?
+  resolvedByAdminId String?
+  resolvedAt        DateTime?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  reporter     User   @relation("Reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedUser User   @relation("ReportedUser", fields: [reportedUserId], references: [id], onDelete: Cascade)
+  match        Match? @relation(fields: [matchId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([reportedUserId])
+}
+
+model AdminUser {
+  id              String    @id @default(cuid())
+  userId          String    @unique
+  adminRole       AdminRole @default(ADMIN)
+  permissionsJson Json
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  actorId      String?
+  actorRole    String
+  action       String
+  targetType   String
+  targetId     String?
+  ipAddress    String?
+  metadataJson Json?
+  createdAt    DateTime @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([action, createdAt(sort: Desc)])
+  @@index([actorId])
+  @@index([targetType, targetId])
+}
+
+model Announcement {
+  id               String    @id @default(cuid())
+  title            String
+  body             String
+  level            String    @default("INFO")
+  isActive         Boolean   @default(true)
+  startsAt         DateTime  @default(now())
+  endsAt           DateTime?
+  createdByAdminId String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([isActive, startsAt])
+}
+
+model AppErrorLog {
+  id          String   @id @default(cuid())
+  level       String   @default("ERROR")
+  source      String
+  message     String
+  stack       String?
+  contextJson Json?
+  createdAt   DateTime @default(now())
+
+  @@index([level, createdAt(sort: Desc)])
+}

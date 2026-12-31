@@ -1,0 +1,42 @@
+{
+  "name": "duel-arena",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DuelArena — Mobile-first real-time multiplayer gaming platform",
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "dev-tools/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@duel-arena/shared-types && npm run build --workspace=@duel-arena/validation && npm run build --workspace=@duel-arena/game-engine && npm run build --workspace=@duel-arena/computer-ai && npm run build --workspace=@duel-arena/ui && npm run build --workspace=@duel-arena/server && npm run build --workspace=@duel-arena/web && npm run build --workspace=@duel-arena/admin",
+    "build:packages": "npm run build --workspace=@duel-arena/shared-types && npm run build --workspace=@duel-arena/validation && npm run build --workspace=@duel-arena/game-engine && npm run build --workspace=@duel-arena/computer-ai && npm run build --workspace=@duel-arena/ui",
+    "build:prod": "npm run build",
+    "dev:server": "npm run dev --workspace=@duel-arena/server",
+    "dev:web": "npm run dev --workspace=@duel-arena/web",
+    "dev:admin": "npm run dev --workspace=@duel-arena/admin",
+    "dev:wallet-simulator": "npm run dev --workspace=@duel-arena/wallet-simulator",
+    "db:generate": "prisma generate --schema=database/prisma/schema.prisma",
+    "db:migrate": "prisma migrate dev --schema=database/prisma/schema.prisma",
+    "db:deploy": "prisma migrate deploy --schema=database/prisma/schema.prisma",
+    "db:push": "prisma db push --schema=database/prisma/schema.prisma",
+    "db:seed": "tsx database/seeds/seed.ts",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:security": "vitest run tests/security",
+    "test:e2e": "playwright test --config=tests/e2e/playwright.config.ts",
+    "typecheck": "npm run build:packages && tsc --noEmit -p apps/server/tsconfig.json && tsc --noEmit -p apps/web/tsconfig.json && tsc --noEmit -p apps/admin/tsconfig.json",
+    "lint": "echo \"Run typecheck via npm run typecheck\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "prisma": "^6.6.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.9"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

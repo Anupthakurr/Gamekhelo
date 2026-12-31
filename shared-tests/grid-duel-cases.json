@@ -1,0 +1,204 @@
+{
+  "boardSize": 7,
+  "connectLength": 5,
+  "cases": [
+    {
+      "name": "horizontal_win_top_edge",
+      "firstPlayer": "P1",
+      "moves": [
+        { "player": "P1", "row": 0, "col": 0 },
+        { "player": "P2", "row": 1, "col": 0 },
+        { "player": "P1", "row": 0, "col": 1 },
+        { "player": "P2", "row": 1, "col": 1 },
+        { "player": "P1", "row": 0, "col": 2 },
+        { "player": "P2", "row": 1, "col": 2 },
+        { "player": "P1", "row": 0, "col": 3 },
+        { "player": "P2", "row": 1, "col": 3 },
+        { "player": "P1", "row": 0, "col": 4 }
+      ],
+      "expectedStatus": "WIN",
+      "expectedWinner": "P1",
+      "expectedWinningLine": [[0,0],[0,1],[0,2],[0,3],[0,4]],
+      "expectedNextPlayer": null
+    },
+    {
+      "name": "vertical_win_right_edge",
+      "firstPlayer": "P2",
+      "moves": [
+        { "player": "P2", "row": 2, "col": 6 },
+        { "player": "P1", "row": 0, "col": 0 },
+        { "player": "P2", "row": 3, "col": 6 },
+        { "player": "P1", "row": 0, "col": 1 },
+        { "player": "P2", "row": 4, "col": 6 },
+        { "player": "P1", "row": 0, "col": 2 },
+        { "player": "P2", "row": 5, "col": 6 },
+        { "player": "P1", "row": 0, "col": 3 },
+        { "player": "P2", "row": 6, "col": 6 }
+      ],
+      "expectedStatus": "WIN",
+      "expectedWinner": "P2",
+      "expectedWinningLine": [[2,6],[3,6],[4,6],[5,6],[6,6]],
+      "expectedNextPlayer": null
+    },
+    {
+      "name": "diagonal_down_right_win",
+      "firstPlayer": "P1",
+      "moves": [
+        { "player": "P1", "row": 1, "col": 1 },
+        { "player": "P2", "row": 0, "col": 6 },
+        { "player": "P1", "row": 2, "col": 2 },
+        { "player": "P2", "row": 1, "col": 6 },
+        { "player": "P1", "row": 3, "col": 3 },
+        { "player": "P2", "row": 2, "col": 6 },
+        { "player": "P1", "row": 4, "col": 4 },
+        { "player": "P2", "row": 3, "col": 6 },
+        { "player": "P1", "row": 5, "col": 5 }
+      ],
+      "expectedStatus": "WIN",
+      "expectedWinner": "P1",
+      "expectedWinningLine": [[1,1],[2,2],[3,3],[4,4],[5,5]],
+      "expectedNextPlayer": null
+    },
+    {
+      "name": "diagonal_down_left_win",
+      "firstPlayer": "P1",
+      "moves": [
+        { "player": "P1", "row": 0, "col": 5 },
+        { "player": "P2", "row": 0, "col": 0 },
+        { "player": "P1", "row": 1, "col": 4 },
+        { "player": "P2", "row": 1, "col": 0 },
+        { "player": "P1", "row": 2, "col": 3 },
+        { "player": "P2", "row": 2, "col": 0 },
+        { "player": "P1", "row": 3, "col": 2 },
+        { "player": "P2", "row": 3, "col": 0 },
+        { "player": "P1", "row": 4, "col": 1 }
+      ],
+      "expectedStatus": "WIN",
+      "expectedWinner": "P1",
+      "expectedWinningLine": [[0,5],[1,4],[2,3],[3,2],[4,1]],
+      "expectedNextPlayer": null
+    },
+    {
+      "name": "six_in_a_row_overline_wins",
+      "firstPlayer": "P1",
+      "moves": [
+        { "player": "P1", "row": 3, "col": 0 },
+        { "player": "P2", "row": 6, "col": 0 },
+        { "player": "P1", "row": 3, "col": 1 },
+        { "player": "P2", "row": 6, "col": 1 },
+        { "player": "P1", "row": 3, "col": 2 },
+        { "player": "P2", "row": 6, "col": 2 },
+        { "player": "P1", "row": 3, "col": 4 },
+        { "player": "P2", "row": 6, "col": 3 },
+        { "player": "P1", "row": 3, "col": 5 },
+        { "player": "P2", "row": 5, "col": 0 },
+        { "player": "P1", "row": 3, "col": 3 }
+      ],
+      "expectedStatus": "WIN",
+      "expectedWinner": "P1",
+      "expectedWinningLine": [[3,0],[3,1],[3,2],[3,3],[3,4],[3,5]],
+      "expectedNextPlayer": null
+    },
+    {
+      "name": "reject_occupied_cell",
+      "firstPlayer": "P1",
+      "moves": [
+        { "player": "P1", "row": 3, "col": 3 },
+        { "player": "P2", "row": 3, "col": 3, "expectError": "CELL_OCCUPIED" }
+      ],
+      "expectedStatus": "IN_PROGRESS",
+      "expectedWinner": null,
+      "expectedWinningLine": [],
+      "expectedNextPlayer": "P2"
+    },
+    {
+      "name": "reject_out_of_bounds_negative",
+      "firstPlayer": "P1",
+      "moves": [
+        { "player": "P1", "row": -1, "col": 0, "expectError": "OUT_OF_BOUNDS" }
+      ],
+      "expectedStatus": "IN_PROGRESS",
+      "expectedWinner": null,
+      "expectedWinningLine": [],
+      "expectedNextPlayer": "P1"
+    },
+    {
+      "name": "reject_out_of_bounds_high",
+      "firstPlayer": "P1",
+      "moves": [
+        { "player": "P1", "row": 7, "col": 3, "expectError": "OUT_OF_BOUNDS" }
+      ],
+      "expectedStatus": "IN_PROGRESS",
+      "expectedWinner": null,
+      "expectedWinningLine": [],
+      "expectedNextPlayer": "P1"
+    },
+    {
+      "name": "reject_wrong_turn",
+      "firstPlayer": "P1",
+      "moves": [
+        { "player": "P2", "row": 0, "col": 0, "expectError": "WRONG_TURN" }
+      ],
+      "expectedStatus": "IN_PROGRESS",
+      "expectedWinner": null,
+      "expectedWinningLine": [],
+      "expectedNextPlayer": "P1"
+    },
+    {
+      "name": "reject_move_after_win",
+      "firstPlayer": "P1",
+      "moves": [
+        { "player": "P1", "row": 6, "col": 0 },
+        { "player": "P2", "row": 5, "col": 0 },
+        { "player": "P1", "row": 6, "col": 1 },
+        { "player": "P2", "row": 5, "col": 1 },
+        { "player": "P1", "row": 6, "col": 2 },
+        { "player": "P2", "row": 5, "col": 2 },
+        { "player": "P1", "row": 6, "col": 3 },
+        { "player": "P2", "row": 5, "col": 3 },
+        { "player": "P1", "row": 6, "col": 4 },
+        { "player": "P2", "row": 5, "col": 4, "expectError": "GAME_OVER" }
+      ],
+      "expectedStatus": "WIN",
+      "expectedWinner": "P1",
+      "expectedWinningLine": [[6,0],[6,1],[6,2],[6,3],[6,4]],
+      "expectedNextPlayer": null
+    },
+    {
+      "name": "full_board_draw_pattern",
+      "firstPlayer": "P1",
+      "board": [
+        "1212121",
+        "1212121",
+        "2121212",
+        "2121212",
+        "1212121",
+        "1212121",
+        "2121212"
+      ],
+      "lastMove": { "player": "P1", "row": 6, "col": 5 },
+      "expectedStatus": "DRAW",
+      "expectedWinner": null,
+      "expectedWinningLine": [],
+      "expectedNextPlayer": null
+    },
+    {
+      "name": "full_board_last_move_wins_not_draw",
+      "firstPlayer": "P1",
+      "board": [
+        "1111121",
+        "2222121",
+        "1121212",
+        "2121212",
+        "1212121",
+        "1212121",
+        "2121212"
+      ],
+      "lastMove": { "player": "P1", "row": 0, "col": 4 },
+      "expectedStatus": "WIN",
+      "expectedWinner": "P1",
+      "expectedWinningLine": [[0,0],[0,1],[0,2],[0,3],[0,4]],
+      "expectedNextPlayer": null
+    }
+  ]
+}

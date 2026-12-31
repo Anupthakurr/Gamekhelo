@@ -1,0 +1,21 @@
+{
+  "name": "duelarena-cf-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "DuelArena Cloudflare Workers Free + SQLite-backed Durable Object backend (₹0 budget)",
+  "scripts": {
+    "dev": "wrangler dev --local --port 8787",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-sqlite ./node_modules/vitest/vitest.mjs run",
+    "load-test": "node --experimental-sqlite --experimental-strip-types tests/load-estimate.mjs",
+    "deploy:dry": "wrangler deploy --dry-run --outdir dist"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250408.0",
+    "@types/node": "^22.13.10",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.9",
+    "wrangler": "^4.10.0"
+  }
+}

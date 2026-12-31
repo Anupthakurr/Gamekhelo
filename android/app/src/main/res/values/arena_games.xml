@@ -1,0 +1,12 @@
+<resources>
+    <string name="arena_wordmark">DuelArena</string>
+    <string name="arena_choose_game">BOARD GAMES</string>
+    <string name="arena_grid_name">GRID DUEL</string>
+    <string name="arena_chess_name">CHESS</string>
+    <string name="arena_ludo_name">LUDO</string>
+    <string name="arena_checkers_name">CHECKERS</string>
+    <string name="arena_boxes_name">DOTS &amp; BOXES</string>
+    <string name="arena_snakes_name">SNAKES &amp; LADDERS</string>
+    <string name="arena_ember_name">EMBER PASS</string>
+    <string name="arena_ember_tag">MOUNTAIN RACING</string>
+</resources>

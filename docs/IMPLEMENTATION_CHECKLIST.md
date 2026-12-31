@@ -1,0 +1,44 @@
+# DuelArena — Implementation Checklist
+
+- [x] **Phase 0: Workspace & Toolchain Audit**
+  - [x] Inspect workspace, Node 22, npm 10, Docker Compose v5, WSL status
+  - [x] Author architecture overview (`docs/ARCHITECTURE.md`)
+- [ ] **Phase 1: Project Setup, Database, Auth, Design System**
+  - [ ] Monorepo workspaces (`package.json`, `tsconfig.base.json`, `.env.example`, `.gitignore`)
+  - [ ] `packages/shared-types`, `packages/validation`, `packages/ui`
+  - [ ] `database/prisma/schema.prisma`, migrations, seed data
+  - [ ] Docker Compose (`postgres`, `redis`, `server`, `web`, `admin`) + Dockerfiles
+  - [ ] Backend Express + Security middleware + Argon2id + Sessions + CSRF + Google OAuth + Email verification / Forgot / Reset / Guest / Account deletion
+- [ ] **Phase 2: Modular Game Engine & Computer AI**
+  - [ ] `packages/game-engine` (`GameModule`, `GameRegistry`, `Grid Duel` 7x7 / 5-in-a-row, Elo, Replay)
+  - [ ] `packages/computer-ai` (Easy, Medium, Hard Minimax Alpha-Beta, Expert Iterative Deepening + Zobrist + Deadline + Hints)
+  - [ ] Web Worker integration for non-blocking offline computer gameplay
+  - [ ] Board UI with placement animations, winning combination highlight, sound/haptics, reduced motion
+- [ ] **Phase 3: Real-Time Multiplayer, Matchmaking, Rooms, Reconnection**
+  - [ ] Redis matchmaking queue + Quick Match + Ranked Match (expanding Elo range) + anti-duplicate / anti-self-match
+  - [ ] Socket.IO authoritative game server + acknowledgements + `actionId` + `stateVersion` + 20s server timer + 2 missed turns forfeit
+  - [ ] Private rooms (6-char code, WhatsApp share link, friend invites, lobby ready, Bo1/3/5 config, turn timer config)
+  - [ ] 30s disconnection/reconnection window + state snapshot recovery
+- [ ] **Phase 4: Profiles, Stats, Rankings, Leaderboards, Achievements, Social**
+  - [ ] User profiles (avatar, player ID, level/XP, rank tier, W/L/D, streaks, history, customization)
+  - [ ] Leaderboards (Global, Friends, Weekly, Monthly, Seasonal) + anti-farming detection
+  - [ ] Friends system (online/offline presence, requests, accept/reject, block, report)
+  - [ ] Achievements & daily challenges tracking
+- [ ] **Phase 5: Virtual Reward System, Cosmetic Shop, Free Tournaments**
+  - [ ] Arena Coins ledger (`RewardBalance`, `RewardTransaction`, idempotency keys, atomic transactions)
+  - [ ] Cosmetic items shop & equip system (avatar frames, themes, boards, symbols, victory animations, emotes)
+  - [ ] Reward dashboard & history
+  - [ ] Free tournaments (listing, join, single-elimination bracket progression, rewards)
+- [ ] **Phase 6: Premium Membership, UPI Sandbox & Isolated Dev Wallet Simulator**
+  - [ ] Premium membership plans, order creation, test-mode checkout, UPI support, server verification, signed webhooks, refunds, receipts
+  - [ ] Completely isolated `dev-tools/wallet-simulator/` with "DEMO ONLY — NO REAL MONEY OR CASH VALUE" banners on every screen
+  - [ ] Automated build tests verifying simulator exclusion from production builds
+- [ ] **Phase 7: Protected Admin Dashboard & Security Hardening**
+  - [ ] Separate `apps/admin` app (stats, online users, active matches, revenue, user management/suspend, tournament management, cosmetics, announcements, reports, suspicious activity, health, error logs, audit logs)
+  - [ ] Security hardening, rate limits, audit logs, error handler, CSP/Helmet
+- [ ] **Phase 8: Testing, Verification, Documentation**
+  - [ ] Unit tests (game engine, AI, Elo, validation)
+  - [ ] Integration tests (auth, multiplayer sync, invalid move rejection, timeouts, reconnection, rewards idempotency, payment verification, admin RBAC, security)
+  - [ ] Production exclusion test for wallet simulator
+  - [ ] Playwright E2E + responsive design tests (mobile + desktop)
+  - [ ] Final docs (`README.md`, `docs/API.md`, `docs/WINDOWS_SETUP.md`, `docs/DEPLOYMENT.md`)

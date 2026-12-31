@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DuelArena — Account & Data Deletion</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #F8EAD6; color: #1D1A16; line-height: 1.6; }
+    main { max-width: 680px; margin: 0 auto; padding: 28px 18px 48px; }
+    h1, h2 { color: #C53119; }
+    .card { border: 1.5px solid #1D1A16; background: #F8EAD6; padding: 16px; margin: 16px 0; }
+    .notice { border: 1.5px solid #C53119; background: #EFE0C9; padding: 12px 14px; margin: 16px 0; font-size: 14px; }
+    input, button { width: 100%; box-sizing: border-box; padding: 12px; font-size: 15px; margin-top: 8px; }
+    input { border: 1.5px solid #1D1A16; background: #FFFFFF; color: #1D1A16; }
+    button { border: none; background: #C53119; color: #F8EAD6; font-weight: 700; cursor: pointer; }
+    #status { margin-top: 10px; font-size: 14px; color: #1D1A16; font-weight: 600; }
+    a { color: #C53119; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>DuelArena — Delete Guest Profile &amp; Data</h1>
+
+    <div class="notice">
+      <strong>Owner action before publishing:</strong> Set <code>API_ENDPOINT</code> below to your deployed free <code>workers.dev</code> URL and replace <code>[OWNER_SUPPORT_EMAIL]</code>. Host this page independently at ₹0 (e.g., GitHub Pages or Cloudflare Pages).
+    </div>
+
+    <div class="card">
+      <h2>Option 1: In-App Deletion (Recommended)</h2>
+      <p>Open <strong>DuelArena → Play Online → Delete Profile</strong>. Your guest profile, active sessions, matchmaking queue entry, match history, and block list are removed immediately.</p>
+    </div>
+
+    <div class="card">
+      <h2>Option 2: After Uninstall (Using Your Saved Deletion Code)</h2>
+      <p>If you generated a Deletion Code inside DuelArena before uninstalling (format: <code>DA-XXXX-XXXX-XXXX</code>), enter it below. Public aliases are <strong>never</strong> accepted as proof of ownership.</p>
+      <label for="code">Deletion Code</label>
+      <input id="code" type="text" placeholder="DA-XXXX-XXXX-XXXX" autocomplete="off" />
+      <button id="submitBtn" type="button">Request Permanent Deletion</button>
+      <div id="status" role="status"></div>
+    </div>
+
+    <p>No Deletion Code saved? Email <a href="mailto:[OWNER_SUPPORT_EMAIL]">[OWNER_SUPPORT_EMAIL]</a> with approximate creation date and details for assistance.</p>
+    <p><a href="./privacy-policy.html">← Back to Privacy Policy</a></p>
+  </main>
+
+  <script>
+    const API_ENDPOINT = ''; // OWNER: set to https://duelarena-api.<subdomain>.workers.dev before hosting
+    document.getElementById('submitBtn').addEventListener('click', async () => {
+      const status = document.getElementById('status');
+      const code = document.getElementById('code').value.trim().toUpperCase();
+      if (!API_ENDPOINT) {
+        status.textContent = 'This deletion page is not connected to a live server yet. Email [OWNER_SUPPORT_EMAIL] to request manual deletion.';
+        return;
+      }
+      if (code.length < 10) {
+        status.textContent = 'Enter the full Deletion Code (DA-XXXX-XXXX-XXXX).';
+        return;
+      }
+      status.textContent = 'Submitting deletion request...';
+      try {
+        const res = await fetch(API_ENDPOINT + '/api/account/delete-by-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deletionCode: code }),
+        });
+        const data = await res.json().catch(() => ({}));
+        status.textContent = res.ok
+          ? 'Your DuelArena guest profile and associated records have been deleted.'
+          : (data.message || 'Deletion code was not recognized or service is temporarily unavailable.');
+      } catch {
+        status.textContent = 'Online service is temporarily unavailable. Please try again later.';
+      }
+    });
+  </script>
+</body>
+</html>

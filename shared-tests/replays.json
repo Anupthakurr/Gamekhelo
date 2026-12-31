@@ -1,0 +1,4190 @@
+[
+  {
+    "game": "grid",
+    "schema": 1,
+    "moves": [
+      {
+        "actor": 0,
+        "action": {
+          "to": 24
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 16
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 30
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 18
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 17
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 31
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 25
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 23
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 9
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 33
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 15
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 10
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 22
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 29
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 38
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 14
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 26
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 20
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 37
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 39
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 21
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 34
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 27
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 4
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 2
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 44
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 45
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 7
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 19
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 40
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 36
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 43
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 32
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 46
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 0
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 42
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 48
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 3
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 41
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 8
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 35
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 5
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 1
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 11
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 13
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 6
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 47
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 28
+        }
+      }
+    ],
+    "terminal": {
+      "result": 2,
+      "reason": "Full board",
+      "board": [
+        2,
+        2,
+        1,
+        1,
+        2,
+        1,
+        1,
+        2,
+        1,
+        1,
+        2,
+        1,
+        1,
+        2,
+        2,
+        1,
+        2,
+        1,
+        2,
+        2,
+        2,
+        1,
+        1,
+        2,
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        1,
+        1,
+        2,
+        1,
+        2,
+        1,
+        1,
+        2,
+        1,
+        1,
+        2,
+        2
+      ]
+    }
+  },
+  {
+    "game": "chess",
+    "schema": 1,
+    "moves": [
+      {
+        "actor": 0,
+        "action": {
+          "from": 51,
+          "to": 35
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 11,
+          "to": 27
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 58,
+          "to": 44
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 3,
+          "to": 19
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 55,
+          "to": 39
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 19,
+          "to": 33
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 50,
+          "to": 42
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 33,
+          "to": 49
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 59,
+          "to": 32
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 9,
+          "to": 25
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 32,
+          "to": 24
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 49,
+          "to": 56
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 24,
+          "to": 25
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 1,
+          "to": 18
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 25,
+          "to": 18
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 2,
+          "to": 11
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 18,
+          "to": 0
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 11,
+          "to": 2
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 0,
+          "to": 2
+        }
+      }
+    ],
+    "terminal": {
+      "result": 0,
+      "reason": "Checkmate",
+      "board": [
+        0,
+        0,
+        5,
+        0,
+        -6,
+        -3,
+        -2,
+        -4,
+        -1,
+        0,
+        -1,
+        0,
+        -1,
+        -1,
+        -1,
+        -1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        -1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        3,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        -5,
+        2,
+        0,
+        0,
+        6,
+        3,
+        2,
+        4
+      ]
+    }
+  },
+  {
+    "game": "ludo",
+    "schema": 1,
+    "moves": [
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 0
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 1
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 0
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 3
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 3,
+          "to": 0
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 0
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 8
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 3
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 9
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 6
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 12
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 0
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 9
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 16
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 11
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 17
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 20
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 14
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 22
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 16
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 24
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 20
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 5,
+          "to": 0
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 25
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 23
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 27
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 28
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 30
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 33
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 31
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 5
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 37
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 2
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 8
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 7
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 0
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 40
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 0
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 12
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 42
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 0
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 15
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 46
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 20
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 21
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 9
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 25
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 14
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 27
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 0
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 20
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 23
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 32
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 27
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 36
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 33
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 37
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 39
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 39
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 43
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 44
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 44
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 46
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 46
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 50
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 50
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 53
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 53
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 3,
+          "to": 5
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 5,
+          "to": 4
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 3,
+          "to": 9
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 54
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 3,
+          "to": 15
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 3,
+          "to": 19
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 5,
+          "to": 8
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 3,
+          "to": 23
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 5,
+          "to": 13
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 55
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 55
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 3,
+          "to": 26
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 5,
+          "to": 19
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 5,
+          "to": 25
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 5,
+          "to": 29
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 3
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 8
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 3
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 3,
+          "to": 30
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 8
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 3,
+          "to": 33
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 12
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 3,
+          "to": 37
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 17
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 3,
+          "to": 43
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 3,
+          "to": 49
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 0,
+          "to": 56
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 4
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 3,
+          "to": 53
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 0
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 9
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 3,
+          "to": 56
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 4,
+          "to": 56
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 12
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 14
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 17
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 17
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 22
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 22
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 23
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 26
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 5,
+          "to": 0
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 25
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 29
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 27
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 31
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 28
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 35
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 32
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 39
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 37
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 41
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 42
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 44
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 45
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 47
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 50
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 49
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 51
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 54
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 6
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 6
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 9
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 7,
+          "to": 56
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 14
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 14
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 19
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 15
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 1,
+          "to": 56
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 20
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 23
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 24
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 25
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 30
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 33
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 30
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 38
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 35
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 40
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 41
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 44
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 44
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 47
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 49
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 51
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 53
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 53
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 6,
+          "to": 56
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 54
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 5,
+          "to": 6
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 5,
+          "to": 8
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 55
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "token": 5,
+          "to": 9
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 0,
+        "action": {
+          "token": 2,
+          "to": 56
+        }
+      }
+    ],
+    "terminal": {
+      "result": 0,
+      "reason": "Four home",
+      "board": [
+        56,
+        56,
+        56,
+        56,
+        56,
+        9,
+        56,
+        56
+      ]
+    }
+  },
+  {
+    "game": "checkers",
+    "schema": 1,
+    "moves": [
+      {
+        "actor": 0,
+        "action": {
+          "from": 44,
+          "to": 35
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 19,
+          "to": 28
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 51,
+          "to": 44
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 12,
+          "to": 19
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 60,
+          "to": 51
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 5,
+          "to": 12
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 44,
+          "to": 37
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 17,
+          "to": 24
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 51,
+          "to": 44
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 10,
+          "to": 17
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 58,
+          "to": 51
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 3,
+          "to": 10
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 40,
+          "to": 33
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 19,
+          "to": 26
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 33,
+          "to": 19,
+          "capture": 26
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 19,
+          "to": 5,
+          "capture": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 10,
+          "to": 19
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 5,
+          "to": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 19,
+          "to": 26
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 37,
+          "to": 19,
+          "capture": 28
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 21,
+          "to": 30
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 12,
+          "to": 3
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 14,
+          "to": 21
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 3,
+          "to": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 7,
+          "to": 14
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 12,
+          "to": 3
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 26,
+          "to": 33
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 19,
+          "to": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 1,
+          "to": 10
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 12,
+          "to": 5
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 10,
+          "to": 19
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 5,
+          "to": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 19,
+          "to": 28
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 12,
+          "to": 19
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 17,
+          "to": 26
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 19,
+          "to": 37,
+          "capture": 28
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 8,
+          "to": 17
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 37,
+          "to": 28
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 30,
+          "to": 39
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 28,
+          "to": 19
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 21,
+          "to": 30
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 3,
+          "to": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 14,
+          "to": 21
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 12,
+          "to": 3
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 21,
+          "to": 28
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 35,
+          "to": 21,
+          "capture": 28
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 26,
+          "to": 35
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 44,
+          "to": 26,
+          "capture": 35
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 26,
+          "to": 8,
+          "capture": 17
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 33,
+          "to": 40
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 8,
+          "to": 1
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 40,
+          "to": 58,
+          "capture": 49
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 51,
+          "to": 44
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 58,
+          "to": 51
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 21,
+          "to": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 51,
+          "to": 33,
+          "capture": 42
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 12,
+          "to": 5
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 33,
+          "to": 42
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 5,
+          "to": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 42,
+          "to": 51
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 44,
+          "to": 35
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 51,
+          "to": 60
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 35,
+          "to": 28
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 60,
+          "to": 51
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 12,
+          "to": 5
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 51,
+          "to": 60
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 5,
+          "to": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 60,
+          "to": 51
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 3,
+          "to": 10
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 51,
+          "to": 60
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 12,
+          "to": 3
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 60,
+          "to": 51
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 3,
+          "to": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "from": 51,
+          "to": 60
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "from": 10,
+          "to": 3
+        }
+      }
+    ],
+    "terminal": {
+      "result": 2,
+      "reason": "Threefold repetition",
+      "board": [
+        0,
+        2,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        -1,
+        -1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        -1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        -1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        -2,
+        0,
+        1,
+        0
+      ]
+    }
+  },
+  {
+    "game": "boxes",
+    "schema": 1,
+    "moves": [
+      {
+        "actor": 0,
+        "action": {
+          "to": 36
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 3
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 8
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 11
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 7
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 30
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 39
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 16
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 20
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 32
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 2
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 22
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 26
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 5
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 34
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 37
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 19
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 0
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 18
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 10
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 27
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 9
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 29
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 28
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 6
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 23
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 24
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 17
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 13
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 31
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 12
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 35
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 25
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 4
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 21
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 1
+        }
+      },
+      {
+        "actor": 0,
+        "action": {
+          "to": 33
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 14
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 15
+        }
+      },
+      {
+        "actor": 1,
+        "action": {
+          "to": 38
+        }
+      }
+    ],
+    "terminal": {
+      "result": 1,
+      "reason": "7 – 9 boxes",
+      "board": [
+        2,
+        1,
+        1,
+        2,
+        1,
+        2,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        1,
+        1,
+        2,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2,
+        1,
+        1,
+        2,
+        1,
+        2,
+        2,
+        1
+      ]
+    }
+  },
+  {
+    "game": "snakes",
+    "schema": 1,
+    "moves": [
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 6
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 2
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 5
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 3
+      },
+      {
+        "actor": 1,
+        "action": {
+          "roll": true
+        },
+        "die": 4
+      },
+      {
+        "actor": 0,
+        "action": {
+          "roll": true
+        },
+        "die": 1
+      }
+    ],
+    "terminal": {
+      "result": 0,
+      "reason": "Reached 100",
+      "board": [
+        100,
+        65
+      ]
+    }
+  }
+]
