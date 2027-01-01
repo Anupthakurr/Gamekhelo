@@ -827,8 +827,16 @@ fun OnlineHubScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    val onlineCount = ui.players.count { it.isOnline }
+                    val followingCount = ui.players.count { it.isFollowing }
+                    val followersCount = ui.players.count { it.followsYou }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("ALL" to "All", "ONLINE" to "Online", "FOLLOWING" to "Following").forEach { (key, lbl) ->
+                        listOf(
+                            "ALL" to "All (${ui.players.size})",
+                            "ONLINE" to "Online ($onlineCount)",
+                            "FOLLOWING" to "Following ($followingCount)",
+                            "FOLLOWERS" to "Followers ($followersCount)",
+                        ).forEach { (key, lbl) ->
                             OutlineActionButton(lbl, accent = ui.playerFilterMode == key, onClick = { onSelectPlayerFilter(key) })
                         }
                     }
@@ -836,6 +844,7 @@ fun OnlineHubScreen(
                         when (ui.playerFilterMode) {
                             "ONLINE" -> p.isOnline
                             "FOLLOWING" -> p.isFollowing
+                            "FOLLOWERS" -> p.followsYou
                             else -> true
                         }
                     }
@@ -844,6 +853,7 @@ fun OnlineHubScreen(
                             when (ui.playerFilterMode) {
                                 "ONLINE" -> "No other players online right now."
                                 "FOLLOWING" -> "You aren't following anyone yet. Tap Follow on any player!"
+                                "FOLLOWERS" -> "No followers yet. Share DuelArena with friends!"
                                 else -> "No other players yet. Share DuelArena with a friend to play together!"
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -895,7 +905,11 @@ fun OnlineHubScreen(
                                 }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlineActionButton(
-                                        label = if (p.isFollowing) "Following" else "Follow",
+                                        label = when {
+                                            p.isFollowing -> "Following"
+                                            p.followsYou -> "Follow Back"
+                                            else -> "Follow"
+                                        },
                                         accent = p.isFollowing,
                                         onClick = { onToggleFollow(p) },
                                         modifier = Modifier.weight(1f),

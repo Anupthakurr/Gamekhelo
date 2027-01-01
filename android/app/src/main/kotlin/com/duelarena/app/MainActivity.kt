@@ -379,6 +379,12 @@ class MainActivity : ComponentActivity() {
                                     }
 
                                     composable("profile") {
+                                        LaunchedEffect(Unit) {
+                                            if (container.onlineApi.isConfigured) {
+                                                onlineVm.initializeIfConfigured()
+                                                onlineVm.refreshPlayers()
+                                            }
+                                        }
                                         ProfileScreen(
                                             settings = settings,
                                             onlineUi = onlineUi,

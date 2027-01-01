@@ -425,6 +425,15 @@ fun ProfileScreen(
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(settings.displayName, style = MaterialTheme.typography.titleMedium, color = PrintColors.Ink)
+                    if (onlineUi.profile != null) {
+                        val followersCount = onlineUi.players.count { it.followsYou }
+                        val followingCount = onlineUi.players.count { it.isFollowing }
+                        Text(
+                            "$followersCount Followers · $followingCount Following",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PrintColors.Muted,
+                        )
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlineActionButton(
                             label = "Choose Photo",
@@ -517,6 +526,38 @@ fun ProfileScreen(
                             .padding(horizontal = 8.dp, vertical = 5.dp),
                     ) {
                         Text(alias, style = MaterialTheme.typography.labelSmall, color = if (sel) PrintColors.Paper else PrintColors.Ink)
+                    }
+                }
+            }
+        }
+
+        // Followers list (people who follow you)
+        if (onlineUi.profile != null) {
+            val followers = onlineUi.players.filter { it.followsYou }
+            Column(
+                modifier = Modifier.fillMaxWidth().background(PrintColors.PaperRecessed).border(1.dp, PrintColors.RuleDecorative).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("FOLLOWERS (${followers.size})", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
+                if (followers.isEmpty()) {
+                    Text("No followers yet.", style = MaterialTheme.typography.bodySmall, color = PrintColors.Muted)
+                } else {
+                    followers.forEach { f ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().border(1.dp, PrintColors.RuleDecorative).background(PrintColors.Paper).padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            PlayerAvatarCircle(avatarId = f.avatarId, avatarData = f.avatarData, size = 34.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(f.displayName, style = MaterialTheme.typography.titleSmall, color = PrintColors.Ink, maxLines = 1)
+                                Text(
+                                    if (f.isFollowing) "Mutual · ${f.rating}" else "Follows you · ${f.rating}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PrintColors.Muted,
+                                )
+                            }
+                        }
                     }
                 }
             }
