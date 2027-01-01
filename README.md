@@ -53,7 +53,7 @@ It brings together **six offline-ready & online two-player strategy board games*
     - Iron Circuit: [IronEngine.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/IronEngine.kt)
     - Ember Pass: [EmberEngine.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberEngine.kt), [EmberM3Systems.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberM3Systems.kt), [EmberM4Lan.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberM4Lan.kt), [EmberPaceNotes.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberPaceNotes.kt), [EmberMusicModels.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberMusicModels.kt), [EmberCameraFraming.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberCameraFraming.kt), [EmberAchievements.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberAchievements.kt)
   - **`app/`** — Native Compose UI ([HomeScreen.kt](android/app/src/main/kotlin/com/duelarena/app/ui/screens/HomeScreen.kt), [ArenaBoards.kt](android/app/src/main/kotlin/com/duelarena/app/ui/components/ArenaBoards.kt), [DuelIntroOverlay.kt](android/app/src/main/kotlin/com/duelarena/app/ui/components/DuelIntroOverlay.kt)), **Ember Pass** OpenGL ES 3.0 PBR renderer, audio, UI & LAN session manager ([ember/](android/app/src/main/kotlin/com/duelarena/app/ember), [EmberLanSessionManager.kt](android/app/src/main/kotlin/com/duelarena/app/ember/EmberLanSessionManager.kt)), **Iron Circuit** arena & rig renderer ([iron/](android/app/src/main/kotlin/com/duelarena/app/iron)), Room DB v2 (`duelarena.db`), DataStore preferences, AES-256-GCM Keystore vault, and OkHttp HTTPS/WSS client.
-- **[backend/](backend/)** — TypeScript Cloudflare Worker + single SQLite-backed Durable Object (`new_sqlite_classes = ["DuelArenaCoordinator"]` in [wrangler.toml](backend/wrangler.toml)) using the WebSocket Hibernation API, CSPRNG dice, per-game queues/rooms/ratings with expanding Ranked Elo tolerance, live lobby status (`GET /api/lobby`), Clubs, Track of the Day (`GET /api/totd`, `POST /api/totd/submit`), Livery Marketplace (`GET /api/liveries`, `POST /api/liveries`), Ember Pass Online Sprint / Co-op Relay & Friend Spectator Sabotage, 30s reconnect grace, 90s outage voiding, and `MAX_CONCURRENT_MATCHES = 50`.
+- **[backend/](backend/)** — TypeScript Cloudflare Worker + single SQLite-backed Durable Object (`new_sqlite_classes = ["DuelArenaCoordinator"]` in [wrangler.toml](backend/wrangler.toml)) **deployed live** at `https://duelarena-api.hintifyme123.workers.dev` (Version `bfc96275-9563-4295-a2ae-0beb9eb04576`), using the WebSocket Hibernation API, CSPRNG dice, per-game queues/rooms/ratings with expanding Ranked Elo tolerance, live lobby status (`GET /api/lobby`), Clubs, Track of the Day (`GET /api/totd`, `POST /api/totd/submit`), Livery Marketplace (`GET /api/liveries`, `POST /api/liveries`), Ember Pass Online Sprint / Co-op Relay & Friend Spectator Sabotage, 30s reconnect grace, 90s outage voiding, and `MAX_CONCURRENT_MATCHES = 50`. *(Note: `Iron Circuit` is currently offline / same-phone 2P only; real-time car-to-car `Ember Pass` racing & read-only Spectator run over `LAN WI-FI`.)*
 - **[shared-tests/](shared-tests/)** — Deterministic JSON test vectors shared across Kotlin and TypeScript/Node:
   - [`replays.json`](shared-tests/replays.json) (6 full deterministic board matches / 567 moves)
   - [`ember-fixtures.json`](shared-tests/ember-fixtures.json) (racing fixture runs across tracks & modes)
@@ -74,10 +74,16 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 cd android
 
 .\gradlew.bat :grid-duel-core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:bundleRelease --no-daemon
+
+# Build debug APK connected to the live Cloudflare Workers backend
+# (quote -Pduelarena.serverUrl in PowerShell; android/gradle.properties defines duelarena.serverUrl= which shadows env vars)
+.\gradlew.bat :app:assembleDebug "-Pduelarena.serverUrl=https://duelarena-api.hintifyme123.workers.dev" --no-daemon
 ```
-- **Verified Unit Test Suite:** `66` tests (`grid-duel-core` + `app` debug unit tests), `0` lint errors (`26` warnings).
-- **Latest Verified Device Run (`22111317I`, Android 14):** `COLD TotalTime: 2490 ms`; `Ember Pass` **Skyline Stunt Bowl** live run measured `56.7–94.2 fps` (`avgMs = 10.62–17.64 ms`, `p95Ms = 14.76–19.02 ms`, `lowDetail = false`, `0 AndroidRuntime errors`). *(Live 2-device LAN pairing/spectator/roam-duel and 15-minute thermal soak remain pending two-phone testing.)*
-- **Debug APK:** `android/app/build/outputs/apk/debug/app-debug.apk` (`applicationIdSuffix = ".debug"`, `21,654,672` bytes)
+- **Verified Unit Test Suite:** `66` Android/core tests (`grid-duel-core` + `app` debug unit tests, `0` lint errors / `26` warnings) + `30` Cloudflare backend tests (`backend/tests/`).
+- **Latest Verified Device Runs (`22111317I`, Android 14):**
+  - **Ember Pass M4 (`Skyline Stunt Bowl`):** `COLD TotalTime: 2490 ms`; `56.7–94.2 fps` (`avgMs = 10.62–17.64 ms`, `p95Ms = 14.76–19.02 ms`, `lowDetail = false`, `0 AndroidRuntime errors`).
+  - **Live Cloudflare Online Check:** Connected APK cold-launched in `2486 ms` (`0 AndroidRuntime errors`), created a guest session automatically, showed `Season 1 · Monsoon Sprint · Crossplay HTTPS/WSS Ready`, and verified `onlinePlayers: 1` on both the phone screen and `GET /api/lobby`. *(Two minor UI wrapping issues remain on `Play Online`: `1 ONLINE` wraps beside the subtitle and `SPECTATE & SABOTAGE` clips at `SPECTATE &`; live 2-device LAN pairing/spectator/roam-duel and 15-minute thermal soak remain pending two-phone testing.)*
+- **Debug APK (offline default / connected):** `android/app/build/outputs/apk/debug/app-debug.apk` (`applicationIdSuffix = ".debug"`, `21,654,584` bytes with live Cloudflare URL baked in)
 - **Unsigned Release AAB:** `android/app/build/outputs/bundle/release/app-release.aab` (`11,900,275` bytes — *requires external upload keystore and upgrading SDK targets to API 36 before Play Console upload*)
 
 ### Install Debug APK on a Connected Android Phone
@@ -85,13 +91,13 @@ cd android
 & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r "android\app\build\outputs\apk\debug\app-debug.apk"
 ```
 
-### Run Backend Typecheck, Integration Tests & Wrangler Dry-Run
+### Run Backend Typecheck, Integration Tests & Cloudflare Deploy
 ```powershell
 cd backend
 npm install
 npm run typecheck
 npm test
-npm run deploy:dry
+npx wrangler deploy   # Live at https://duelarena-api.hintifyme123.workers.dev
 ```
 To test multiplayer locally across two phones with no cloud account, run `npx wrangler dev --ip 0.0.0.0 --port 8787` in `backend/` and enter `http://<YOUR-PC-LAN-IP>:8787` in the **Debug LAN Server Override** panel inside **Play Online** (available in `.debug` builds only; release builds enforce HTTPS/WSS only).
 
@@ -101,4 +107,4 @@ To test multiplayer locally across two phones with no cloud account, run `npx wr
 
 - **No ads, no in-app purchases, no UPI/payment SDKs, no real-money stakes, no analytics SDKs.** Virtual Arena Coins / Ember Credits are non-redeemable in-game rewards only.
 - **Offline independence:** All eight games launch and play on first run in airplane mode with zero backend credentials.
-- **Free online ceiling:** Runs within Cloudflare Workers Free (`100,000 req/day`, 5M SQL rows read/day, 100k SQL rows written/day, 5 GB storage) with admission caps (`MAX_CONCURRENT_MATCHES = 50`) and emergency kill switch (`ONLINE_ENABLED = "false"`). See [LOAD_TEST_REPORT.md](play-store/LOAD_TEST_REPORT.md) and [RELEASE_CHECKLIST.md](play-store/RELEASE_CHECKLIST.md).
+- **Free online ceiling:** Runs within Cloudflare Workers Free (`100,000 req/day`, 5M SQL rows read/day, 100k SQL rows written/day, 13,000 GB-s/day, 5 GB storage — resets `00:00 UTC`). Based on [LOAD_TEST_REPORT.md](play-store/LOAD_TEST_REPORT.md), **SQLite writes** are the real bottleneck: safe pilot ceiling is **~250–350 realistic online matches/day** (~50–100 active daily players or ~250–350 casual players) and up to **100 concurrent players** (`MAX_CONCURRENT_MATCHES = 50`). Pause online play anytime via `ONLINE_ENABLED = "false"`. See [RELEASE_CHECKLIST.md](play-store/RELEASE_CHECKLIST.md).
