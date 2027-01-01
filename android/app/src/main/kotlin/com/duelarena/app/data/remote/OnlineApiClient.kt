@@ -26,6 +26,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -404,9 +407,14 @@ class OnlineApiClient(
                 }
                 if (!resp.isSuccessful) {
                     val parsedErr = runCatching {
-                        val env = json.decodeFromString<WsEnvelope>(respBody)
-                        (env.code ?: "HTTP_${resp.code}") to (env.message ?: "Request failed")
-                    }.getOrElse { "HTTP_${resp.code}" to "Request failed (${resp.code})" }
+                        val obj = json.parseToJsonElement(respBody).jsonObject
+                        val code = obj["code"]?.jsonPrimitive?.contentOrNull ?: "HTTP_${resp.code}"
+                        val msg = obj["message"]?.jsonPrimitive?.contentOrNull ?: "Request failed (${resp.code})"
+                        code to msg
+                    }.getOrElse {
+                        val fallbackCode = if (resp.code == 401) "UNAUTHORIZED" else "HTTP_${resp.code}"
+                        fallbackCode to "Request failed (${resp.code})"
+                    }
                     return@withContext ApiOutcome.Failure(parsedErr.first, parsedErr.second)
                 }
                 ApiOutcome.Ok(parser(respBody))

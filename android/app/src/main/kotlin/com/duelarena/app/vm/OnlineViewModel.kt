@@ -191,7 +191,7 @@ class OnlineViewModel(
                         _ui.update { it.copy(isBusy = false, errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
                     }
                     is ApiOutcome.Failure -> {
-                        if (prof.code == "UNAUTHORIZED") {
+                        if (prof.code == "UNAUTHORIZED" || prof.code == "HTTP_401") {
                             prefs.clearOnlineSession()
                             token = null
                             createGuestAccount()
@@ -206,47 +206,55 @@ class OnlineViewModel(
         }
     }
 
+    @Volatile
+    private var isCreatingGuest = false
+
     fun createGuestAccount() {
-        if (!api.isConfigured) return
+        if (!api.isConfigured || isCreatingGuest) return
+        isCreatingGuest = true
         viewModelScope.launch {
-            _ui.update { it.copy(isBusy = true, errorBanner = null) }
-            val curSettings = prefs.settingsFlow.first()
-            when (
-                val res = api.createGuestSession(
-                    displayName = curSettings.displayName,
-                    avatarId = curSettings.avatarId,
-                    avatarData = curSettings.avatarData.ifBlank { null },
-                )
-            ) {
-                is ApiOutcome.Ok -> {
-                    val auth = res.value
-                    token = auth.token
-                    prefs.saveOnlineSession(auth.userId, auth.displayName, auth.token)
-                    _ui.update {
-                        it.copy(
-                            isBusy = false,
-                            userId = auth.userId,
-                            displayName = auth.displayName,
-                            profile = ProfileDto(
+            try {
+                _ui.update { it.copy(isBusy = true, errorBanner = null) }
+                val curSettings = prefs.settingsFlow.first()
+                when (
+                    val res = api.createGuestSession(
+                        displayName = curSettings.displayName,
+                        avatarId = curSettings.avatarId,
+                        avatarData = curSettings.avatarData.ifBlank { null },
+                    )
+                ) {
+                    is ApiOutcome.Ok -> {
+                        val auth = res.value
+                        token = auth.token
+                        prefs.saveOnlineSession(auth.userId, auth.displayName, auth.token)
+                        _ui.update {
+                            it.copy(
+                                isBusy = false,
                                 userId = auth.userId,
                                 displayName = auth.displayName,
-                                avatarId = auth.avatarId,
-                                avatarData = auth.avatarData,
-                                rating = auth.rating,
-                                tier = com.duelarena.core.RankTier.fromRating(auth.rating).label,
-                                coins = auth.coins,
-                                wins = 0,
-                                losses = 0,
-                                draws = 0,
-                                unlockedCosmetics = auth.unlockedCosmetics,
-                            ),
-                            infoBanner = "Signed in as Guest — ready to play!",
-                        )
+                                profile = ProfileDto(
+                                    userId = auth.userId,
+                                    displayName = auth.displayName,
+                                    avatarId = auth.avatarId,
+                                    avatarData = auth.avatarData,
+                                    rating = auth.rating,
+                                    tier = com.duelarena.core.RankTier.fromRating(auth.rating).label,
+                                    coins = auth.coins,
+                                    wins = 0,
+                                    losses = 0,
+                                    draws = 0,
+                                    unlockedCosmetics = auth.unlockedCosmetics,
+                                ),
+                                infoBanner = "Signed in as Guest — ready to play!",
+                            )
+                        }
+                        api.connectWebSocket(auth.token)
                     }
-                    api.connectWebSocket(auth.token)
+                    is ApiOutcome.Unavailable -> _ui.update { it.copy(isBusy = false, errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
+                    is ApiOutcome.Failure -> _ui.update { it.copy(isBusy = false, errorBanner = res.message) }
                 }
-                is ApiOutcome.Unavailable -> _ui.update { it.copy(isBusy = false, errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
-                is ApiOutcome.Failure -> _ui.update { it.copy(isBusy = false, errorBanner = res.message) }
+            } finally {
+                isCreatingGuest = false
             }
         }
     }
@@ -659,7 +667,15 @@ class OnlineViewModel(
         viewModelScope.launch {
             when (val res = api.fetchPlayers(t, query)) {
                 is ApiOutcome.Ok -> _ui.update { it.copy(players = res.value) }
-                is ApiOutcome.Failure -> _ui.update { it.copy(errorBanner = res.message) }
+                is ApiOutcome.Failure -> {
+                    if (res.code == "UNAUTHORIZED" || res.code == "HTTP_401") {
+                        prefs.clearOnlineSession()
+                        token = null
+                        createGuestAccount()
+                    } else {
+                        _ui.update { it.copy(errorBanner = res.message) }
+                    }
+                }
                 is ApiOutcome.Unavailable -> _ui.update { it.copy(errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
             }
             val invRes = api.fetchInvites(t)

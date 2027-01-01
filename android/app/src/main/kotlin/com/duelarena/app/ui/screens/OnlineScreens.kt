@@ -767,7 +767,7 @@ fun OnlineHubScreen(
                 }
 
                 PrintPrimaryButton(
-                    text = "Quick Match ($selectedTitle)",
+                    text = "Quick Match · ${if (isEmber) "Ember Pass" else selectedTitle}",
                     onClick = onQueueQuick,
                     reducedMotion = settings.reducedMotion,
                 )
@@ -851,29 +851,28 @@ fun OnlineHubScreen(
                         )
                     } else {
                         filteredPlayers.forEach { p ->
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(PrintColors.PaperRecessed)
                                     .border(1.dp, PrintColors.RuleDecorative)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Row(
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     PlayerAvatarCircle(
                                         avatarId = p.avatarId,
                                         avatarData = p.avatarData,
-                                        size = 36.dp,
+                                        size = 40.dp,
                                         borderColor = if (p.isOnline) Color(0xFF1F9D55) else PrintColors.GridEssential,
                                         borderWidth = 1.5.dp,
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Box(
                                                 modifier = Modifier
                                                     .size(7.dp)
@@ -894,16 +893,18 @@ fun OnlineHubScreen(
                                         )
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlineActionButton(
                                         label = if (p.isFollowing) "Following" else "Follow",
                                         accent = p.isFollowing,
                                         onClick = { onToggleFollow(p) },
+                                        modifier = Modifier.weight(1f),
                                     )
                                     OutlineActionButton(
                                         label = "Invite",
                                         accent = true,
                                         onClick = { onInvitePlayer(p.userId, p.displayName) },
+                                        modifier = Modifier.weight(1f),
                                     )
                                 }
                             }
