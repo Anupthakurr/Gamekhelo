@@ -54,8 +54,15 @@ enum class EmberColorBlindMode(val id: String, val label: String) {
 enum class EmberCameraMode(val label: String) {
     CLOSE("CLOSE"),
     FAR("FAR"),
+    COCKPIT("COCKPIT"),
     HOOD("HOOD"),
     BUMPER("BUMPER"),
+}
+
+enum class EmberQualityTier(val label: String) {
+    LOW("Low"),
+    MEDIUM("Medium"),
+    HIGH("High"),
 }
 
 enum class EmberControlPreset(val id: String, val label: String) {
@@ -63,7 +70,64 @@ enum class EmberControlPreset(val id: String, val label: String) {
     MIRRORED("mirrored", "Mirrored Pedals"),
     THUMB_AUTO("auto", "One-Thumb Steer (Auto Gas)"),
     TILT_PRO("tilt", "Pro Tilt Steering"),
+    ANALOGUE_STICK("stick", "Virtual Analogue Stick"),
 }
+
+enum class EmberReplayCamMode(val label: String) {
+    BROADCAST("BROADCAST"),
+    TRACKSIDE("TRACKSIDE"),
+    WHEEL("WHEEL ARCH"),
+    CHASE("CHASE"),
+    COCKPIT("COCKPIT"),
+}
+
+enum class EmberMusicContext(val label: String) {
+    GARAGE("GARAGE"),
+    RACE("RACE"),
+    RESULTS("RESULTS"),
+}
+
+@Serializable
+data class EmberMusicPlaylist(
+    val id: String,
+    val name: String,
+    val trackUris: List<String> = emptyList(),
+)
+
+enum class EmberTyreCompound(val id: String, val label: String, val tarmacGrip: Double, val wetGrip: Double, val looseGrip: Double, val wearRate: Double) {
+    SOFT_SLICK("slick", "Soft Tarmac", 1.06, 0.78, 0.72, 1.35),
+    WET_INTER("wet", "Wet Inter", 0.96, 1.08, 0.88, 1.0),
+    GRAVEL_KNOBBY("gravel", "Gravel Rally", 0.88, 0.96, 1.18, 0.85),
+    SNOW_STUD("snow", "Alpine Studded", 0.84, 0.94, 1.24, 0.90),
+}
+
+@Serializable
+data class EmberRallySetup(
+    val tyreCompound: String = EmberTyreCompound.WET_INTER.id,
+    val brakeBias: Int = 0, // -2 Rear .. +2 Front
+    val suspStiff: Int = 0, // -2 Soft Gravel .. +2 Firm Tarmac
+    val diffLock: Int = 1, // 0 Open .. 2 Locked 4WD
+)
+
+@Serializable
+data class EmberRallyDamageState(
+    val enginePct: Int = 100,
+    val gearboxPct: Int = 100,
+    val suspensionPct: Int = 100,
+    val brakesPct: Int = 100,
+    val tyresPct: Int = 100,
+    val bodyPct: Int = 100,
+    val serviceMinutesLeft: Int = 45,
+)
+
+@Serializable
+data class EmberTouchLayoutConfig(
+    val scale: Float = 1.0f,
+    val opacity: Float = 0.85f,
+    val speedoSize: Int = 1, // 0=Compact, 1=Standard, 2=Large
+    val mapSize: Int = 1,
+    val infoSize: Int = 1,
+)
 
 @Serializable
 data class EmberTuningConfig(
@@ -92,6 +156,8 @@ data class EmberCustomTrackConfig(
     val hasCollectibles: Boolean = true,
     val weather: String = "CLEAR",
     val timeOfDay: String = "SUNSET",
+    val customPins: List<EmberCustomFeaturePin> = emptyList(),
+    val dryRunBestMs: Long = 0L,
 )
 
 data class EmberCareerEvent(
@@ -352,6 +418,54 @@ data class EmberCarWearRecord(
         val raw = 25 + scratchPct * 2
         return if (hasRestorerMechanic) raw / 2 else raw
     }
+}
+
+enum class EmberRivalTactic(val label: String) {
+    LATE_BRAKER("Late Braker"),
+    SMOOTH_APEX("Smooth Apex"),
+    STRAIGHTLINE_SAVER("Straightline Boost"),
+}
+
+data class EmberUnlockableLiverySpec(
+    val id: String,
+    val title: String,
+    val courseIndex: Int,
+    val requirementDesc: String,
+    val paintIndex: Int,
+    val decalId: String,
+    val bodyKitId: String,
+)
+
+object EmberAchievementLiveries {
+    val all: List<EmberUnlockableLiverySpec> = listOf(
+        EmberUnlockableLiverySpec(
+            id = "ach_asahi_gold",
+            title = "Asahi Sunset GT",
+            courseIndex = 0,
+            requirementDesc = "Win on Lake Asahi with a clean Exit Boost",
+            paintIndex = 7, // Solar Champion Gold
+            decalId = "stripes",
+            bodyKitId = "gt",
+        ),
+        EmberUnlockableLiverySpec(
+            id = "ach_cedar_canopy",
+            title = "Cedar Canopy Racing",
+            courseIndex = 1,
+            requirementDesc = "Finish Podium cleanly on Cedar Crest",
+            paintIndex = 8, // British Racing Green
+            decalId = "side",
+            bodyKitId = "lip",
+        ),
+        EmberUnlockableLiverySpec(
+            id = "ach_summit_alpine",
+            title = "Summit Cobalt Alpine",
+            courseIndex = 2,
+            requirementDesc = "Conquer Summit Run switchbacks cleanly",
+            paintIndex = 4, // Bayside Cobalt
+            decalId = "check",
+            bodyKitId = "gt",
+        ),
+    )
 }
 
 @Serializable

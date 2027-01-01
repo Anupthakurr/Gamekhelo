@@ -1,29 +1,23 @@
 package com.duelarena.app.ember
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.Typeface
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
-import android.opengl.GLUtils
 import android.opengl.Matrix
+import android.util.Log
+import com.duelarena.app.BuildConfig
 import com.duelarena.app.R
 import com.duelarena.core.EmberBodyKit
 import com.duelarena.core.EmberBodyShape
+import com.duelarena.core.EmberCameraFraming
 import com.duelarena.core.EmberCameraMode
-import com.duelarena.core.EmberCar
-import com.duelarena.core.EmberCarSpec
 import com.duelarena.core.EmberColorBlindMode
 import com.duelarena.core.EmberDecalStyle
 import com.duelarena.core.EmberEngine
 import com.duelarena.core.EmberFeatureKind
+import com.duelarena.core.EmberLocalLight
 import com.duelarena.core.EmberRoadFeature
-import com.duelarena.core.EmberRun
 import com.duelarena.core.EmberTimeOfDay
 import com.duelarena.core.EmberTrack
 import com.duelarena.core.EmberWeather
@@ -46,7 +40,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sign
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * Immutable lightweight render frame snapshot copied once per step/frame to avoid locking the physics loop.
@@ -57,6 +50,8 @@ data class EmberRenderCarPose(
     val s: Double,
     val x: Double,
     val jumpY: Double = 0.0,
+    val jumpVz: Double = 0.0,
+    val landingComp: Double = 0.0,
     val v: Double,
     val yaw: Double,
     val roll: Double,
@@ -65,6 +60,9 @@ data class EmberRenderCarPose(
     val boost: Boolean,
     val surge: Double,
     val slide: Double,
+    val effect: Double = 0.0,
+    val exitBoostFlare: Double = 0.0,
+    val inTunnel: Boolean = false,
     val wheelAngleRad: Float,
     val isGhost: Boolean = false,
     val isPolice: Boolean = false,
@@ -73,6 +71,10 @@ data class EmberRenderCarPose(
     val decalId: String = "none",
     val bodyKitId: String = "stock",
     val wheelId: String = "stock",
+    val wheelWetL: Double = 0.0,
+    val wheelWetR: Double = 0.0,
+    val wheelWaterDepth: Double = 0.0,
+    val surfaceMat: com.duelarena.core.EmberSurfaceMaterial = com.duelarena.core.EmberSurfaceMaterial.DRY_ASPHALT,
     val scratchPct: Int = 0,
     val rivalHeat: Int = 0,
 )
@@ -84,14 +86,27 @@ data class EmberRenderFrame(
     val features: List<EmberRoadFeature> = emptyList(),
     val dynamicFeatures: List<EmberRoadFeature> = emptyList(),
     val trackLen: Int,
+    val laps: Int = 1,
+    val totalDistance: Int = trackLen,
+    val lapSpanX: Double = 0.0,
+    val lapSpanZ: Double = 0.0,
     val timeSec: Double,
     val cars: List<EmberRenderCarPose>,
     val focusCarIndex: Int = 0,
     val ghostCar: EmberRenderCarPose?,
     val isMenuPreview: Boolean,
     val isPortrait: Boolean,
+    val isFinishReplay: Boolean = false,
+    val isReplaySession: Boolean = false,
+    val replayCamMode: com.duelarena.core.EmberReplayCamMode = com.duelarena.core.EmberReplayCamMode.BROADCAST,
     val farCamera: Boolean,
     val cameraMode: EmberCameraMode = EmberCameraMode.CLOSE,
+    val lookBack: Boolean = false,
+    val lookYawOffsetDeg: Float = 0f,
+    val mirrorEnabled: Boolean = true,
+    val cameraFovBiasDeg: Float = 0f,
+    val cameraHeightBiasM: Float = 0f,
+    val cameraDistBiasM: Float = 0f,
     val weather: EmberWeather = EmberWeather.CLEAR,
     val sabotageRainActive: Boolean = false,
     val timeOfDay: EmberTimeOfDay = EmberTimeOfDay.SUNSET,
@@ -100,11 +115,24 @@ data class EmberRenderFrame(
     val isPhotoMode: Boolean = false,
     val photoOrbitDeg: Float = 0f,
     val photoZoom: Float = 1f,
+    val photoHeightOffsetM: Float = 0f,
+    val photoTiltDeg: Float = 0f,
+    val photoFovDeg: Float = 42f,
+    val photoExposureEv: Float = 0f,
+    val isStudioInspect: Boolean = false,
+    val effectsDisabled: Boolean = false,
     val reducedMotion: Boolean,
+    val reducedFlashes: Boolean = false,
     val lowDetail: Boolean,
+    val qualityTier: com.duelarena.core.EmberQualityTier = com.duelarena.core.EmberQualityTier.MEDIUM,
+    val introSweepFrac: Float = 0f,
     val hazardsEnabled: Boolean = false,
     val reversed: Boolean = false,
     val mirrored: Boolean = false,
+    val classicHandling: Boolean = false,
+    val trafficCars: List<EmberRenderCarPose> = emptyList(),
+    val roadblock: com.duelarena.core.EmberRoadblock? = null,
+    val forkOffer: com.duelarena.core.EmberForkOffer? = null,
 )
 
 data class EmberPerfSnapshot(
@@ -115,13 +143,14 @@ data class EmberPerfSnapshot(
 )
 
 /**
- * Native OpenGL ES 3.0 3D mountain arcade renderer for Ember Pass.
+ * Native OpenGL ES 3.0 Linear-to-ACES Filmic PBR Renderer for Ember Pass.
  * Features:
- * - True 3D depth-buffered trackbed, kerbs, steel guardrails, bridges, lake banks & mountain walls
- * - Cached GPU VBOs built once per course (zero per-frame Kotlin allocations during gameplay)
- * - Stylized procedural cedar/maple tree atlas & crisp racing banners with alpha-cutout depth testing
- * - True 3D two-door red GT mesh + 3 distinct AI liveries + translucent Time Trial ghost + spinning wheels
- * - Sunset horizon panorama mapped cleanly from `R.drawable.ember_horizon`
+ * - Linear sRGB albedo decoding + GGX clearcoat/metal/rubber/glass PBR + single ACES Filmic tone-mapping
+ * - World-space environment reflection bands (steel-blue sky, pine-cedar horizon, galvanized guardrail)
+ * - Smooth-normal ruby GT coupe with recessed wheel wells, interior cabin depth behind glass,
+ *   black rear wing on twin metal brackets, 3 inset tail lights/side, 4 hollow exhausts & multi-spoke wheels
+ * - Sun-projected directional road shadow + 4 dense tyre contact shadows pinned to ground
+ * - Procedural mipmapped asphalt grain/detail + local gutter water mask + 3D cedars/maples + stone wall + Lake Asahi & summit
  */
 class EmberGlRenderer(
     private val context: Context,
@@ -143,36 +172,65 @@ class EmberGlRenderer(
     private var texProgram = 0
     private var skyProgram = 0
 
-    // World Program Locations
+    // World Program Uniforms
     private var wMvpLoc = 0
     private var wModelLoc = 0
     private var wFogColorLoc = 0
     private var wFogStartLoc = 0
     private var wFogEndLoc = 0
     private var wLightDirLoc = 0
+    private var wSunColorLoc = 0
+    private var wSkyFillLoc = 0
+    private var wEyePosLoc = 0
+    private var wTimeSecLoc = 0
     private var wAlphaLoc = 0
     private var wTintLoc = 0
+    private var wWetRoadLoc = 0
+    private var wIsNightLoc = 0
+    private var wStudioModeLoc = 0
+    private var wCedarDappleLoc = 0
+    private var wAsphaltTexLoc = 0
+    private var wAsphaltDetailTexLoc = 0
+    private var wAtlasTexLoc = 0
+    private var wLocalPosLoc = 0
+    private var wLocalColLoc = 0
+    private var wNumLocalLightsLoc = 0
 
-    // Textured Billboard / Sign Program Locations
+    // Textured Foliage & Signage Program Uniforms
     private var tMvpLoc = 0
     private var tTexLoc = 0
     private var tFogColorLoc = 0
     private var tFogStartLoc = 0
     private var tFogEndLoc = 0
+    private var tLightDirLoc = 0
+    private var tSunColorLoc = 0
+    private var tSkyFillLoc = 0
+    private var tCedarDappleLoc = 0
     private var tAlphaLoc = 0
 
-    // Sky Panorama Program Locations
+    // Procedural + Far Horizon Sky Program Uniforms
     private var sTexLoc = 0
     private var sPanLoc = 0
     private var sSpanLoc = 0
     private var sTopYLoc = 0
     private var sBottomYLoc = 0
     private var sSkyTintLoc = 0
+    private var sSunDirLoc = 0
+    private var sCamYawLoc = 0
+    private var sStudioLoc = 0
+    private var sNightLoc = 0
 
-    // Textures
-    private var horizonTexId = 0
-    private var horizonAspect = 1.85f
-    private var atlasTexId = 0
+    // Mipmapped PBR Textures
+    private var pbrTexSet: EmberPbrTextureSet? = null
+
+    // Reusable Night / Local Lighting Arrays (zero per-frame GL allocations)
+    private val localLightPosArr = FloatArray(16)
+    private val localLightColArr = FloatArray(16)
+    private val carLightPosArr = FloatArray(16)
+    private val carLightColArr = FloatArray(16)
+    private var cachedLightsTrackId = -999
+    private var cachedLightsMirrored = false
+    private var cachedTrackLights: List<EmberLocalLight> = emptyList()
 
     // Cached Track VBOs
     private var uploadedTrackKey = ""
@@ -185,11 +243,12 @@ class EmberGlRenderer(
     private var trackNodeOffset = 80
     private var trackNodeCount = 0
 
-    // Cached Car, Wheel & Sky VBOs
-    private val carBodyMeshCache = HashMap<String, Pair<Int, Int>>()
+    // Cached Car (Opaque + Glass Layer), Wheel, Shadows & FX VBOs
+    private data class CachedCarVbos(val bodyVbo: Int, val bodyVerts: Int, val glassVbo: Int, val glassVerts: Int)
+    private val carBodyMeshCache = HashMap<String, CachedCarVbos>()
     private val wheelMeshCache = HashMap<String, Pair<Int, Int>>()
     private var carGhostVboId = 0
-    private var carGhostVertexCount = 0
+    private var carGhostVerts = 0
     private var brakeLightVboId = 0
     private var brakeLightCount = 0
     private var tailIdleVboId = 0
@@ -200,8 +259,10 @@ class EmberGlRenderer(
     private var headlightVertexCount = 0
     private var wheelVboId = 0
     private var wheelVertexCount = 0
-    private var shadowVboId = 0
-    private var shadowVertexCount = 0
+    private var tyreShadowVboId = 0
+    private var tyreShadowVertexCount = 0
+    private var chassisShadowVboId = 0
+    private var chassisShadowVertexCount = 0
     private var flameVboId = 0
     private var flameVertexCount = 0
     private var skyQuadVboId = 0
@@ -213,13 +274,72 @@ class EmberGlRenderer(
     private var dynBarrierVertexCount = 0
     private var dynSlickVboId = 0
     private var dynSlickVertexCount = 0
+    private var cockpitDashVboId = 0
+    private var cockpitDashVertexCount = 0
+    private var cockpitWheelVboId = 0
+    private var cockpitWheelVertexCount = 0
+    private var cockpitWiperVboId = 0
+    private var cockpitWiperVertexCount = 0
+    private var waterDropMax = 42
+    private val rainDropX = FloatArray(42)
+    private val rainDropY = FloatArray(42)
+    private val rainDropSpeed = FloatArray(42)
+    private var rainDropsInit = false
 
-    // Reusable zero-GC matrices & buffers
+    // Zero-GC matrices
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
     private val vpMatrix = FloatArray(16)
     private val modelMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
+    private val shadowMatrix = FloatArray(16)
+    private val shadowMvp = FloatArray(16)
+    private val wheelMatrix = FloatArray(16)
+    private val wheelMvp = FloatArray(16)
+
+    // Smooth damped chase camera state + FX ring buffers
+    private var lastRenderDtSec = 1.0 / 60.0
+    private var camInitialized = false
+    private var camLastS = -1.0
+    private var camYawSmooth = 0.0
+    private var camSideSmooth = 0.0
+    private var camGradeSmooth = 0.0
+    private var camFovSurgeDeg = 0f
+    private var camSlidePullback = 0f
+    private var camBoostPullback = 0f
+    private var camFinishAnchorS = -1.0
+
+    // Pooled dynamic FX VBO (14 floats per vertex matching PbrMeshBuilder)
+    private var fxVboId = 0
+    private val fxBuilder = PbrMeshBuilder(initialFloats = 24000, negateZ = false)
+    private val fxDirectBuf: FloatBuffer = ByteBuffer.allocateDirect(24000 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    private val skidMax = 64
+    private val skidWx = FloatArray(skidMax * 2)
+    private val skidWy = FloatArray(skidMax * 2)
+    private val skidWz = FloatArray(skidMax * 2)
+    private val skidSin = FloatArray(skidMax)
+    private val skidCos = FloatArray(skidMax)
+    private val skidActive = BooleanArray(skidMax)
+    private var skidCursor = 0
+    private var lastSkidS = -99.0
+
+    private val sparkMax = 28
+    private val spkX = FloatArray(sparkMax)
+    private val spkY = FloatArray(sparkMax)
+    private val spkZ = FloatArray(sparkMax)
+    private val spkVx = FloatArray(sparkMax)
+    private val spkVy = FloatArray(sparkMax)
+    private val spkVz = FloatArray(sparkMax)
+    private val spkLife = FloatArray(sparkMax)
+    private var spkCursor = 0
+
+    private val smokeMax = 20
+    private val smkX = FloatArray(smokeMax)
+    private val smkY = FloatArray(smokeMax)
+    private val smkZ = FloatArray(smokeMax)
+    private val smkLife = FloatArray(smokeMax)
+    private var smkCursor = 0
+    private var smkTimer = 0f
 
     // Rolling frame pacing telemetry
     private val frameTimesMs = FloatArray(120)
@@ -236,7 +356,7 @@ class EmberGlRenderer(
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        GLES30.glClearColor(0.16f, 0.20f, 0.24f, 1.0f)
+        GLES30.glClearColor(0.14f, 0.17f, 0.21f, 1.0f)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -246,7 +366,7 @@ class EmberGlRenderer(
         skyProgram = buildProgram(SKY_VS, SKY_FS)
 
         if (worldProgram == 0 || texProgram == 0 || skyProgram == 0) {
-            onPerfSample(EmberPerfSnapshot(glError = "OpenGL ES 3 shader compile failed"))
+            onPerfSample(EmberPerfSnapshot(glError = "OpenGL ES 3 PBR shader compile failed"))
             return
         }
 
@@ -256,14 +376,34 @@ class EmberGlRenderer(
         wFogStartLoc = GLES30.glGetUniformLocation(worldProgram, "uFogStart")
         wFogEndLoc = GLES30.glGetUniformLocation(worldProgram, "uFogEnd")
         wLightDirLoc = GLES30.glGetUniformLocation(worldProgram, "uLightDir")
+        wSunColorLoc = GLES30.glGetUniformLocation(worldProgram, "uSunColor")
+        wSkyFillLoc = GLES30.glGetUniformLocation(worldProgram, "uSkyFill")
+        wEyePosLoc = GLES30.glGetUniformLocation(worldProgram, "uEyePos")
+        wTimeSecLoc = GLES30.glGetUniformLocation(worldProgram, "uTimeSec")
         wAlphaLoc = GLES30.glGetUniformLocation(worldProgram, "uAlpha")
         wTintLoc = GLES30.glGetUniformLocation(worldProgram, "uTint")
+        wWetRoadLoc = GLES30.glGetUniformLocation(worldProgram, "uWetRoad")
+        wIsNightLoc = GLES30.glGetUniformLocation(worldProgram, "uIsNight")
+        wStudioModeLoc = GLES30.glGetUniformLocation(worldProgram, "uStudioMode")
+        wCedarDappleLoc = GLES30.glGetUniformLocation(worldProgram, "uCedarDapple")
+        wAsphaltTexLoc = GLES30.glGetUniformLocation(worldProgram, "uAsphaltTex")
+        wAsphaltDetailTexLoc = GLES30.glGetUniformLocation(worldProgram, "uAsphaltDetailTex")
+        wAtlasTexLoc = GLES30.glGetUniformLocation(worldProgram, "uAtlasTex")
+        wLocalPosLoc = GLES30.glGetUniformLocation(worldProgram, "uLocalPos")
+            .let { if (it >= 0) it else GLES30.glGetUniformLocation(worldProgram, "uLocalPos[0]") }
+        wLocalColLoc = GLES30.glGetUniformLocation(worldProgram, "uLocalCol")
+            .let { if (it >= 0) it else GLES30.glGetUniformLocation(worldProgram, "uLocalCol[0]") }
+        wNumLocalLightsLoc = GLES30.glGetUniformLocation(worldProgram, "uNumLocalLights")
 
         tMvpLoc = GLES30.glGetUniformLocation(texProgram, "uMvp")
         tTexLoc = GLES30.glGetUniformLocation(texProgram, "uTex")
         tFogColorLoc = GLES30.glGetUniformLocation(texProgram, "uFogColor")
         tFogStartLoc = GLES30.glGetUniformLocation(texProgram, "uFogStart")
         tFogEndLoc = GLES30.glGetUniformLocation(texProgram, "uFogEnd")
+        tLightDirLoc = GLES30.glGetUniformLocation(texProgram, "uLightDir")
+        tSunColorLoc = GLES30.glGetUniformLocation(texProgram, "uSunColor")
+        tSkyFillLoc = GLES30.glGetUniformLocation(texProgram, "uSkyFill")
+        tCedarDappleLoc = GLES30.glGetUniformLocation(texProgram, "uCedarDapple")
         tAlphaLoc = GLES30.glGetUniformLocation(texProgram, "uAlpha")
 
         sTexLoc = GLES30.glGetUniformLocation(skyProgram, "uTex")
@@ -272,12 +412,29 @@ class EmberGlRenderer(
         sTopYLoc = GLES30.glGetUniformLocation(skyProgram, "uTopY")
         sBottomYLoc = GLES30.glGetUniformLocation(skyProgram, "uBottomY")
         sSkyTintLoc = GLES30.glGetUniformLocation(skyProgram, "uSkyTint")
+        sSunDirLoc = GLES30.glGetUniformLocation(skyProgram, "uSunDir")
+        sCamYawLoc = GLES30.glGetUniformLocation(skyProgram, "uCamYaw")
+        sStudioLoc = GLES30.glGetUniformLocation(skyProgram, "uStudio")
+        sNightLoc = GLES30.glGetUniformLocation(skyProgram, "uNight")
 
-        horizonTexId = loadHorizonTexture()
-        atlasTexId = buildPropAtlasTexture()
+        pbrTexSet?.release()
+        val opts = BitmapFactory.Options().apply { inScaled = false }
+        val hBmp = BitmapFactory.decodeResource(context.resources, R.drawable.ember_horizon, opts)
+        pbrTexSet = EmberPbrTextures.buildAll(hBmp)
+        hBmp?.recycle()
+
         carBodyMeshCache.clear()
         wheelMeshCache.clear()
         buildStaticCarAndSkyBuffers()
+
+        val fxIds = IntArray(1)
+        GLES30.glGenBuffers(1, fxIds, 0)
+        fxVboId = fxIds[0]
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, fxVboId)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, 24000 * 4, null, GLES30.GL_DYNAMIC_DRAW)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+
+        camInitialized = false
         uploadedTrackKey = ""
         uploadedTrackId = -1
     }
@@ -296,11 +453,13 @@ class EmberGlRenderer(
             frameTimesMs[frameTimeCursor] = ms
             frameTimeCursor = (frameTimeCursor + 1) % frameTimesMs.size
             frameTimeFilled = min(frameTimesMs.size, frameTimeFilled + 1)
-            if (ms > 33.5f) {
+            val intentionalLow = frameRef.get()?.let { it.lowDetail || it.reducedMotion || it.qualityTier == com.duelarena.core.EmberQualityTier.LOW } == true
+            if (!intentionalLow && ms > 33.5f) {
                 slowFrameStreak++
                 if (slowFrameStreak > 25) adaptiveLowDetail = true
             } else {
                 slowFrameStreak = max(0, slowFrameStreak - 1)
+                if (slowFrameStreak == 0) adaptiveLowDetail = false
             }
             if (nowNs - lastTelemetryEmitNs > 450_000_000L && frameTimeFilled > 10) {
                 lastTelemetryEmitNs = nowNs
@@ -308,17 +467,21 @@ class EmberGlRenderer(
             }
         }
         lastFrameNs = nowNs
+        lastRenderDtSec = dtRawSec.coerceIn(0.001, 0.05)
 
-        // Step physics cleanly inside GL thread sync hook so pose never stutters against vsync
         onBeforeFrameDraw?.invoke(dtRawSec)
 
         val frame = frameRef.get() ?: return
         if (worldProgram == 0) return
 
-        val desiredKey = "${frame.trackId}_${frame.track.name}_${frame.track.len}_${frame.track.a}_${frame.hazardsEnabled}_${frame.features.size}_${frame.reversed}_${frame.mirrored}"
+        val isNightVbo = frame.timeOfDay == EmberTimeOfDay.NIGHT && !frame.isStudioInspect
+        val isLowVbo = frame.reducedMotion || frame.lowDetail || frame.qualityTier == com.duelarena.core.EmberQualityTier.LOW || adaptiveLowDetail
+        val desiredKey = "${frame.trackId}_${frame.track.name}_${frame.track.len}_${frame.track.a}_${frame.hazardsEnabled}_${frame.features.size}_${frame.reversed}_${frame.mirrored}_${frame.classicHandling}_${isNightVbo}_${isLowVbo}"
         if (uploadedTrackKey != desiredKey) {
-            uploadTrackVbos(frame.track, frame.road, frame.features)
+            uploadTrackVbos(frame.track, frame.road, frame.features, isNight = isNightVbo, lowTier = isLowVbo)
             uploadedTrackKey = desiredKey
+            skidActive.fill(false)
+            lastSkidS = -99.0
         }
 
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
@@ -336,7 +499,6 @@ class EmberGlRenderer(
                 renderViewport(frame, player2, halfW, 0, viewportW - halfW, viewportH, forceHideFocusCar = false)
             } else {
                 val halfH = max(1, viewportH / 2)
-                // Top viewport = Player 1 (y from halfH..viewportH), Bottom viewport = Player 2 (y from 0..halfH)
                 renderViewport(frame, player1, 0, halfH, viewportW, viewportH - halfH, forceHideFocusCar = false)
                 GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
                 renderViewport(frame, player2, 0, 0, viewportW, halfH, forceHideFocusCar = false)
@@ -356,103 +518,321 @@ class EmberGlRenderer(
         vpW: Int,
         vpH: Int,
         forceHideFocusCar: Boolean,
+        isMirrorPass: Boolean = false,
     ) {
         GLES30.glViewport(vpX, vpY, vpW, vpH)
-        if (frame.isSplitScreen) GLES30.glScissor(vpX, vpY, vpW, vpH)
+        if (frame.isSplitScreen || isMirrorPass) GLES30.glScissor(vpX, vpY, vpW, vpH)
 
         val ratio = vpW.toFloat() / max(1, vpH).toFloat()
         val portrait = ratio < 1.02f
         val s = focusCar.s
         val track = frame.track
         val ref = EmberEngine.at(frame.road, s)
-        val low = frame.reducedMotion || frame.lowDetail || adaptiveLowDetail
+        val low = isMirrorPass || frame.reducedMotion || frame.lowDetail || frame.qualityTier == com.duelarena.core.EmberQualityTier.LOW || adaptiveLowDetail
+        val highTier = !low && frame.qualityTier == com.duelarena.core.EmberQualityTier.HIGH
+        val dt = lastRenderDtSec
+        val secInfo = EmberEngine.sectorAt(track, s)
 
-        val camMode = if (frame.farCamera && frame.cameraMode == EmberCameraMode.CLOSE) EmberCameraMode.FAR else frame.cameraMode
-        val deep = when {
-            frame.isPhotoMode -> (8.4f * frame.photoZoom).coerceIn(4.5f, 16f)
-            camMode == EmberCameraMode.FAR -> 11.2f
-            camMode == EmberCameraMode.HOOD -> 0.55f
-            camMode == EmberCameraMode.BUMPER -> -1.4f
-            portrait -> 8.95f
-            else -> 8.15f
-        }
-        val baseYaw = ref.a * 0.72 + EmberEngine.heading(track, s + 21.0) * 0.28 + focusCar.yaw * 0.1
-        val camYaw = if (frame.isPhotoMode) {
-            baseYaw + (frame.photoOrbitDeg * PI / 180.0)
+        val camMode = if (frame.isReplaySession && !isMirrorPass) {
+            when (frame.replayCamMode) {
+                com.duelarena.core.EmberReplayCamMode.COCKPIT -> EmberCameraMode.COCKPIT
+                else -> EmberCameraMode.CLOSE
+            }
+        } else if (frame.farCamera && frame.cameraMode == EmberCameraMode.CLOSE) {
+            EmberCameraMode.FAR
         } else {
-            baseYaw
+            frame.cameraMode
         }
-        val sa = sin(camYaw)
-        val ca = cos(camYaw)
-        val side = focusCar.x - (if (low) 0.0 else focusCar.slide * 0.04)
-
-        val carAnchorX = ref.x + cos(ref.a) * side
-        val carAnchorZ = ref.z - sin(ref.a) * side
-        val eyeEngineX = carAnchorX - sa * deep
-        val eyeEngineZ = carAnchorZ - ca * deep
-        val grade = (EmberEngine.height(track, s + 8.0) - EmberEngine.height(track, s - 12.0)) / 20.0
-        val camH = when {
-            frame.isPhotoMode -> 2.15
-            camMode == EmberCameraMode.FAR -> 3.35
-            camMode == EmberCameraMode.HOOD -> 1.48
-            camMode == EmberCameraMode.BUMPER -> 0.74
-            else -> 2.15
-        } * (if (portrait && camMode != EmberCameraMode.HOOD && camMode != EmberCameraMode.BUMPER) 1.32 else 1.0)
-        val eyeY = (ref.y + focusCar.jumpY + camH - grade * deep).toFloat()
-        val eyeX = eyeEngineX.toFloat()
-        val eyeZ = -eyeEngineZ.toFloat()
-
-        val centerOffsetX = if (frame.isMenuPreview && !portrait) -1.9f else 0f
-        val lookEngineX = if (frame.isPhotoMode) carAnchorX else eyeEngineX + sa * 28.0 + ca * centerOffsetX
-        val lookEngineZ = if (frame.isPhotoMode) carAnchorZ else eyeEngineZ + ca * 28.0 - sa * centerOffsetX
-        val lookHeight = when {
-            frame.isPhotoMode -> 0.95 + focusCar.jumpY
-            camMode == EmberCameraMode.FAR -> 1.65
-            camMode == EmberCameraMode.HOOD -> 1.15
-            camMode == EmberCameraMode.BUMPER -> 0.65
-            portrait -> 0.68
-            else -> 1.25
+        if (!camInitialized || abs(s - camLastS) > 35.0) {
+            camInitialized = true
+            camYawSmooth = ref.a * 0.72 + EmberEngine.heading(track, s + 22.0) * 0.28 + focusCar.yaw * 0.08
+            camSideSmooth = focusCar.x
+            camGradeSmooth = (EmberEngine.height(track, s + 8.0) - EmberEngine.height(track, s - 12.0)) / 20.0
+            camFovSurgeDeg = 0f
+            camSlidePullback = 0f
+            camBoostPullback = 0f
+            camFinishAnchorS = -1.0
         }
-        val lookY = (ref.y + lookHeight + (if (frame.isPhotoMode) 0.0 else grade * 22.0)).toFloat()
+        camLastS = s
 
-        val fovBoost = if (low || frame.isPhotoMode) 0f else (focusCar.v.toFloat() * 0.09f + focusCar.surge.toFloat() * 7.5f)
-        val baseFov = if (portrait) 56f else 48f
-        Matrix.perspectiveM(projMatrix, 0, (baseFov + fovBoost).coerceIn(44f, 68f), ratio, 0.35f, 380f)
-        Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, lookEngineX.toFloat(), lookY, (-lookEngineZ).toFloat(), 0f, 1f, 0f)
+        val driftExitLookBias = if (!low && abs(focusCar.slide) > 0.25) {
+            (EmberEngine.heading(track, s + 32.0) - ref.a) * 0.22 * focusCar.slide.coerceIn(0.0, 1.0)
+        } else 0.0
+        val rawYawTarget = ref.a * 0.72 + EmberEngine.heading(track, s + 22.0) * 0.28 + driftExitLookBias + focusCar.yaw * 0.08
+        val rawGradeTarget = (EmberEngine.height(track, s + 8.0) - EmberEngine.height(track, s - 12.0)) / 20.0
+        val dampYaw = 1.0 - kotlin.math.exp(-dt * 10.5)
+        val dampSide = 1.0 - kotlin.math.exp(-dt * 11.5)
+        val dampFov = (1.0 - kotlin.math.exp(-dt / 0.10)).toFloat()
+
+        camYawSmooth += (rawYawTarget - camYawSmooth) * dampYaw
+        camSideSmooth += (focusCar.x - camSideSmooth) * dampSide
+        camGradeSmooth += (rawGradeTarget - camGradeSmooth) * dampYaw
+
+        // At normal cruising speed keep FOV steady; add modest +3 deg boost surge only when boosting
+        val activeSurge = if (low || frame.effectsDisabled || frame.isPhotoMode || frame.isFinishReplay || !focusCar.boost) 0f else focusCar.surge.toFloat()
+        camFovSurgeDeg += (activeSurge - camFovSurgeDeg) * dampFov
+        camBoostPullback += (activeSurge * 0.35f - camBoostPullback) * dampFov
+        val targetSlidePull = if (low || frame.effectsDisabled || frame.isPhotoMode || frame.isFinishReplay) 0f else (focusCar.slide.toFloat().coerceIn(0f, 1f) * 0.55f)
+        camSlidePullback += (targetSlidePull - camSlidePullback) * dampFov
+
+        val chaseFraming = EmberCameraFraming.closeChase(
+            aspect = ratio,
+            widePreset = camMode == EmberCameraMode.FAR,
+            boostSurge = camFovSurgeDeg,
+            fovBiasDeg = frame.cameraFovBiasDeg,
+            heightBiasM = frame.cameraHeightBiasM,
+            distBiasM = frame.cameraDistBiasM,
+        )
+
+        val deep: Double
+        val camYaw: Double
+        val eyeX: Float
+        val eyeY: Float
+        val eyeZ: Float
+        val lookEngineX: Double
+        val lookEngineZ: Double
+        val lookY: Float
+        val grade = camGradeSmooth
+
+        val carAnchorX = ref.x + cos(ref.a) * focusCar.x
+        val carAnchorZ = ref.z - sin(ref.a) * focusCar.x
+        val isCockpit = !isMirrorPass && camMode == EmberCameraMode.COCKPIT && !frame.isMenuPreview && !frame.isPhotoMode && !frame.isFinishReplay
+
+        val vfovUsed: Float
+        var upVecX = 0f
+        var upVecY = 1f
+        var upVecZ = 0f
+
+        if (isMirrorPass) {
+            camYaw = ref.a + PI + focusCar.yaw * 0.25
+            val sa = sin(camYaw); val ca = cos(camYaw)
+            val mx = carAnchorX
+            val mz = carAnchorZ
+            eyeX = mx.toFloat()
+            eyeZ = -mz.toFloat()
+            eyeY = (ref.y + focusCar.jumpY + 1.24).toFloat()
+            lookEngineX = mx + sa * 36.0
+            lookEngineZ = mz + ca * 36.0
+            lookY = (ref.y + focusCar.jumpY + 1.05 - grade * 24.0).toFloat()
+            vfovUsed = 28f
+        } else if (frame.isPhotoMode) {
+            val orbitRad = camYawSmooth + (frame.photoOrbitDeg * PI / 180.0)
+            camYaw = orbitRad
+            val sa = sin(orbitRad); val ca = cos(orbitRad)
+            val radius = (5.4f / frame.photoZoom.coerceIn(0.55f, 2.2f)).coerceIn(2.4f, 11.5f).toDouble()
+            eyeX = (carAnchorX - sa * radius).toFloat()
+            eyeZ = -(carAnchorZ - ca * radius).toFloat()
+            eyeY = (ref.y + focusCar.jumpY + 1.35 + frame.photoHeightOffsetM.coerceIn(-0.6f, 4.0f)).toFloat()
+            lookEngineX = carAnchorX
+            lookEngineZ = carAnchorZ
+            lookY = (ref.y + focusCar.jumpY + 0.68).toFloat()
+            vfovUsed = frame.photoFovDeg.coerceIn(22f, 75f)
+            if (abs(frame.photoTiltDeg) > 0.2f) {
+                val fx = (lookEngineX - eyeX).toFloat()
+                val fy = (lookY - eyeY)
+                val fz = (-lookEngineZ - eyeZ).toFloat()
+                val fLen = max(1e-3f, kotlin.math.sqrt(fx * fx + fy * fy + fz * fz))
+                val rx = -(fz / fLen); val rz = (fx / fLen)
+                val rLen = max(1e-3f, kotlin.math.sqrt(rx * rx + rz * rz))
+                val tiltRad = frame.photoTiltDeg * (PI / 180.0).toFloat()
+                upVecX = (rx / rLen) * sin(tiltRad)
+                upVecY = cos(tiltRad)
+                upVecZ = (rz / rLen) * sin(tiltRad)
+            }
+        } else if (frame.isFinishReplay) {
+            if (camFinishAnchorS < 0.0) camFinishAnchorS = min(frame.totalDistance.toDouble() - 10.0, s + 24.0)
+            val camTrackNode = EmberEngine.at(frame.road, camFinishAnchorS)
+            val sideOffset = 7.4
+            eyeX = (camTrackNode.x + cos(camTrackNode.a) * sideOffset).toFloat()
+            eyeZ = -(camTrackNode.z - sin(camTrackNode.a) * sideOffset).toFloat()
+            eyeY = (camTrackNode.y + 2.15).toFloat()
+            lookEngineX = carAnchorX
+            lookEngineZ = carAnchorZ
+            lookY = (ref.y + focusCar.jumpY + 0.72).toFloat()
+            camYaw = atan2(lookEngineX - eyeX, -eyeZ - lookEngineZ)
+            vfovUsed = if (portrait) 52f else 40f
+        } else if (frame.isReplaySession && frame.replayCamMode == com.duelarena.core.EmberReplayCamMode.WHEEL) {
+            camYaw = ref.a + focusCar.yaw
+            val sa = sin(camYaw); val ca = cos(camYaw)
+            val wheelAnchorX = ref.x + cos(ref.a) * (focusCar.x - 1.38) - sa * 1.95
+            val wheelAnchorZ = ref.z - sin(ref.a) * (focusCar.x - 1.38) - ca * 1.95
+            eyeX = wheelAnchorX.toFloat()
+            eyeZ = -wheelAnchorZ.toFloat()
+            eyeY = (ref.y + focusCar.jumpY + 0.56).toFloat()
+            lookEngineX = carAnchorX + sa * 5.0
+            lookEngineZ = carAnchorZ + ca * 5.0
+            lookY = (ref.y + focusCar.jumpY + 0.52).toFloat()
+            vfovUsed = 54f
+        } else if (frame.isReplaySession && (frame.replayCamMode == com.duelarena.core.EmberReplayCamMode.TRACKSIDE || frame.replayCamMode == com.duelarena.core.EmberReplayCamMode.BROADCAST)) {
+            val isBroad = frame.replayCamMode == com.duelarena.core.EmberReplayCamMode.BROADCAST
+            val shotSpan = if (isBroad) 72.0 else 88.0
+            val blockIdx = floor(s / shotSpan).toInt()
+            val anchorS = (blockIdx * shotSpan + if (isBroad) 46.0 else 56.0).coerceIn(12.0, max(20.0, frame.totalDistance.toDouble() - 12.0))
+            val camNode = EmberEngine.at(frame.road, anchorS)
+            val camVariant = blockIdx and 3
+            val sideOffset = if (isBroad && camVariant == 2) -5.4 else if (blockIdx % 2 == 0) 6.6 else -6.4
+            val camElev = when {
+                isBroad && camVariant == 1 -> 4.8
+                isBroad && camVariant == 3 -> 1.15
+                else -> 2.9
+            }
+            eyeX = (camNode.x + cos(camNode.a) * sideOffset).toFloat()
+            eyeZ = -(camNode.z - sin(camNode.a) * sideOffset).toFloat()
+            eyeY = (camNode.y + camElev).toFloat()
+            lookEngineX = carAnchorX
+            lookEngineZ = carAnchorZ
+            lookY = (ref.y + focusCar.jumpY + 0.72).toFloat()
+            camYaw = atan2(lookEngineX - eyeX, -eyeZ - lookEngineZ)
+            vfovUsed = if (isBroad && camVariant == 3) 48f else 38f
+        } else if (isCockpit) {
+            camYaw = camYawSmooth + (if (frame.lookBack) PI else (frame.lookYawOffsetDeg * PI / 180.0))
+            val sa = sin(camYaw); val ca = cos(camYaw)
+            val driverLat = focusCar.x - 0.30
+            val eyeEngineX = ref.x + cos(ref.a) * driverLat - sa * 0.14
+            val eyeEngineZ = ref.z - sin(ref.a) * driverLat - ca * 0.14
+            eyeX = eyeEngineX.toFloat()
+            eyeZ = -eyeEngineZ.toFloat()
+            eyeY = (ref.y + focusCar.jumpY + 1.07).toFloat()
+            lookEngineX = eyeEngineX + sa * 28.0
+            lookEngineZ = eyeEngineZ + ca * 28.0
+            lookY = (ref.y + focusCar.jumpY + 0.96 + (if (frame.lookBack) -grade else grade) * 22.0).toFloat()
+            vfovUsed = if (portrait) 56f else 46f
+        } else {
+            // Calibrated Close Chase (28-32% width, rear tyre ~78% Y, horizon ~40% Y on 16:9), Look-Back, Hood & Bumper
+            val baseDeep = when (camMode) {
+                EmberCameraMode.HOOD -> 0.55
+                EmberCameraMode.BUMPER -> -1.4
+                else -> chaseFraming.distanceBehindM.toDouble()
+            }
+            deep = baseDeep + camSlidePullback + camBoostPullback
+            val sweepYaw = if (!frame.reducedMotion && frame.introSweepFrac > 0.001f) {
+                sin(frame.introSweepFrac * PI).toFloat() * 0.42
+            } else 0.0
+            val lookYawExtra = if (frame.lookBack) PI else (frame.lookYawOffsetDeg * PI / 180.0)
+            camYaw = camYawSmooth + sweepYaw + lookYawExtra
+            val sa = sin(camYaw); val ca = cos(camYaw)
+            val smoothAnchorX = ref.x + cos(ref.a) * (camSideSmooth - (if (low) 0.0 else focusCar.slide * 0.025))
+            val smoothAnchorZ = ref.z - sin(ref.a) * (camSideSmooth - (if (low) 0.0 else focusCar.slide * 0.025))
+            val eyeEngineX = smoothAnchorX - sa * deep
+            val eyeEngineZ = smoothAnchorZ - ca * deep
+            val camH = when (camMode) {
+                EmberCameraMode.HOOD -> 1.48
+                EmberCameraMode.BUMPER -> 0.74
+                else -> chaseFraming.heightAboveRoadM.toDouble()
+            }
+            eyeY = (ref.y + focusCar.jumpY + camH - (if (frame.lookBack) -grade else grade) * deep).toFloat()
+            eyeX = eyeEngineX.toFloat()
+            eyeZ = -eyeEngineZ.toFloat()
+
+            val lookDist = 28.0
+            val centerOffsetX = if (frame.isMenuPreview && !portrait) -1.8f else 0f
+            lookEngineX = eyeEngineX + sa * lookDist + ca * centerOffsetX
+            lookEngineZ = eyeEngineZ + ca * lookDist - sa * centerOffsetX
+            lookY = when (camMode) {
+                EmberCameraMode.HOOD -> (ref.y + 1.12 + grade * lookDist).toFloat()
+                EmberCameraMode.BUMPER -> (ref.y + 0.65 + grade * lookDist).toFloat()
+                else -> {
+                    val pitchTan = kotlin.math.tan(chaseFraming.pitchDownDeg * PI / 180.0)
+                    (eyeY + ((if (frame.lookBack) -grade else grade) * (deep + lookDist)) - lookDist * pitchTan).toFloat()
+                }
+            }
+            vfovUsed = chaseFraming.verticalFovDeg
+        }
+
+        // Extended far clip (680m) keeps distant 3D ridges, Lake Asahi opposite shore & snow volcanic summit cleanly visible!
+        Matrix.perspectiveM(projMatrix, 0, vfovUsed, ratio, 0.42f, 680f)
+        if (isMirrorPass) {
+            // Horizontal mirror flip so right mirror side maps cleanly like a physical automotive mirror
+            Matrix.scaleM(projMatrix, 0, -1f, 1f, 1f)
+        }
+        Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, lookEngineX.toFloat(), lookY, (-lookEngineZ).toFloat(), upVecX, upVecY, upVecZ)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
-        val isStormRain = frame.sabotageRainActive || frame.weather == EmberWeather.RAIN || (frame.weather == EmberWeather.DYNAMIC && ((s / 550.0).toInt() % 2 == 1))
-        val isFog = frame.weather == EmberWeather.FOG || isStormRain
-        val skyTintR: Float
-        val skyTintG: Float
-        val skyTintB: Float
-        val fogR: Float
-        val fogG: Float
-        val fogB: Float
-        var worldR = 1f
-        var worldG = 1f
-        var worldB = 1f
+        val isStormRain = !frame.isStudioInspect && (frame.sabotageRainActive || frame.weather == EmberWeather.RAIN || (frame.weather == EmberWeather.DYNAMIC && ((s / 550.0).toInt() % 2 == 1)))
+        val isSummitBlueHour = !frame.isStudioInspect && track.id == 2 && frame.timeOfDay == EmberTimeOfDay.SUNSET
+        val isFog = !frame.isStudioInspect && (frame.weather == EmberWeather.FOG || isStormRain || (track.id == 2 && secInfo.lakeDir != 0))
+        val isNightScene = !frame.isStudioInspect && frame.timeOfDay == EmberTimeOfDay.NIGHT
+        val photoExposureScale = if (frame.isPhotoMode && abs(frame.photoExposureEv) > 0.01f) {
+            Math.pow(2.0, frame.photoExposureEv.toDouble().coerceIn(-0.8, 0.9)).toFloat()
+        } else 1.0f
+        val lightningFlashBoost = if (isStormRain && !frame.reducedFlashes && !frame.reducedMotion && !frame.isStudioInspect) {
+            val cyc = frame.timeSec % 11.3
+            if (cyc in 0.0..0.14) 0.45f else 0f
+        } else 0f
 
-        when (frame.timeOfDay) {
-            EmberTimeOfDay.NIGHT -> {
-                skyTintR = 0.22f; skyTintG = 0.28f; skyTintB = 0.46f
-                fogR = 0.07f; fogG = 0.10f; fogB = 0.18f
-                worldR = 0.45f; worldG = 0.49f; worldB = 0.62f
+        // Calibrated Sun Direction from Camera Right (warm low afternoon sun at +Right/+Ahead casting left/rear-left shadows)
+        val sunX: Float
+        val sunY: Float
+        val sunZ: Float
+        val sunR: Float; val sunG: Float; val sunB: Float
+        val fillR: Float; val fillG: Float; val fillB: Float
+        val fogR: Float; val fogG: Float; val fogB: Float
+        val skyTintR: Float; val skyTintG: Float; val skyTintB: Float
+        var worldR = 1f; var worldG = 1f; var worldB = 1f
+
+        when {
+            frame.isStudioInspect -> {
+                // Calibrated Neutral White Studio Lighting (for inspecting curved ruby reflections during slow orbit)
+                sunX = 0.45f; sunY = 0.78f; sunZ = 0.42f
+                sunR = 2.45f; sunG = 2.45f; sunB = 2.45f
+                fillR = 0.75f; fillG = 0.77f; fillB = 0.80f
+                fogR = 0.28f; fogG = 0.30f; fogB = 0.34f
+                skyTintR = 0.85f; skyTintG = 0.85f; skyTintB = 0.85f
             }
-            EmberTimeOfDay.DUSK -> {
-                skyTintR = 0.66f; skyTintG = 0.56f; skyTintB = 0.72f
-                fogR = 0.50f; fogG = 0.39f; fogB = 0.52f
-                worldR = 0.78f; worldG = 0.74f; worldB = 0.84f
+            isNightScene -> {
+                sunX = 0.55f; sunY = 0.38f; sunZ = 0.65f
+                sunR = 0.22f; sunG = 0.27f; sunB = 0.42f
+                fillR = 0.09f; fillG = 0.13f; fillB = 0.22f
+                fogR = 0.08f; fogG = 0.11f; fogB = 0.19f
+                skyTintR = 0.22f; skyTintG = 0.28f; skyTintB = 0.46f
+            }
+            frame.timeOfDay == EmberTimeOfDay.DUSK || isSummitBlueHour -> {
+                sunX = 0.74f; sunY = 0.28f; sunZ = 0.60f
+                sunR = if (isSummitBlueHour) 1.55f else 1.85f
+                sunG = if (isSummitBlueHour) 1.48f else 1.55f
+                sunB = if (isSummitBlueHour) 1.75f else 1.38f
+                fillR = 0.34f; fillG = 0.48f; fillB = 0.78f
+                fogR = if (isSummitBlueHour) 0.30f else 0.44f
+                fogG = if (isSummitBlueHour) 0.39f else 0.42f
+                fogB = if (isSummitBlueHour) 0.58f else 0.54f
+                skyTintR = if (isSummitBlueHour) 0.55f else 0.72f
+                skyTintG = if (isSummitBlueHour) 0.62f else 0.66f
+                skyTintB = if (isSummitBlueHour) 0.86f else 0.78f
+            }
+            secInfo.inTunnel -> {
+                sunX = 0.25f; sunY = 0.90f; sunZ = 0.35f
+                sunR = 0.55f; sunG = 0.52f; sunB = 0.48f
+                fillR = 0.16f; fillG = 0.16f; fillB = 0.18f
+                fogR = 0.16f; fogG = 0.15f; fogB = 0.14f
+                skyTintR = 0.40f; skyTintG = 0.40f; skyTintB = 0.45f
             }
             else -> {
-                skyTintR = if (isStormRain) 0.70f else 1.0f
-                skyTintG = if (isStormRain) 0.74f else 1.0f
-                skyTintB = if (isStormRain) 0.82f else 1.0f
-                fogR = if (isStormRain) 0.55f else 0.953f
-                fogG = if (isStormRain) 0.61f else 0.780f
-                fogB = if (isStormRain) 0.68f else 0.608f
+                // Warm low sun from camera right + soft blue sky shadow fill (high sunlit contrast, grounded dark tarmac)
+                sunX = 0.78f; sunY = 0.36f; sunZ = 0.44f
+                sunR = if (isStormRain) 1.55f else 3.45f
+                sunG = if (isStormRain) 1.60f else 2.85f
+                sunB = if (isStormRain) 1.75f else 2.10f
+                fillR = if (isStormRain) 0.24f else 0.19f
+                fillG = if (isStormRain) 0.29f else 0.29f
+                fillB = if (isStormRain) 0.38f else 0.48f
+                fogR = if (isStormRain) 0.50f else 0.66f
+                fogG = if (isStormRain) 0.56f else 0.72f
+                fogB = if (isStormRain) 0.64f else 0.80f
+                skyTintR = if (isStormRain) 0.72f else 1.0f
+                skyTintG = if (isStormRain) 0.76f else 1.0f
+                skyTintB = if (isStormRain) 0.84f else 1.0f
             }
         }
+        val sunLen = kotlin.math.sqrt(sunX * sunX + sunY * sunY + sunZ * sunZ)
+        val nSunX = sunX / sunLen; val nSunY = sunY / sunLen; val nSunZ = sunZ / sunLen
+        val flashMult = 1.0f + lightningFlashBoost
+        val effSunR = sunR * photoExposureScale * flashMult
+        val effSunG = sunG * photoExposureScale * flashMult
+        val effSunB = sunB * photoExposureScale * flashMult
+        val effFillR = fillR * photoExposureScale * (1.0f + lightningFlashBoost * 0.6f)
+        val effFillG = fillG * photoExposureScale * (1.0f + lightningFlashBoost * 0.6f)
+        val effFillB = fillB * photoExposureScale * (1.0f + lightningFlashBoost * 0.6f)
+
         when (frame.colorBlindMode) {
             EmberColorBlindMode.DEUTERANOPIA -> { worldR *= 1.04f; worldG *= 0.95f; worldB *= 1.08f }
             EmberColorBlindMode.PROTANOPIA -> { worldR *= 0.94f; worldG *= 1.04f; worldB *= 1.10f }
@@ -460,109 +840,378 @@ class EmberGlRenderer(
             EmberColorBlindMode.OFF -> Unit
         }
 
-        // 1. Sky Panorama Backdrop (depth writes off)
-        drawSkyBackdrop(grade.toFloat(), camYaw.toFloat(), portrait, frame.isMenuPreview, skyTintR, skyTintG, skyTintB)
+        // 1. Procedural Sky, Clouds & Far Horizon Rim
+        drawSkyBackdrop(
+            grade = grade.toFloat(),
+            camYaw = camYaw.toFloat(),
+            portrait = portrait,
+            menu = frame.isMenuPreview,
+            tintR = skyTintR, tintG = skyTintG, tintB = skyTintB,
+            sunX = nSunX, sunY = nSunY, sunZ = nSunZ,
+            isStudio = frame.isStudioInspect,
+            isNight = isNightScene,
+        )
 
-        // 2. Road Ribbon, Cliff / Lake Banks & Steel Guardrails (cached static VBO slice)
         val fogEnd = when {
-            isFog -> 145f
-            low -> 210f
-            else -> 265f
+            frame.isStudioInspect -> 340f
+            secInfo.inTunnel -> 145f
+            isFog -> 210f
+            low -> 410f
+            highTier -> 600f
+            else -> 540f
         }
-        val fogStart = if (isFog) 28f else 64f
-
-        GLES30.glUseProgram(worldProgram)
-        Matrix.setIdentityM(modelMatrix, 0)
-        GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, vpMatrix, 0)
-        GLES30.glUniformMatrix4fv(wModelLoc, 1, false, modelMatrix, 0)
-        GLES30.glUniform3f(wFogColorLoc, fogR, fogG, fogB)
-        GLES30.glUniform1f(wFogStartLoc, fogStart)
-        GLES30.glUniform1f(wFogEndLoc, fogEnd)
-        GLES30.glUniform3f(wLightDirLoc, -0.45f, 0.62f, 0.64f)
-        GLES30.glUniform1f(wAlphaLoc, 1.0f)
-        GLES30.glUniform4f(wTintLoc, worldR, worldG, worldB, 1f)
-
-        val minSeg = (floor(s).toInt() - 16 + trackNodeOffset).coerceIn(0, trackNodeCount - 2)
-        val maxSeg = (floor(s).toInt() + (if (low) 210 else 305) + trackNodeOffset).coerceIn(minSeg + 1, trackNodeCount - 2)
-
-        if (roadVboId != 0 && minSeg < maxSeg) {
-            val firstVertex = roadStartByNode[minSeg]
-            val lastVertex = roadStartByNode[maxSeg] + roadCountByNode[maxSeg]
-            val count = lastVertex - firstVertex
-            if (count > 0) {
-                bindWorldBuffer(roadVboId)
-                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, firstVertex, count)
-            }
+        val fogStart = if (isFog || secInfo.inTunnel) 55f else 165f
+        val wetShaderStrength = when {
+            frame.isStudioInspect -> 0f
+            !isStormRain -> 0f
+            low -> if (isNightScene) 0.30f else 0f
+            highTier -> 1.0f
+            else -> 0.78f
         }
+        val visAtten = when {
+            secInfo.inTunnel -> 0.85f
+            isFog && isStormRain -> 0.76f
+            isFog -> 0.82f
+            else -> 1.0f
+        }
+        val cedarDappleVal = if (!frame.isStudioInspect && !isNightScene && (track.id == EmberEngine.BREAKWATER_TRACK_ID || track.id == 1 || (track.id == 0 && s < 320.0))) {
+            if (isStormRain) 0.25f else 1.0f
+        } else 0.0f
 
-        // 3. Textured Course Trees, Sponsor Banners, Corner Chevrons & Overhead Gantries
-        if (propVboId != 0 && atlasTexId != 0 && minSeg < maxSeg) {
-            val firstProp = propStartByNode[minSeg]
-            val lastProp = propStartByNode[maxSeg] + propCountByNode[maxSeg]
-            val count = lastProp - firstProp
-            if (count > 0) {
-                GLES30.glUseProgram(texProgram)
-                GLES30.glUniformMatrix4fv(tMvpLoc, 1, false, vpMatrix, 0)
-                GLES30.glUniform3f(tFogColorLoc, fogR, fogG, fogB)
-                GLES30.glUniform1f(tFogStartLoc, fogStart)
-                GLES30.glUniform1f(tFogEndLoc, fogEnd)
-                GLES30.glUniform1f(tAlphaLoc, 1.0f)
+        if (cachedLightsTrackId != track.id || cachedLightsMirrored != track.mirrored) {
+            cachedTrackLights = EmberEngine.localLightsForTrack(track)
+            cachedLightsTrackId = track.id
+            cachedLightsMirrored = track.mirrored
+        }
+        val roadLightCount = if ((isNightScene || secInfo.inTunnel) && !frame.isStudioInspect) {
+            populateSceneLights(frame, cachedTrackLights, s, low, highTier, isStormRain, visAtten, forRoadPass = true)
+        } else 0
+
+        val lapLen = max(1, frame.trackLen)
+        val curLap = if (frame.classicHandling || s < 0.0) 0 else floor(s / lapLen).toInt()
+        val remS = if (frame.classicHandling) s else (s - curLap * lapLen)
+        val lookAheadSpan = if (low) 280 else 440
+
+        val tex = pbrTexSet
+        fun bindPbrWorldProgram(wetVal: Float, numLights: Int, useCarLights: Boolean) {
+            GLES30.glUseProgram(worldProgram)
+            GLES30.glUniform3f(wFogColorLoc, fogR, fogG, fogB)
+            GLES30.glUniform1f(wFogStartLoc, fogStart)
+            GLES30.glUniform1f(wFogEndLoc, fogEnd)
+            GLES30.glUniform3f(wLightDirLoc, nSunX, nSunY, nSunZ)
+            GLES30.glUniform3f(wSunColorLoc, effSunR, effSunG, effSunB)
+            GLES30.glUniform3f(wSkyFillLoc, effFillR, effFillG, effFillB)
+            GLES30.glUniform3f(wEyePosLoc, eyeX, eyeY, eyeZ)
+            GLES30.glUniform1f(wTimeSecLoc, (frame.timeSec % 600.0).toFloat())
+            GLES30.glUniform1f(wAlphaLoc, 1.0f)
+            GLES30.glUniform4f(wTintLoc, worldR, worldG, worldB, 1f)
+            GLES30.glUniform1f(wWetRoadLoc, wetVal)
+            GLES30.glUniform1f(wIsNightLoc, if (isNightScene) 1.0f else 0.0f)
+            GLES30.glUniform1f(wStudioModeLoc, if (frame.isStudioInspect) 1.0f else 0.0f)
+            GLES30.glUniform1f(wCedarDappleLoc, cedarDappleVal)
+            if (tex != null) {
                 GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, atlasTexId)
-                GLES30.glUniform1i(tTexLoc, 0)
-                bindTexBuffer(propVboId)
-                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, firstProp, count)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.asphaltAlbedoTexId)
+                GLES30.glUniform1i(wAsphaltTexLoc, 0)
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.asphaltDetailTexId)
+                GLES30.glUniform1i(wAsphaltDetailTexLoc, 1)
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.foliageStoneAtlasTexId)
+                GLES30.glUniform1i(wAtlasTexLoc, 2)
+            }
+            GLES30.glUniform1i(wNumLocalLightsLoc, numLights)
+            if (numLights > 0) {
+                val lp = if (useCarLights) carLightPosArr else localLightPosArr
+                val lc = if (useCarLights) carLightColArr else localLightColArr
+                if (wLocalPosLoc >= 0) GLES30.glUniform4fv(wLocalPosLoc, 4, lp, 0)
+                if (wLocalColLoc >= 0) GLES30.glUniform4fv(wLocalColLoc, 4, lc, 0)
             }
         }
 
-        // 4. Dynamic Sabotage Obstacles + Cars & Night Headlight Cones & Non-Colliding Personal Ghost
-        val hideFocusMesh = forceHideFocusCar || camMode == EmberCameraMode.HOOD || camMode == EmberCameraMode.BUMPER
-        val lightsNeeded = frame.timeOfDay != EmberTimeOfDay.SUNSET || (track.hasTunnels && ((s.toInt() / 140) % 7 == 3))
-        GLES30.glUseProgram(worldProgram)
-        for (dyn in frame.dynamicFeatures) {
-            if (dyn.s - s in -6.0..240.0) {
-                drawDynamicFeature3D(dyn, frame.road)
+        fun drawTrackLapSlice(nodeStart: Int, nodeEnd: Int, lapIndex: Int) {
+            if (nodeStart >= nodeEnd || frame.isStudioInspect) return
+            Matrix.setIdentityM(modelMatrix, 0)
+            if (lapIndex != 0 && !frame.classicHandling) {
+                Matrix.translateM(modelMatrix, 0, (lapIndex * frame.lapSpanX).toFloat(), 0f, -(lapIndex * frame.lapSpanZ).toFloat())
+            }
+            Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+
+            if (roadVboId != 0) {
+                val firstV = roadStartByNode[nodeStart]
+                val count = (roadStartByNode[nodeEnd] + roadCountByNode[nodeEnd]) - firstV
+                if (count > 0) {
+                    bindPbrWorldProgram(wetShaderStrength, roadLightCount, useCarLights = false)
+                    GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, mvpMatrix, 0)
+                    GLES30.glUniformMatrix4fv(wModelLoc, 1, false, modelMatrix, 0)
+                    bindWorldBuffer(roadVboId)
+                    GLES30.glDrawArrays(GLES30.GL_TRIANGLES, firstV, count)
+                }
+            }
+            if (propVboId != 0 && tex != null) {
+                val firstP = propStartByNode[nodeStart]
+                val count = (propStartByNode[nodeEnd] + propCountByNode[nodeEnd]) - firstP
+                if (count > 0) {
+                    GLES30.glDisableVertexAttribArray(2)
+                    GLES30.glDisableVertexAttribArray(3)
+                    GLES30.glUseProgram(texProgram)
+                    GLES30.glUniformMatrix4fv(tMvpLoc, 1, false, mvpMatrix, 0)
+                    GLES30.glUniform3f(tFogColorLoc, fogR, fogG, fogB)
+                    GLES30.glUniform1f(tFogStartLoc, fogStart)
+                    GLES30.glUniform1f(tFogEndLoc, fogEnd)
+                    GLES30.glUniform3f(tLightDirLoc, nSunX, nSunY, nSunZ)
+                    GLES30.glUniform3f(tSunColorLoc, effSunR, effSunG, effSunB)
+                    GLES30.glUniform3f(tSkyFillLoc, effFillR, effFillG, effFillB)
+                    GLES30.glUniform1f(tCedarDappleLoc, cedarDappleVal)
+                    GLES30.glUniform1f(tAlphaLoc, 1.0f)
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.foliageStoneAtlasTexId)
+                    GLES30.glUniform1i(tTexLoc, 0)
+                    bindTexBuffer(propVboId)
+                    GLES30.glDrawArrays(GLES30.GL_TRIANGLES, firstP, count)
+                }
             }
         }
-        for (car in frame.cars) {
-            if (car.index == focusCar.index && hideFocusMesh && !frame.isPhotoMode) continue
-            if (car.s - s in -6.0..260.0) {
-                val carAlpha = if (car.eliminated) 0.45f else 1.0f
-                drawCar3D(car, track, frame.road, low, frame.timeSec, alpha = carAlpha, headlightsOn = lightsNeeded)
+
+        val maxNodeAvail = roadStartByNode.size - 2
+        if (maxNodeAvail > 2) {
+            val minSeg = (floor(remS).toInt() - 24 + trackNodeOffset).coerceIn(0, maxNodeAvail)
+            val maxSeg = (floor(remS).toInt() + lookAheadSpan + trackNodeOffset).coerceIn(minSeg + 1, maxNodeAvail)
+            drawTrackLapSlice(minSeg, maxSeg, curLap)
+            if (!frame.classicHandling && remS + lookAheadSpan > lapLen && (curLap + 1 < frame.laps || frame.isMenuPreview)) {
+                val overflowEnd = (floor(remS + lookAheadSpan - lapLen).toInt() + trackNodeOffset).coerceIn(trackNodeOffset + 1, maxNodeAvail)
+                drawTrackLapSlice(trackNodeOffset, overflowEnd, curLap + 1)
             }
         }
-        val ghost = frame.ghostCar
-        if (ghost != null && ghost.s - s in -6.0..260.0) {
+
+        // Studio pedestal floor under vehicle when inspecting under neutral white lighting
+        if (frame.isStudioInspect && chassisShadowVboId != 0) {
+            bindPbrWorldProgram(0f, 0, useCarLights = false)
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, carAnchorX.toFloat(), ref.y.toFloat(), -carAnchorZ.toFloat())
+            Matrix.scaleM(modelMatrix, 0, 2.2f, 1f, 2.2f)
+            Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+            GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, mvpMatrix, 0)
+            GLES30.glUniformMatrix4fv(wModelLoc, 1, false, modelMatrix, 0)
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
             GLES30.glDepthMask(false)
-            drawCar3D(ghost, track, frame.road, low = true, timeSec = frame.timeSec, alpha = 0.42f, headlightsOn = false)
+            bindWorldBuffer(chassisShadowVboId)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, chassisShadowVertexCount)
             GLES30.glDepthMask(true)
             GLES30.glDisable(GLES30.GL_BLEND)
         }
+
+        // Dynamic Obstacles, Skidmarks, Real Water-Only Spray & Vehicles
+        val hideFocusMesh = forceHideFocusCar || camMode == EmberCameraMode.HOOD || camMode == EmberCameraMode.BUMPER || isCockpit || (frame.isReplaySession && frame.replayCamMode == com.duelarena.core.EmberReplayCamMode.WHEEL)
+        val lightsNeeded = !frame.isStudioInspect && (isNightScene || frame.timeOfDay == EmberTimeOfDay.DUSK || isSummitBlueHour)
+        bindPbrWorldProgram(0f, roadLightCount, useCarLights = false)
+
+        if (!frame.isStudioInspect) {
+            for (dyn in frame.dynamicFeatures) {
+                if (dyn.s - s in -6.0..240.0) drawDynamicFeature3D(dyn, frame.road)
+            }
+            drawDynamicSpeedFx(frame, focusCar, low, highTier, dt, isCockpit, isStormRain, isNightScene, isFog, visAtten)
+        }
+
+        for (car in frame.cars) {
+            val skipSelfMesh = car.index == focusCar.index && hideFocusMesh && !frame.isPhotoMode && !frame.isFinishReplay && !(frame.isReplaySession && frame.replayCamMode == com.duelarena.core.EmberReplayCamMode.WHEEL)
+            if (skipSelfMesh) continue
+            if (frame.isStudioInspect && car.index != focusCar.index) continue
+            if (car.s - s in -18.0..280.0) {
+                val carAlpha = if (car.eliminated) 0.45f else 1.0f
+                val carLights = !frame.isStudioInspect && (lightsNeeded || EmberEngine.sectorAt(track, car.s).inTunnel)
+                drawCar3D(
+                    car, track, frame, low, highTier, frame.timeSec,
+                    alpha = carAlpha, headlightsOn = carLights,
+                    isNightScene = isNightScene, isStormRain = isStormRain,
+                    visAtten = visAtten, sunX = nSunX, sunY = nSunY, sunZ = nSunZ,
+                )
+            }
+        }
+
+        // Traffic Vehicles (Endurance & Free Drive traffic density setting)
+        if (!frame.isStudioInspect) {
+            for (tc in frame.trafficCars) {
+                val tcLights = lightsNeeded || EmberEngine.sectorAt(track, tc.s).inTunnel
+                val ds = tc.s - s
+                if (ds in -16.0..250.0 || (abs(tc.s - s) > frame.trackLen - 250.0)) {
+                    drawCar3D(
+                        tc, track, frame, low = low, highTier = highTier, timeSec = frame.timeSec,
+                        alpha = 1.0f, headlightsOn = tcLights,
+                        isNightScene = isNightScene, isStormRain = isStormRain,
+                        visAtten = visAtten, sunX = nSunX, sunY = nSunY, sunZ = nSunZ,
+                    )
+                }
+            }
+            // Active Police Roadblock Units & Barricade Beam
+            val rb = frame.roadblock
+            if (rb != null && (rb.s - s) in -10.0..260.0) {
+                for ((idx, bx) in listOf(rb.leftUnitX, rb.rightUnitX).withIndex()) {
+                    val copPose = EmberRenderCarPose(
+                        index = 90 + idx,
+                        specId = "defender_v8",
+                        s = rb.s,
+                        x = bx,
+                        v = 0.0,
+                        yaw = if (idx == 0) 0.62 else -0.62,
+                        roll = 0.0,
+                        steer = 0.0,
+                        brake = true,
+                        boost = false,
+                        surge = 0.0,
+                        slide = 0.0,
+                        wheelAngleRad = 0f,
+                        isPolice = true,
+                    )
+                    drawCar3D(
+                        copPose, track, frame, low = low, highTier = highTier, timeSec = frame.timeSec,
+                        alpha = 1.0f, headlightsOn = true,
+                        isNightScene = isNightScene, isStormRain = isStormRain,
+                        visAtten = visAtten, sunX = nSunX, sunY = nSunY, sunZ = nSunZ,
+                    )
+                }
+                if (abs(rb.s - s) < 250.0) {
+                    val barMidX = (rb.leftUnitX + rb.rightUnitX) * 0.5
+                    drawDynamicFeature3D(EmberRoadFeature(rb.s - 2.4, barMidX, 1.3, 4.0, EmberFeatureKind.CHICANE_BARRIER), frame.road)
+                }
+            }
+        }
+
+        val ghost = frame.ghostCar
+        if (!frame.isStudioInspect && ghost != null && ghost.s - s in -12.0..260.0) {
+            val ds = abs(ghost.s - focusCar.s).toFloat()
+            val dx = abs(ghost.x - focusCar.x).toFloat()
+            val overlap = if (ds < 5.8f && dx < 2.3f) max(0f, 1f - max(ds / 5.8f, dx / 2.3f)) else 0f
+            val ghostAlpha = (0.42f - 0.32f * overlap).coerceIn(0.10f, 0.42f)
+            GLES30.glEnable(GLES30.GL_BLEND)
+            GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            GLES30.glDepthMask(false)
+            drawCar3D(
+                ghost, track, frame, low = true, highTier = false, timeSec = frame.timeSec,
+                alpha = ghostAlpha, headlightsOn = false,
+                isNightScene = false, isStormRain = false, visAtten = visAtten,
+                sunX = nSunX, sunY = nSunY, sunZ = nSunZ,
+            )
+            GLES30.glDepthMask(true)
+            GLES30.glDisable(GLES30.GL_BLEND)
+        }
+
+        if (isCockpit && cockpitDashVboId != 0 && !frame.isStudioInspect) {
+            drawCockpitShell3D(focusCar, track, frame.road, frame.timeSec, isStormRain, secInfo.dappledForest || secInfo.inTunnel)
+        }
+
+        // Live Rear-View Mirror Scissor Viewport (Cockpit, Close & Far Chase on Medium & High tiers)
+        if (!isMirrorPass && frame.mirrorEnabled && !low && !frame.isPhotoMode && !frame.isFinishReplay && !frame.isSplitScreen &&
+            (isCockpit || (!frame.isMenuPreview && (camMode == EmberCameraMode.CLOSE || camMode == EmberCameraMode.FAR)))
+        ) {
+            val mW = (vpW * 0.21f).toInt().coerceAtLeast(108)
+            val mH = (vpH * 0.088f).toInt().coerceAtLeast(44)
+            val mX = vpX + (vpW - mW) / 2
+            val mY = vpY + vpH - mH - (vpH * (if (portrait) 0.145f else 0.128f)).toInt()
+            GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
+            GLES30.glScissor(mX - 3, mY - 3, mW + 6, mH + 6)
+            GLES30.glClearColor(0.08f, 0.09f, 0.11f, 1.0f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+            GLES30.glScissor(mX, mY, mW, mH)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+            renderViewport(frame, focusCar, mX, mY, mW, mH, forceHideFocusCar = true, isMirrorPass = true)
+            GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+            GLES30.glViewport(vpX, vpY, vpW, vpH)
+        }
     }
 
-    private fun drawSkyBackdrop(grade: Float, camYaw: Float, portrait: Boolean, menu: Boolean, tintR: Float, tintG: Float, tintB: Float) {
+    private fun drawCockpitShell3D(
+        car: EmberRenderCarPose,
+        track: EmberTrack,
+        road: List<RoadNode>,
+        timeSec: Double,
+        isRain: Boolean,
+        shadedCanopy: Boolean,
+    ) {
+        val sample = EmberEngine.at(road, car.s)
+        val slope = ((EmberEngine.height(track, car.s + 2.0) - EmberEngine.height(track, car.s - 2.0)) * 0.25).toFloat()
+        val aTotal = (sample.a + car.yaw).toFloat()
+        val wx = (sample.x + car.x * cos(sample.a)).toFloat()
+        val wz = -(sample.z - car.x * sin(sample.a)).toFloat()
+        val wy = sample.y.toFloat() + car.jumpY.toFloat()
+        val yawDeg = -aTotal * (180f / PI.toFloat())
+        val pitchDeg = -atan2(slope, 1f) * (180f / PI.toFloat())
+        val rollDeg = (car.roll.toFloat() * 14f).coerceIn(-4.5f, 4.5f)
+
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, wx, wy, wz)
+        Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
+        Matrix.rotateM(modelMatrix, 0, rollDeg, 0f, 0f, 1f)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+
+        val cabShade = if (shadedCanopy) 0.74f else 1.0f
+        GLES30.glUniform4f(wTintLoc, cabShade, cabShade, cabShade, 1f)
+        GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, mvpMatrix, 0)
+        GLES30.glUniformMatrix4fv(wModelLoc, 1, false, modelMatrix, 0)
+        GLES30.glUniform1f(wAlphaLoc, 1.0f)
+        bindWorldBuffer(cockpitDashVboId)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, cockpitDashVertexCount)
+
+        if (cockpitWheelVboId != 0) {
+            Matrix.translateM(wheelMatrix, 0, modelMatrix, 0, -0.30f, 0.87f, -0.17f)
+            Matrix.rotateM(wheelMatrix, 0, (-car.steer.toFloat() * 78f).coerceIn(-88f, 88f), 0f, 0f, 1f)
+            Matrix.multiplyMM(wheelMvp, 0, vpMatrix, 0, wheelMatrix, 0)
+            GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, wheelMvp, 0)
+            GLES30.glUniformMatrix4fv(wModelLoc, 1, false, wheelMatrix, 0)
+            bindWorldBuffer(cockpitWheelVboId)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, cockpitWheelVertexCount)
+        }
+
+        if (isRain && cockpitWiperVboId != 0) {
+            val sweep = sin(timeSec * 5.2).toFloat() * 44f
+            Matrix.translateM(wheelMatrix, 0, modelMatrix, 0, -0.10f, 0.89f, -0.56f)
+            Matrix.rotateM(wheelMatrix, 0, sweep, 0f, 0f, 1f)
+            Matrix.multiplyMM(wheelMvp, 0, vpMatrix, 0, wheelMatrix, 0)
+            GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, wheelMvp, 0)
+            GLES30.glUniformMatrix4fv(wModelLoc, 1, false, wheelMatrix, 0)
+            bindWorldBuffer(cockpitWiperVboId)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, cockpitWiperVertexCount)
+        }
+    }
+
+    private fun drawSkyBackdrop(
+        grade: Float, camYaw: Float, portrait: Boolean, menu: Boolean,
+        tintR: Float, tintG: Float, tintB: Float,
+        sunX: Float, sunY: Float, sunZ: Float,
+        isStudio: Boolean, isNight: Boolean,
+    ) {
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthMask(false)
+        GLES30.glDisableVertexAttribArray(2)
+        GLES30.glDisableVertexAttribArray(3)
         GLES30.glUseProgram(skyProgram)
 
+        val tex = pbrTexSet
+        val hAspect = tex?.horizonAspect ?: 1.85f
         val horizonNdc = (grade * 1.45f - (if (portrait && menu) 0.36f else 0.02f)).coerceIn(-0.45f, 0.55f)
         val skyH = if (portrait) 1.48f else 1.35f
         val topNdc = max(1.02f, horizonNdc + skyH * 0.82f)
         val botNdc = horizonNdc - skyH * 0.24f
 
-        val spanU = (viewportW.toFloat() / max(1f, viewportH * skyH * 0.52f * horizonAspect)).coerceIn(0.32f, 0.92f)
+        val spanU = (viewportW.toFloat() / max(1f, viewportH * skyH * 0.52f * hAspect)).coerceIn(0.32f, 0.92f)
         val panU = ((0.5f - camYaw * 0.14f) - spanU * 0.5f).coerceIn(0f, max(0f, 1f - spanU))
 
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, horizonTexId)
-        GLES30.glUniform1i(sTexLoc, 0)
+        if (tex != null) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.horizonTexId)
+            GLES30.glUniform1i(sTexLoc, 0)
+        }
         GLES30.glUniform1f(sPanLoc, panU)
         GLES30.glUniform1f(sSpanLoc, spanU)
         GLES30.glUniform1f(sTopYLoc, topNdc)
         GLES30.glUniform1f(sBottomYLoc, botNdc)
         GLES30.glUniform3f(sSkyTintLoc, tintR, tintG, tintB)
+        GLES30.glUniform3f(sSunDirLoc, sunX, sunY, sunZ)
+        GLES30.glUniform1f(sCamYawLoc, camYaw)
+        GLES30.glUniform1f(sStudioLoc, if (isStudio) 1.0f else 0.0f)
+        GLES30.glUniform1f(sNightLoc, if (isNight) 1.0f else 0.0f)
 
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, skyQuadVboId)
         GLES30.glEnableVertexAttribArray(0)
@@ -580,27 +1229,44 @@ class EmberGlRenderer(
     private fun drawCar3D(
         car: EmberRenderCarPose,
         track: EmberTrack,
-        road: List<RoadNode>,
+        frame: EmberRenderFrame,
         low: Boolean,
+        highTier: Boolean,
         timeSec: Double,
         alpha: Float,
-        headlightsOn: Boolean = false,
+        headlightsOn: Boolean,
+        isNightScene: Boolean,
+        isStormRain: Boolean,
+        visAtten: Float,
+        sunX: Float,
+        sunY: Float,
+        sunZ: Float,
     ) {
+        val road = frame.road
         val sample = EmberEngine.at(road, car.s)
         val slope = ((EmberEngine.height(track, car.s + 2.0) - EmberEngine.height(track, car.s - 2.0)) * 0.25).toFloat()
         val aTotal = (sample.a + car.yaw).toFloat()
         val wx = (sample.x + car.x * cos(sample.a)).toFloat()
         val wz = -(sample.z - car.x * sin(sample.a)).toFloat()
-        val wy = sample.y.toFloat() + car.jumpY.toFloat()
+        val groundY = sample.y.toFloat()
+        val wy = groundY + car.jumpY.toFloat()
 
-        // Suspension pitch: nose dips smoothly on braking, lifts cleanly under boost or jump
-        val pitchOffset = if (low) 0f else (if (car.jumpY > 0.1) 0.06f else if (car.brake) -0.028f else (car.surge.toFloat() * 0.022f))
-        val pitchDeg = -atan2(slope + pitchOffset, 1f) * (180f / PI.toFloat())
+        // Suspension spring heave & compression bounce around road-grounded tyres
+        val compDip = if (!low && car.landingComp > 0.0 && car.jumpY <= 0.05) {
+            (-sin((car.landingComp / 0.34) * PI) * 0.085).toFloat()
+        } else 0f
+        val bodyHeave = (if (low) 0f else (if (car.brake) -0.022f else if (car.boost) 0.012f else 0f)) + compDip
+        val effectivePitch = when {
+            car.jumpY > 0.08 -> (car.jumpVz / max(22.0, car.v)).toFloat().coerceIn(-0.18f, 0.18f)
+            low -> slope
+            else -> slope + (if (car.brake) -0.032f else (car.surge.toFloat() * 0.024f))
+        }
+        val pitchDeg = -atan2(effectivePitch, 1f) * (180f / PI.toFloat())
         val yawDeg = -aTotal * (180f / PI.toFloat())
-        val rollDeg = (car.roll.toFloat() * 22f).coerceIn(-6f, 6f)
+        val rollDeg = (car.roll.toFloat() * 24f).coerceIn(-7.0f, 7.0f)
 
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, wx, wy, wz)
+        Matrix.translateM(modelMatrix, 0, wx, wy + bodyHeave, wz)
         Matrix.rotateM(modelMatrix, 0, yawDeg, 0f, 1f, 0f)
         Matrix.rotateM(modelMatrix, 0, pitchDeg, 1f, 0f, 0f)
         Matrix.rotateM(modelMatrix, 0, rollDeg, 0f, 0f, 1f)
@@ -610,7 +1276,12 @@ class EmberGlRenderer(
         GLES30.glUniformMatrix4fv(wModelLoc, 1, false, modelMatrix, 0)
         GLES30.glUniform1f(wAlphaLoc, alpha)
 
-        // Headlight beams projecting forward onto dark asphalt
+        val carLightCount = if (isNightScene && !car.isGhost && !frame.isStudioInspect) {
+            populateSceneLights(frame, cachedTrackLights, car.s, low, highTier, isStormRain, visAtten, forRoadPass = false)
+        } else 0
+        GLES30.glUniform1i(wNumLocalLightsLoc, 0)
+
+        // Headlight beams projecting forward onto dark/tunnel asphalt
         if ((headlightsOn || car.isPolice) && !car.isGhost && headlightVboId != 0 && car.jumpY < 0.3) {
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
@@ -621,46 +1292,119 @@ class EmberGlRenderer(
             GLES30.glDisable(GLES30.GL_BLEND)
         }
 
-        // Contact shadow ellipse on road ground below car even during jumps
-        if (!car.isGhost && shadowVboId != 0) {
+        // Grounded Shadows Pinned on Road (even during jumps!):
+        // 1) Sun-projected directional shadow along -sunDir.xz
+        // 2) Soft under-body occlusion
+        // 3) Four dense tyre contact AO pads directly under exact wheel contact points
+        if (!car.isGhost && chassisShadowVboId != 0 && !frame.isStudioInspect) {
+            val invSunY = 1.0f / max(0.24f, abs(sunY))
+            val shadowHeightLift = 0.52f + car.jumpY.toFloat() * 0.65f
+            val projShiftX = -sunX * invSunY * shadowHeightLift
+            val projShiftZ = -sunZ * invSunY * shadowHeightLift
+            val jumpShadowFade = (1.0f - car.jumpY.toFloat() * 0.32f).coerceIn(0.35f, 1.0f)
+
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
             GLES30.glDepthMask(false)
-            bindWorldBuffer(shadowVboId)
-            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, shadowVertexCount)
+
+            // Directional Sun-Projected Shadow
+            Matrix.setIdentityM(shadowMatrix, 0)
+            Matrix.translateM(shadowMatrix, 0, wx + projShiftX, groundY + 0.017f, wz + projShiftZ)
+            Matrix.rotateM(shadowMatrix, 0, yawDeg, 0f, 1f, 0f)
+            Matrix.scaleM(shadowMatrix, 0, if (highTier) 1.06f else 1.0f, 1f, 1.04f)
+            Matrix.multiplyMM(shadowMvp, 0, vpMatrix, 0, shadowMatrix, 0)
+            GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, shadowMvp, 0)
+            GLES30.glUniformMatrix4fv(wModelLoc, 1, false, shadowMatrix, 0)
+            GLES30.glUniform1f(wAlphaLoc, alpha * 0.72f * jumpShadowFade)
+            bindWorldBuffer(chassisShadowVboId)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, chassisShadowVertexCount)
+
+            // Under-chassis soft ambient occlusion shadow
+            Matrix.setIdentityM(shadowMatrix, 0)
+            Matrix.translateM(shadowMatrix, 0, wx, groundY + 0.019f, wz)
+            Matrix.rotateM(shadowMatrix, 0, yawDeg, 0f, 1f, 0f)
+            Matrix.multiplyMM(shadowMvp, 0, vpMatrix, 0, shadowMatrix, 0)
+            GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, shadowMvp, 0)
+            GLES30.glUniformMatrix4fv(wModelLoc, 1, false, shadowMatrix, 0)
+            GLES30.glUniform1f(wAlphaLoc, alpha * 0.65f * jumpShadowFade)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, chassisShadowVertexCount)
+
+            // 4 Dense Per-Tyre Contact AO Pads aligned to front (-1.39m) & rear (+1.42m) axles
+            if (tyreShadowVboId != 0 && car.jumpY < 0.25) {
+                val tyreFade = (1.0f - car.jumpY.toFloat() * 4.0f).coerceIn(0f, 1f)
+                val sinY = sin(aTotal)
+                val cosY = cos(aTotal)
+                bindWorldBuffer(tyreShadowVboId)
+                val offsets = arrayOf(
+                    floatArrayOf(-0.98f, -1.39f),
+                    floatArrayOf(0.98f, -1.39f),
+                    floatArrayOf(-0.98f, 1.42f),
+                    floatArrayOf(0.98f, 1.42f),
+                )
+                for (o in offsets) {
+                    val tx = wx + cosY * o[0] - sinY * o[1]
+                    val tz = wz + sinY * o[0] + cosY * o[1]
+                    Matrix.setIdentityM(shadowMatrix, 0)
+                    Matrix.translateM(shadowMatrix, 0, tx, groundY + 0.022f, tz)
+                    Matrix.rotateM(shadowMatrix, 0, yawDeg, 0f, 1f, 0f)
+                    Matrix.multiplyMM(shadowMvp, 0, vpMatrix, 0, shadowMatrix, 0)
+                    GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, shadowMvp, 0)
+                    GLES30.glUniformMatrix4fv(wModelLoc, 1, false, shadowMatrix, 0)
+                    GLES30.glUniform1f(wAlphaLoc, alpha * tyreFade)
+                    GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, tyreShadowVertexCount)
+                }
+            }
+
             GLES30.glDepthMask(true)
             GLES30.glDisable(GLES30.GL_BLEND)
+            GLES30.glUniform1f(wAlphaLoc, alpha)
+            GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, mvpMatrix, 0)
+            GLES30.glUniformMatrix4fv(wModelLoc, 1, false, modelMatrix, 0)
         }
 
-        // Car body mesh (per-car spec + paint + decals + body kit)
-        val (cachedVbo, cachedCount) = if (car.isGhost) {
-            carGhostVboId to carGhostVertexCount
+        // Bind local night lights onto moving vehicle
+        GLES30.glUniform1i(wNumLocalLightsLoc, carLightCount)
+        if (carLightCount > 0) {
+            if (wLocalPosLoc >= 0) GLES30.glUniform4fv(wLocalPosLoc, 4, carLightPosArr, 0)
+            if (wLocalColLoc >= 0) GLES30.glUniform4fv(wLocalColLoc, 4, carLightColArr, 0)
+        }
+
+        // Car Body Opaque Mesh + Glass Layer over Interior Depth
+        if (car.isGhost) {
+            bindWorldBuffer(carGhostVboId)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, carGhostVerts)
         } else {
-            getOrCreateCarBodyVbo(car.specId, car.paintIndex, car.decalId, car.bodyKitId, car.isPolice)
-        }
-        bindWorldBuffer(cachedVbo)
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, cachedCount)
+            val cached = getOrCreateCarBodyVbos(car.specId, car.paintIndex, car.decalId, car.bodyKitId, car.isPolice)
+            bindWorldBuffer(cached.bodyVbo)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, cached.bodyVerts)
 
-        // Car Wear Scratches overlay when car accumulates collision wear (stays until Restored!)
+            if (cached.glassVerts > 0) {
+                GLES30.glEnable(GLES30.GL_BLEND)
+                GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+                GLES30.glDepthMask(false)
+                bindWorldBuffer(cached.glassVbo)
+                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, cached.glassVerts)
+                GLES30.glDepthMask(true)
+                GLES30.glDisable(GLES30.GL_BLEND)
+            }
+        }
+
+        // Optional Scratch / Heated Rival / Police Bar overlays
         if (car.scratchPct >= 15 && !car.isGhost && scratchVboId != 0) {
             bindWorldBuffer(scratchVboId)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, scratchVertexCount)
         }
-
-        // Heated Rival / Nemesis crimson beacon prism hovering above angry AI opponents
-        if (car.rivalHeat >= 50 && !car.isGhost && !car.isPolice && rivalMarkerVboId != 0) {
+        if (car.rivalHeat >= 50 && !car.isGhost && !car.isPolice && !frame.isMenuPreview && track.id != EmberEngine.BREAKWATER_TRACK_ID && track.id != 0 && rivalMarkerVboId != 0) {
             bindWorldBuffer(rivalMarkerVboId)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, rivalMarkerVertexCount)
         }
-
-        // Flashing Police Siren Lightbar (Alternating Red/Blue!)
         if (car.isPolice && !car.isGhost) {
-            val flashRed = ((timeSec * 6.0).toInt() % 2) == 0
+            val flashRed = if (frame.reducedFlashes) false else ((timeSec * 6.0).toInt() % 2) == 0
             bindWorldBuffer(if (flashRed) policeBarRedVboId else policeBarBlueVboId)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 12)
         }
 
-        // Brake / Taillights (glow bright gold-white on active braking)
+        // Functional Inset Taillights & Center Brake Bar
         if (!car.isGhost) {
             if (car.brake) {
                 bindWorldBuffer(brakeLightVboId)
@@ -671,22 +1415,26 @@ class EmberGlRenderer(
             }
         }
 
-        // 4 Individual 3D Wheels with Custom Wheel Style
+        // 4 Dark Multi-Spoke Wheels Glued to Exact Ground Contact Points (independent of body brake dive/heave!)
         val (wVbo, wCount) = getOrCreateWheelVbo(car.wheelId)
         val steerVisualDeg = (-car.steer.toFloat() * 19f).coerceIn(-22f, 22f)
         val spinDeg = -(car.wheelAngleRad * (180f / PI.toFloat()))
+        val sinY = sin(aTotal)
+        val cosY = cos(aTotal)
+        val wheelY = groundY + car.jumpY.toFloat() + 0.365f
         val wheelOffsets = arrayOf(
-            floatArrayOf(-0.98f, 0.365f, -1.39f, steerVisualDeg),
-            floatArrayOf(0.98f, 0.365f, -1.39f, steerVisualDeg),
-            floatArrayOf(-0.98f, 0.365f, 1.42f, 0f),
-            floatArrayOf(0.98f, 0.365f, 1.42f, 0f),
+            floatArrayOf(-0.98f, -1.39f, steerVisualDeg),
+            floatArrayOf(0.98f, -1.39f, steerVisualDeg),
+            floatArrayOf(-0.98f, 1.42f, 0f),
+            floatArrayOf(0.98f, 1.42f, 0f),
         )
-        val wheelMatrix = FloatArray(16)
-        val wheelMvp = FloatArray(16)
         bindWorldBuffer(wVbo)
         for (wo in wheelOffsets) {
-            Matrix.translateM(wheelMatrix, 0, modelMatrix, 0, wo[0], wo[1], wo[2])
-            if (wo[3] != 0f) Matrix.rotateM(wheelMatrix, 0, wo[3], 0f, 1f, 0f)
+            val rx = wx + cosY * wo[0] - sinY * wo[1]
+            val rz = wz + sinY * wo[0] + cosY * wo[1]
+            Matrix.setIdentityM(wheelMatrix, 0)
+            Matrix.translateM(wheelMatrix, 0, rx, wheelY, rz)
+            Matrix.rotateM(wheelMatrix, 0, yawDeg + wo[2], 0f, 1f, 0f)
             Matrix.rotateM(wheelMatrix, 0, spinDeg, 1f, 0f, 0f)
             Matrix.multiplyMM(wheelMvp, 0, vpMatrix, 0, wheelMatrix, 0)
             GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, wheelMvp, 0)
@@ -694,17 +1442,18 @@ class EmberGlRenderer(
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, wCount)
         }
 
-        // Twin Boost Jet Plumes extending aft (+Z)
-        if (car.boost && !car.isGhost && flameVboId != 0) {
+        // Restrained Boost Flames ONLY when Boost actively triggers (off during normal driving / effectsDisabled!)
+        val flameOn = !frame.effectsDisabled && (car.boost || (!low && car.exitBoostFlare > 0.38)) && !car.isGhost
+        if (flameOn && flameVboId != 0) {
             val flicker = 0.85f + 0.35f * abs(sin(timeSec * 42.0)).toFloat()
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
             GLES30.glDepthMask(false)
             for (d in floatArrayOf(-1f, 1f)) {
                 for (i in 0..1) {
-                    val exX = d * (0.54f + i * 0.172f)
-                    Matrix.translateM(wheelMatrix, 0, modelMatrix, 0, exX, 0.19f, 2.31f)
-                    Matrix.scaleM(wheelMatrix, 0, 1f, 1f, flicker)
+                    val exX = d * (0.53f + i * 0.175f)
+                    Matrix.translateM(wheelMatrix, 0, modelMatrix, 0, exX, 0.195f, 2.30f)
+                    Matrix.scaleM(wheelMatrix, 0, 1f, 1f, flicker * (if (car.boost) 1f else 0.70f))
                     Matrix.multiplyMM(wheelMvp, 0, vpMatrix, 0, wheelMatrix, 0)
                     GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, wheelMvp, 0)
                     GLES30.glUniformMatrix4fv(wModelLoc, 1, false, wheelMatrix, 0)
@@ -717,456 +1466,355 @@ class EmberGlRenderer(
         }
     }
 
-    private fun uploadTrackVbos(track: EmberTrack, road: List<RoadNode>, trackFeatures: List<EmberRoadFeature>) {
-        if (roadVboId != 0) GLES30.glDeleteBuffers(1, intArrayOf(roadVboId), 0)
-        if (propVboId != 0) GLES30.glDeleteBuffers(1, intArrayOf(propVboId), 0)
+    private fun populateSceneLights(
+        frame: EmberRenderFrame,
+        lights: List<EmberLocalLight>,
+        centerS: Double,
+        low: Boolean,
+        highTier: Boolean,
+        isStormRain: Boolean,
+        visAtten: Float,
+        forRoadPass: Boolean,
+    ): Int {
+        if (lights.isEmpty()) return 0
+        val outPos = if (forRoadPass) localLightPosArr else carLightPosArr
+        val outCol = if (forRoadPass) localLightColArr else carLightColArr
+        val trackLen = max(1, frame.trackLen)
+        val lap = if (frame.classicHandling || centerS < 0.0) 0 else floor(centerS / trackLen).toInt()
+        val remCenter = if (frame.classicHandling) centerS else (centerS - lap * trackLen)
+        if (forRoadPass && low) return 0
 
-        val trackId = track.id
-        val trackLen = track.len
-
-        trackNodeOffset = 80
-        trackNodeCount = road.size
-        roadStartByNode = IntArray(trackNodeCount)
-        roadCountByNode = IntArray(trackNodeCount)
-        propStartByNode = IntArray(trackNodeCount)
-        propCountByNode = IntArray(trackNodeCount)
-
-        val roadVerts = WorldMeshBuilder(initialFloats = 560_000)
-        val propVerts = TexMeshBuilder(initialFloats = 160_000)
-
-        // Generate cached course ribbons step 2 meters along s = -80 .. trackLen + 520
-        val maxS = min(trackLen + 520, trackNodeCount - trackNodeOffset - 3)
-        var sVal = -80
-        while (sVal <= maxS) {
-            val idx0 = sVal + trackNodeOffset
-            val idx1 = idx0 + 2
-            if (idx1 >= road.size) break
-            val q = road[idx0]
-            val p = road[idx1]
-            val even = ((sVal shr 1) and 1) == 0
-            val sid = ((sVal % 12) + 12) % 12
-            val inTunnel = track.hasTunnels && sVal in 280 until (trackLen - 160) && ((sVal / 140) % 7 == 3)
-            val bridge = !inTunnel && track.a > 0.0 && sVal > 120 && (sVal / 180) % 5 == 2
-            val lakeDir = when (trackId) {
-                0 -> if (((sVal + 155) / 270) % 3 == 0) -1 else 1
-                1 -> 0
-                else -> if ((sVal / 160) % 2 != 0) 1 else -1
+        var count = 0
+        val trackBudget = if (low) 1 else 2
+        var bestIdx0 = -1; var bestIdx1 = -1
+        var bestD0 = Double.MAX_VALUE; var bestD1 = Double.MAX_VALUE
+        for (i in lights.indices) {
+            val l = lights[i]
+            val ds = abs(remCenter - l.s)
+            if (ds > l.radius + 26.0) continue
+            if (ds < bestD0) {
+                bestD1 = bestD0; bestIdx1 = bestIdx0
+                bestD0 = ds; bestIdx0 = i
+            } else if (ds < bestD1) {
+                bestD1 = ds; bestIdx1 = i
             }
-
-            val vStartRoad = roadVerts.vertexCount
-            val vStartProp = propVerts.vertexCount
-
-            // Helper converting road-relative (side, height) at q / p into OpenGL world coords
-            fun pQ(side: Float, h: Float) = floatArrayOf(
-                (q.x + side * cos(q.a)).toFloat(),
-                (q.y + h).toFloat(),
-                -(q.z - side * sin(q.a)).toFloat(),
-            )
-
-            fun pP(side: Float, h: Float) = floatArrayOf(
-                (p.x + side * cos(p.a)).toFloat(),
-                (p.y + h).toFloat(),
-                -(p.z - side * sin(p.a)).toFloat(),
-            )
-
-            fun strip(a: Float, b: Float, hA: Float, hB: Float, rgba: Int, yBump: Float = 0f) {
-                roadVerts.quad(pQ(a, hA + yBump), pQ(b, hB + yBump), pP(b, hB + yBump), pP(a, hA + yBump), rgba)
-            }
-
-            // Road shoulders & mountain hills / bridge decks / sunset lake surface
-            for (dir in intArrayOf(-1, 1)) {
-                val df = dir.toFloat()
-                if (!bridge && lakeDir != dir) {
-                    val b0 = (2.8 + 1.2 * sin(sVal / 16.0) + 0.5 * cos(sVal / 11.0)).toFloat()
-                    val b1 = (2.8 + 1.2 * sin((sVal + 2) / 16.0) + 0.5 * cos((sVal + 2) / 11.0)).toFloat()
-                    val bankCol = if (even) 0xFF835838.toInt() else 0xFF7A5135.toInt()
-                    roadVerts.quad(pQ(df * 6.7f, 0f), pQ(df * 14.5f, b0), pP(df * 14.5f, b1), pP(df * 6.7f, 0f), bankCol)
-                    roadVerts.quad(pQ(df * 14.5f, b0), pQ(df * 28f, -2.5f), pP(df * 28f, -2.5f), pP(df * 14.5f, b1), 0xFF453931.toInt())
-                } else if (bridge) {
-                    roadVerts.quad(pQ(df * 6.6f, 0f), pQ(df * 8.1f, -0.7f), pP(df * 8.1f, -0.7f), pP(df * 6.6f, 0f), 0xFF5B5148.toInt())
-                } else {
-                    // Sunset shimmering lake right below low seawall
-                    val waterCol = if (even) 0xFFC56C43.toInt() else 0xFFB85F3B.toInt()
-                    roadVerts.quad(pQ(df * 6.65f, 0f), pQ(df * 8.2f, -1.6f), pP(df * 8.2f, -1.6f), pP(df * 6.65f, 0f), 0xFF695040.toInt())
-                    roadVerts.quad(pQ(df * 8.2f, -1.6f), pQ(df * 46f, -1.6f), pP(df * 46f, -1.6f), pP(df * 8.2f, -1.6f), waterCol)
-                }
-
-                // Red & Cream Kerbs, White Edge Lines, Lane Markers
-                strip(df * 5.60f, df * 5.98f, 0.012f, 0.012f, if (even) 0xFFD64324.toInt() else 0xFFF4DEB3.toInt())
-                strip(df * 5.34f, df * 5.49f, 0.016f, 0.016f, 0xFFFFF1CD.toInt())
-                if (sid < 5) {
-                    strip(df * 2.74f, df * 2.83f, 0.014f, 0.014f, 0xFFF0DEC1.toInt())
-                }
-
-                // Continuous Metallic / Bridge Guardrail Ribbon
-                val xR = df * 6.14f
-                strip(xR, xR, 0.35f, 0.67f, 0xFF353842.toInt())
-                val railCol = when {
-                    bridge -> 0xFFB52C1C.toInt()
-                    dir == 1 -> 0xFFC0B39D.toInt()
-                    else -> 0xFFA59C8E.toInt()
-                }
-                strip(xR, xR, 0.48f, 0.74f, railCol)
-                strip(xR, xR, 0.73f, 0.81f, 0xFFFFE4AC.toInt())
-
-                // Guardrail Posts
-                if (sVal % 4 == 0) {
-                    val c = pQ(df * 6.24f, 0f)
-                    addBox(roadVerts, c[0] - 0.08f, c[0] + 0.08f, c[1] - 0.1f, c[1] + 0.88f, c[2] - 0.08f, c[2] + 0.08f, 0xFF343741.toInt())
-                    addBox(roadVerts, c[0] - 0.07f, c[0] + 0.07f, c[1] + 0.88f, c[1] + 0.99f, c[2] - 0.07f, c[2] + 0.07f, 0xFFFFBD4E.toInt())
-                }
-
-                // Course Roadside Trees & Banners & Sharp Bend Chevrons (Textured Alpha Cutout VBO)
-                val treeSide = !bridge && !inTunnel && lakeDir != dir
-                if (sVal < trackLen + 120) {
-                    if (treeSide && sVal % 4 == 0) {
-                        val u = detHash(sVal * 151 + dir * 77)
-                        val v = detHash(1837 * sVal + dir * 22)
-                        val kind = ((u * 8f).toInt() % (if (trackId == 1 && v > 0.35f) 2 else 4)) // 0..1 pine, 2..3 maple
-                        val offSide = df * (8.9f + u * 4.2f)
-                        val bankH = ((1.96f + u * 4.1f) / 6.3f * (2.8 + 1.2 * sin(sVal / 16.0) + 0.5 * cos(sVal / 11.0))).toFloat() - 0.3f
-                        val ht = 4.2f + v * 7.8f
-                        val basePt = pQ(offSide, bankH)
-                        addOrientedQuad(
-                            propVerts,
-                            cx = basePt[0], cy = basePt[1], cz = basePt[2],
-                            yaw = q.a.toFloat(),
-                            halfWidth = ht * 0.36f, height = ht,
-                            atlasCol = kind, atlasRow = 0,
-                        )
-                    }
-
-                    // Corner Chevrons & Red/Cream Bollards every 12m
-                    if (sVal % 12 == 0 && sVal >= 0 && sVal <= trackLen) {
-                        val bPos = pQ(df * 6.31f, 0f)
-                        addBox(roadVerts, bPos[0] - 0.05f, bPos[0] + 0.05f, bPos[1], bPos[1] + 0.72f, bPos[2] - 0.05f, bPos[2] + 0.05f, 0xFFFFF1D4.toInt())
-                        addBox(roadVerts, bPos[0] - 0.07f, bPos[0] + 0.07f, bPos[1] + 0.72f, bPos[1] + 1.00f, bPos[2] - 0.07f, bPos[2] + 0.07f, 0xFFED421F.toInt())
-
-                        if (abs(q.k) > 0.004 && sign(q.k).toInt() == -dir) {
-                            val signPt = pQ(df * 6.35f, 1.32f)
-                            val turnRight = q.k > 0
-                            addOrientedQuad(
-                                propVerts,
-                                cx = signPt[0], cy = signPt[1], cz = signPt[2],
-                                yaw = q.a.toFloat(),
-                                halfWidth = 0.56f, height = 1.12f,
-                                atlasCol = if (turnRight) 0 else 1, atlasRow = 1,
-                            )
-                        }
-                    }
-
-                    // Tall Vertical Track Flags (`DUELARENA`, `EMBER / GT`, `RAVEN MOTOR`)
-                    if (sVal > 8 && ((sVal + dir * 8) % 68 in 0..1)) {
-                        val fPos = pQ(df * 6.95f, 0f)
-                        addBox(roadVerts, fPos[0] - 0.04f, fPos[0] + 0.04f, fPos[1], fPos[1] + 4.7f, fPos[2] - 0.04f, fPos[2] + 0.04f, 0xFF141E25.toInt())
-                        val bannerCol = 2 + (abs(sVal / 68 + (if (dir > 0) 1 else 2)) % 2)
-                        addOrientedQuad(
-                            propVerts,
-                            cx = fPos[0], cy = fPos[1] + 1.9f, cz = fPos[2],
-                            yaw = q.a.toFloat(),
-                            halfWidth = 0.42f, height = 2.7f,
-                            atlasCol = bannerCol, atlasRow = 1,
-                        )
-                    }
-                }
-            }
-
-            // Main Dark Asphalt Base & Tyre Grooves & Double Yellow Centerlines
-            val asphaltCol = if (even) 0xFF34363C.toInt() else 0xFF303238.toInt()
-            strip(-5.95f, 5.95f, 0.004f, 0.004f, asphaltCol)
-            strip(-6.80f, -5.95f, -0.02f, 0f, 0xFF5A4E43.toInt())
-            strip(5.95f, 6.80f, 0f, -0.02f, 0xFF5A4E43.toInt())
-            for (lane in floatArrayOf(-3.6f, -1.55f, 1.55f, 3.6f)) {
-                strip(lane - 0.24f, lane + 0.24f, 0.009f, 0.009f, 0xFF282A31.toInt())
-            }
-            strip(-0.17f, -0.045f, 0.015f, 0.015f, 0xFFFFBA4B.toInt())
-            strip(0.045f, 0.17f, 0.015f, 0.015f, 0xFFFFBA4B.toInt())
-
-            // Rock Tunnel Portal + Interior Basalt Vault (Monsoon Ghats)
-            if (inTunnel) {
-                val wallCol = if (even) 0xFF282B33.toInt() else 0xFF22252C.toInt()
-                val roofCol = if (even) 0xFF1A1D24.toInt() else 0xFF1F2229.toInt()
-                strip(-6.5f, -6.5f, 0f, 5.2f, wallCol)
-                strip(6.5f, 6.5f, 5.2f, 0f, wallCol)
-                roadVerts.quad(pQ(-6.5f, 5.2f), pQ(6.5f, 5.2f), pP(6.5f, 5.2f), pP(-6.5f, 5.2f), roofCol)
-                if (sVal % 16 == 0) {
-                    val lamp = pQ(0f, 4.95f)
-                    addBox(roadVerts, lamp[0] - 0.55f, lamp[0] + 0.55f, lamp[1] - 0.08f, lamp[1] + 0.08f, lamp[2] - 0.14f, lamp[2] + 0.14f, 0xFFFFBA4B.toInt())
-                }
-            }
-
-            // Challenging Road Surface Features & Obstacles (Boost Pads, Wet Slicks, Gravel Slides, Chicane Barriers)
-            for (feat in trackFeatures) {
-                val featStart = feat.s
-                val featEnd = feat.s + feat.length
-                if (sVal + 2.0 < featStart || sVal > featEnd) continue
-                val xL = (feat.x - feat.halfW).toFloat()
-                val xR = (feat.x + feat.halfW).toFloat()
-                when (feat.kind) {
-                    EmberFeatureKind.BOOST_PAD -> {
-                        val padGlow = if (even) 0xFFFF981A.toInt() else 0xFFFF4219.toInt()
-                        strip(xL, xR, 0.024f, 0.024f, padGlow)
-                        strip(xL + 0.25f, xR - 0.25f, 0.030f, 0.030f, 0xFFFFFAF0.toInt())
-                    }
-                    EmberFeatureKind.WET_SLICK -> {
-                        val sheen = if (even) 0xFF1F4E68.toInt() else 0xFF285F7D.toInt()
-                        strip(xL, xR, 0.020f, 0.020f, sheen)
-                    }
-                    EmberFeatureKind.GRAVEL_SLIDE -> {
-                        val dust = if (even) 0xFF9E744B.toInt() else 0xFF8C643E.toInt()
-                        strip(xL, xR, 0.020f, 0.020f, dust)
-                    }
-                    EmberFeatureKind.CHICANE_BARRIER -> {
-                        if (abs(sVal - featStart) <= 1.2) {
-                            val bCenter = pQ(feat.x.toFloat(), 0f)
-                            val hw = feat.halfW.toFloat()
-                            addBox(roadVerts, bCenter[0] - hw, bCenter[0] + hw, bCenter[1], bCenter[1] + 0.92f, bCenter[2] - 0.9f, bCenter[2] + 0.9f, 0xFFD93018.toInt())
-                            addBox(roadVerts, bCenter[0] - hw * 0.72f, bCenter[0] + hw * 0.72f, bCenter[1] + 0.35f, bCenter[1] + 0.68f, bCenter[2] - 0.93f, bCenter[2] + 0.93f, 0xFFFFF1D4.toInt())
-                            addBox(roadVerts, bCenter[0] - 0.22f, bCenter[0] + 0.22f, bCenter[1] + 0.92f, bCenter[1] + 1.15f, bCenter[2] - 0.22f, bCenter[2] + 0.22f, 0xFFFFC845.toInt())
-                        }
-                    }
-                    EmberFeatureKind.JUMP_RAMP -> {
-                        val h0 = ((sVal - featStart) / feat.length).toFloat().coerceIn(0f, 1f) * 1.15f
-                        val h1 = ((sVal + 2.0 - featStart) / feat.length).toFloat().coerceIn(0f, 1f) * 1.15f
-                        strip(xL, xR, h0, h1, if (even) 0xFFFF7D26.toInt() else 0xFFFFD06F.toInt())
-                        strip(xL - 0.1f, xL, 0f, h0, 0xFF282D36.toInt())
-                        strip(xR, xR + 0.1f, h0, 0f, 0xFF282D36.toInt())
-                    }
-                    EmberFeatureKind.PIT_LANE -> {
-                        val pitCol = if (even) 0xFF228858.toInt() else 0xFFF2EDE0.toInt()
-                        strip(xL, xR, 0.022f, 0.022f, pitCol)
-                        if (abs(sVal - featStart) <= 1.2) {
-                            val pt = pQ(feat.x.toFloat(), 0f)
-                            addBox(roadVerts, pt[0] - 0.16f, pt[0] + 0.16f, pt[1], pt[1] + 4.2f, pt[2] - 0.16f, pt[2] + 0.16f, 0xFF228858.toInt())
-                            addBox(roadVerts, pt[0] - 1.1f, pt[0] + 1.1f, pt[1] + 3.8f, pt[1] + 4.5f, pt[2] - 0.2f, pt[2] + 0.2f, 0xFFFFF1D4.toInt())
-                        }
-                    }
-                    EmberFeatureKind.COLLECTIBLE -> {
-                        if (abs(sVal - featStart) <= 1.2) {
-                            val cPos = pQ(feat.x.toFloat(), 0.75f)
-                            addBox(roadVerts, cPos[0] - 0.36f, cPos[0] + 0.36f, cPos[1] - 0.36f, cPos[1] + 0.36f, cPos[2] - 0.36f, cPos[2] + 0.36f, 0xFFFFD43B.toInt())
-                            addBox(roadVerts, cPos[0] - 0.20f, cPos[0] + 0.20f, cPos[1] - 0.52f, cPos[1] + 0.52f, cPos[2] - 0.20f, cPos[2] + 0.20f, 0xFFFFFAF0.toInt())
-                        }
-                    }
-                    EmberFeatureKind.SHORTCUT_ENTRY -> {
-                        val cutCol = if (even) 0xFFBA7C3E.toInt() else 0xFFFFC145.toInt()
-                        strip(xL, xR, 0.021f, 0.021f, cutCol)
-                    }
-                }
-            }
-
-            // Start & Finish Checkered Line
-            if (sVal == 0 || sVal == trackLen) {
-                for (a in -11..10) {
-                    val x0 = a * 0.48f
-                    strip(x0, x0 + 0.48f, 0.022f, 0.022f, if ((a and 1) == 0) 0xFFFFF1D4.toInt() else 0xFF141E25.toInt())
-                }
-            }
-
-            // Overhead Start / Sector / Finish Archway
-            if (sVal >= 0 && sVal <= trackLen && (sVal % 540 == 0 || sVal == trackLen)) {
-                val archCol = 0xFF141E25.toInt()
-                val trimCol = 0xFFED421F.toInt()
-                val lPost = pQ(-6.45f, 0f)
-                val rPost = pQ(6.45f, 0f)
-                addBox(roadVerts, lPost[0] - 0.22f, lPost[0] + 0.22f, lPost[1], lPost[1] + 6.4f, lPost[2] - 0.22f, lPost[2] + 0.22f, archCol)
-                addBox(roadVerts, rPost[0] - 0.22f, rPost[0] + 0.22f, rPost[1], rPost[1] + 6.4f, rPost[2] - 0.22f, rPost[2] + 0.22f, archCol)
-                roadVerts.quad(pQ(-6.6f, 5.15f), pQ(6.6f, 5.15f), pQ(6.6f, 6.42f), pQ(-6.6f, 6.42f), archCol)
-                roadVerts.quad(pQ(-6.6f, 6.26f), pQ(6.6f, 6.26f), pQ(6.6f, 6.45f), pQ(-6.6f, 6.45f), trimCol)
-            }
-
-            roadStartByNode[idx0] = vStartRoad
-            roadCountByNode[idx0] = roadVerts.vertexCount - vStartRoad
-            propStartByNode[idx0] = vStartProp
-            propCountByNode[idx0] = propVerts.vertexCount - vStartProp
-
-            // Mirror range onto idx0+1 so odd start indices cover full chunk safely
-            roadStartByNode[idx0 + 1] = roadStartByNode[idx0]
-            roadCountByNode[idx0 + 1] = roadCountByNode[idx0]
-            propStartByNode[idx0 + 1] = propStartByNode[idx0]
-            propCountByNode[idx0 + 1] = propCountByNode[idx0]
-
-            sVal += 2
         }
+        fun writeTrackLight(slot: Int, ltIdx: Int) {
+            val lt = lights[ltIdx]
+            val node = EmberEngine.at(frame.road, lt.s)
+            val wx = (node.x + cos(node.a) * lt.x + (if (frame.classicHandling) 0.0 else lap * frame.lapSpanX.toDouble())).toFloat()
+            val wy = (node.y + lt.y).toFloat()
+            val wz = -(node.z - sin(node.a) * lt.x + (if (frame.classicHandling) 0.0 else lap * frame.lapSpanZ.toDouble())).toFloat()
+            val pBase = slot * 4
+            outPos[pBase] = wx; outPos[pBase + 1] = wy; outPos[pBase + 2] = wz; outPos[pBase + 3] = lt.radius.toFloat()
+            val gain = visAtten * (if (forRoadPass) 1.0f else 1.25f)
+            outCol[pBase] = lt.r * gain; outCol[pBase + 1] = lt.g * gain; outCol[pBase + 2] = lt.b * gain; outCol[pBase + 3] = 0.0f
+        }
+        if (bestIdx0 >= 0 && count < trackBudget) writeTrackLight(count++, bestIdx0)
+        if (bestIdx1 >= 0 && count < trackBudget) writeTrackLight(count++, bestIdx1)
 
-        val bufIds = IntArray(2)
-        GLES30.glGenBuffers(2, bufIds, 0)
-        roadVboId = bufIds[0]
-        propVboId = bufIds[1]
-        uploadFloatBuffer(roadVboId, roadVerts.toFloatBuffer())
-        uploadFloatBuffer(propVboId, propVerts.toFloatBuffer())
+        if (!low && count < 4) {
+            var brakeCar: EmberRenderCarPose? = null; var bestBrakeDist = 55.0
+            var rivalCar: EmberRenderCarPose? = null; var bestRivalDist = 68.0
+            for (c in frame.cars) {
+                if (c.eliminated || c.jumpY > 0.4) continue
+                val d = abs(c.s - centerS)
+                if (c.brake && d < bestBrakeDist) { bestBrakeDist = d; brakeCar = c }
+                if (c.index != frame.focusCarIndex && d < bestRivalDist) { bestRivalDist = d; rivalCar = c }
+            }
+            if (brakeCar != null && (isStormRain || frame.timeOfDay == EmberTimeOfDay.NIGHT) && count < (if (highTier) 4 else 3)) {
+                val bS = brakeCar.s - 3.6
+                val bLap = if (frame.classicHandling || bS < 0.0) 0 else floor(bS / trackLen).toInt()
+                val bRem = if (frame.classicHandling) bS else (bS - bLap * trackLen)
+                val bNode = EmberEngine.at(frame.road, bRem)
+                val pBase = count * 4
+                outPos[pBase] = (bNode.x + cos(bNode.a) * brakeCar.x + (if (frame.classicHandling) 0.0 else bLap * frame.lapSpanX.toDouble())).toFloat()
+                outPos[pBase + 1] = (bNode.y + 0.25).toFloat()
+                outPos[pBase + 2] = -(bNode.z - sin(bNode.a) * brakeCar.x + (if (frame.classicHandling) 0.0 else bLap * frame.lapSpanZ.toDouble())).toFloat()
+                outPos[pBase + 3] = 15.0f
+                outCol[pBase] = 1.10f * visAtten; outCol[pBase + 1] = 0.14f * visAtten; outCol[pBase + 2] = 0.08f * visAtten; outCol[pBase + 3] = 1.0f
+                count++
+            }
+            if (rivalCar != null && count < (if (highTier) 4 else 3)) {
+                val rS = rivalCar.s + 11.5
+                val rLap = if (frame.classicHandling || rS < 0.0) 0 else floor(rS / trackLen).toInt()
+                val rRem = if (frame.classicHandling) rS else (rS - rLap * trackLen)
+                val rNode = EmberEngine.at(frame.road, rRem)
+                val pBase = count * 4
+                outPos[pBase] = (rNode.x + cos(rNode.a) * rivalCar.x + (if (frame.classicHandling) 0.0 else rLap * frame.lapSpanX.toDouble())).toFloat()
+                outPos[pBase + 1] = (rNode.y + 0.65).toFloat()
+                outPos[pBase + 2] = -(rNode.z - sin(rNode.a) * rivalCar.x + (if (frame.classicHandling) 0.0 else rLap * frame.lapSpanZ.toDouble())).toFloat()
+                outPos[pBase + 3] = 20.0f
+                outCol[pBase] = 0.92f * visAtten; outCol[pBase + 1] = 0.95f * visAtten; outCol[pBase + 2] = 1.04f * visAtten; outCol[pBase + 3] = 2.0f
+                count++
+            }
+        }
+        return count
     }
 
-    private fun getOrCreateCarBodyVbo(
-        specId: String,
-        paintIdx: Int = 0,
-        decalId: String = "none",
-        bodyKitId: String = "stock",
-        isPolice: Boolean = false,
-    ): Pair<Int, Int> {
-        val spec = EmberEngine.carSpecById(specId)
-        val pIdx = paintIdx.coerceIn(0, EmberWorldCatalog.paintSwatches.lastIndex)
-        val key = "${spec.id}_${pIdx}_${decalId}_${bodyKitId}_${if (isPolice) 1 else 0}"
-        carBodyMeshCache[key]?.let { return it }
-        val skin = when {
-            isPolice -> intArrayOf(0xFF141821.toInt(), 0xFF283042.toInt(), 0xFF0A0D12.toInt(), 0xFF05070A.toInt(), 0xFFFFFFFF.toInt())
-            pIdx > 0 -> EmberWorldCatalog.paintSwatches[pIdx].second
-            else -> spec.skinColors
+    /**
+     * Emits physical tyre skidmarks, true high-slip drift tyre smoke (never fake constant smoke),
+     * wall-hit sparks, and water-only tyre spray droplets when crossing local moisture/puddles.
+     */
+    private fun drawDynamicSpeedFx(
+        frame: EmberRenderFrame,
+        focusCar: EmberRenderCarPose,
+        low: Boolean,
+        highTier: Boolean,
+        dt: Double,
+        isCockpit: Boolean,
+        isStormRain: Boolean,
+        isNightScene: Boolean,
+        isFog: Boolean,
+        visAtten: Float,
+    ) {
+        if (fxVboId == 0 || frame.isMenuPreview || frame.effectsDisabled) return
+        val dtF = dt.toFloat()
+
+        if (!low) {
+            for (car in frame.cars) {
+                if (car.jumpY > 0.12 || car.eliminated) continue
+                val sliding = car.slide > 0.46 || (car.brake && car.v > 25.0)
+                if (sliding && abs(car.s - lastSkidS) > 0.80) {
+                    val rNode = EmberEngine.at(frame.road, car.s - 1.42)
+                    val idx = skidCursor; skidCursor = (skidCursor + 1) % skidMax
+                    skidActive[idx] = true
+                    val totAng = (rNode.a + car.yaw).toFloat()
+                    skidSin[idx] = sin(totAng)
+                    skidCos[idx] = cos(totAng)
+                    for (sideIdx in 0..1) {
+                        val sideOff = car.x + (if (sideIdx == 0) -0.96 else 0.96)
+                        val slot = idx * 2 + sideIdx
+                        skidWx[slot] = (rNode.x + cos(rNode.a) * sideOff).toFloat()
+                        skidWy[slot] = (rNode.y + 0.022).toFloat()
+                        skidWz[slot] = -(rNode.z - sin(rNode.a) * sideOff).toFloat()
+                    }
+                    if (car.index == focusCar.index) lastSkidS = car.s
+                }
+                // Tyre smoke strictly on genuine heavy drift slip (never fake smoke during normal bends!)
+                if (car.slide > 0.68 && car.v > 20.0 && smkTimer <= 0f) {
+                    val rNode = EmberEngine.at(frame.road, car.s - 1.42)
+                    for (wSide in floatArrayOf(-0.96f, 0.96f)) {
+                        val si = smkCursor; smkCursor = (smkCursor + 1) % smokeMax
+                        smkX[si] = (rNode.x + cos(rNode.a) * (car.x + wSide)).toFloat()
+                        smkY[si] = (rNode.y + 0.22).toFloat()
+                        smkZ[si] = -(rNode.z - sin(rNode.a) * (car.x + wSide)).toFloat()
+                        smkLife[si] = 0.45f + (car.slide.toFloat().coerceIn(0f, 1f) * 0.35f)
+                    }
+                }
+                if (car.effect > 0.16 && car.index == focusCar.index) {
+                    val rNode = EmberEngine.at(frame.road, car.s)
+                    for (k in 0..3) {
+                        val ki = spkCursor; spkCursor = (spkCursor + 1) % sparkMax
+                        val h1 = detHash(ki * 37 + (frame.timeSec * 120).toInt()) - 0.5f
+                        val h2 = detHash(ki * 91 + (frame.timeSec * 120).toInt())
+                        spkX[ki] = (rNode.x + cos(rNode.a) * (car.x + sign(car.x) * 0.95)).toFloat()
+                        spkY[ki] = (rNode.y + 0.45).toFloat()
+                        spkZ[ki] = -(rNode.z - sin(rNode.a) * (car.x + sign(car.x) * 0.95)).toFloat()
+                        spkVx[ki] = h1 * 9f; spkVy[ki] = 2.5f + h2 * 4.5f; spkVz[ki] = (detHash(ki * 17) - 0.5f) * 7f
+                        spkLife[ki] = 0.28f + h2 * 0.18f
+                    }
+                }
+            }
+            if (smkTimer <= 0f) smkTimer = 0.05f else smkTimer -= dtF
         }
-        val kit = EmberBodyKit.entries.firstOrNull { it.id == bodyKitId } ?: EmberBodyKit.STOCK
-        val decal = if (isPolice) EmberDecalStyle.CHECKERED else (EmberDecalStyle.entries.firstOrNull { it.id == decalId } ?: EmberDecalStyle.NONE)
-        val ids = IntArray(1)
-        GLES30.glGenBuffers(1, ids, 0)
-        val mb = buildCarBodyMesh(skin, spec.shape, isGhost = false, kit = kit, decal = decal, isPolice = isPolice)
-        uploadFloatBuffer(ids[0], mb.toFloatBuffer())
-        val entry = ids[0] to mb.vertexCount
-        carBodyMeshCache[key] = entry
-        return entry
-    }
 
-    private fun getOrCreateWheelVbo(wheelId: String): Pair<Int, Int> {
-        wheelMeshCache[wheelId]?.let { return it }
-        val style = EmberWheelStyle.entries.firstOrNull { it.id == wheelId } ?: EmberWheelStyle.STOCK_ALLOY
-        val ids = IntArray(1)
-        GLES30.glGenBuffers(1, ids, 0)
-        val mesh = buildWheelMesh(style.rimColorHex)
-        uploadFloatBuffer(ids[0], mesh.toFloatBuffer())
-        val entry = ids[0] to mesh.vertexCount
-        wheelMeshCache[wheelId] = entry
-        return entry
-    }
+        fxBuilder.clear()
 
-    private fun buildStaticCarAndSkyBuffers() {
-        getOrCreateCarBodyVbo("gt_ember")
-        val (_, _) = getOrCreateWheelVbo("stock")
-
-        val extraIds = IntArray(10)
-        GLES30.glGenBuffers(10, extraIds, 0)
-
-        // Ghost mesh (cyan-cream translucent silhouette)
-        carGhostVboId = extraIds[0]
-        val ghostMesh = buildCarBodyMesh(
-            intArrayOf(0xFFA8D8EA.toInt(), 0xFFEAF7FA.toInt(), 0xFF619BB3.toInt(), 0xFF3E6C80.toInt(), 0xFFFFFFFF.toInt()),
-            shape = EmberBodyShape.TRACK_COUPE,
-            isGhost = true,
-        )
-        carGhostVertexCount = ghostMesh.vertexCount
-        uploadFloatBuffer(carGhostVboId, ghostMesh.toFloatBuffer())
-
-        // Taillights idle vs braking
-        tailIdleVboId = extraIds[1]
-        val idleMesh = buildTaillightsMesh(braking = false)
-        tailIdleCount = idleMesh.vertexCount
-        uploadFloatBuffer(tailIdleVboId, idleMesh.toFloatBuffer())
-
-        brakeLightVboId = extraIds[2]
-        val brakeMesh = buildTaillightsMesh(braking = true)
-        brakeLightCount = brakeMesh.vertexCount
-        uploadFloatBuffer(brakeLightVboId, brakeMesh.toFloatBuffer())
-
-        // 3D Default Wheel
-        wheelVboId = extraIds[3]
-        val wheelMesh = buildWheelMesh(EmberWheelStyle.STOCK_ALLOY.rimColorHex)
-        wheelVertexCount = wheelMesh.vertexCount
-        uploadFloatBuffer(wheelVboId, wheelMesh.toFloatBuffer())
-
-        // Police Lightbars (Red/Blue toggle VBOs)
-        policeBarRedVboId = extraIds[7]
-        val pRed = WorldMeshBuilder(initialFloats = 128, negateZ = true).apply {
-            addBox(this, -0.52f, -0.02f, 1.32f, 1.46f, -0.25f, 0.05f, 0xFFFF1A1A.toInt())
-            addBox(this, 0.02f, 0.52f, 1.32f, 1.46f, -0.25f, 0.05f, 0xFF1F3868.toInt())
+        // 1. Road-Aligned Tyre Skidmarks along actual car yaw/curve tangent
+        for (i in 0 until skidMax) {
+            if (!skidActive[i]) continue
+            val sa = skidSin[i]
+            val ca = skidCos[i]
+            val hw = 0.13f; val hl = 0.44f
+            for (sIdx in 0..1) {
+                val p = i * 2 + sIdx
+                val x = skidWx[p]; val y = skidWy[p]; val z = skidWz[p]
+                val rx = ca * hw; val rz = -sa * hw
+                val fx = sa * hl; val fz = ca * hl
+                fxBuilder.quad(
+                    floatArrayOf(x - rx - fx, y, z + rz + fz),
+                    floatArrayOf(x + rx - fx, y, z - rz + fz),
+                    floatArrayOf(x + rx + fx, y, z - rz - fz),
+                    floatArrayOf(x - rx + fx, y, z + rz - fz),
+                    0x5C111318, PbrMeshBuilder.MAT_MATTE, 0.85f,
+                )
+            }
         }
-        uploadFloatBuffer(policeBarRedVboId, pRed.toFloatBuffer())
 
-        policeBarBlueVboId = extraIds[8]
-        val pBlue = WorldMeshBuilder(initialFloats = 128, negateZ = true).apply {
-            addBox(this, -0.52f, -0.02f, 1.32f, 1.46f, -0.25f, 0.05f, 0xFF551118.toInt())
-            addBox(this, 0.02f, 0.52f, 1.32f, 1.46f, -0.25f, 0.05f, 0xFF288CFF.toInt())
+        // 2. Subtle genuine heavy-drift tyre smoke & contact sparks
+        if (!low) {
+            for (i in 0 until smokeMax) {
+                if (smkLife[i] <= 0f) continue
+                smkLife[i] -= dtF * 1.6f; smkY[i] += dtF * 0.9f
+                val r = (0.30f - smkLife[i] * 0.15f).coerceIn(0.10f, 0.34f)
+                val x = smkX[i]; val y = smkY[i]; val z = smkZ[i]
+                fxBuilder.quad(floatArrayOf(x - r, y, z), floatArrayOf(x + r, y, z), floatArrayOf(x + r, y + r * 1.1f, z), floatArrayOf(x - r, y + r * 1.1f, z), 0x2ADAD4CC, PbrMeshBuilder.MAT_MATTE, 0.90f)
+            }
+            for (i in 0 until sparkMax) {
+                if (spkLife[i] <= 0f) continue
+                spkLife[i] -= dtF * 1.8f; spkX[i] += spkVx[i] * dtF; spkY[i] += spkVy[i] * dtF; spkZ[i] += spkVz[i] * dtF; spkVy[i] -= 14f * dtF
+                val x = spkX[i]; val y = max(0.05f, spkY[i]); val z = spkZ[i]
+                fxBuilder.quad(floatArrayOf(x - 0.07f, y, z), floatArrayOf(x + 0.07f, y, z), floatArrayOf(x + 0.10f, y + 0.14f, z - 0.10f), floatArrayOf(x - 0.04f, y + 0.11f, z - 0.10f), 0xFFFFCE52.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+            }
         }
-        uploadFloatBuffer(policeBarBlueVboId, pBlue.toFloatBuffer())
 
-        // Forward Headlight Light Cones on Road
-        headlightVboId = extraIds[9]
-        val hl = WorldMeshBuilder(initialFloats = 128, negateZ = true).apply {
-            val glow = 0x55FFF4C4.toInt()
-            quad(floatArrayOf(-0.82f, 0.04f, 2.2f), floatArrayOf(-0.42f, 0.04f, 2.2f), floatArrayOf(-0.15f, 0.04f, 19.0f), floatArrayOf(-2.4f, 0.04f, 19.0f), glow)
-            quad(floatArrayOf(0.42f, 0.04f, 2.2f), floatArrayOf(0.82f, 0.04f, 2.2f), floatArrayOf(2.4f, 0.04f, 19.0f), floatArrayOf(0.15f, 0.04f, 19.0f), glow)
+        // 3. Water-Only Spray on Rain/Moisture + Gravel/Mud/Snow Plumes on Loose Rally Surfaces
+        val sprayBudget = if (low) 6 else 12
+        for (car in frame.cars) {
+            if (car.jumpY > 0.15 || car.eliminated || car.v < 12.0) continue
+            if (abs(car.s - focusCar.s) > 95.0) continue
+            val isLooseSurf = car.surfaceMat == com.duelarena.core.EmberSurfaceMaterial.GRAVEL ||
+                car.surfaceMat == com.duelarena.core.EmberSurfaceMaterial.MUD ||
+                car.surfaceMat == com.duelarena.core.EmberSurfaceMaterial.GRASS ||
+                car.surfaceMat == com.duelarena.core.EmberSurfaceMaterial.SNOW ||
+                car.surfaceMat == com.duelarena.core.EmberSurfaceMaterial.SHOULDER
+            val onEdgeDrainL = (car.x - 0.96) in -5.55..-4.48
+            val onEdgeDrainR = (car.x + 0.96) in 4.48..5.55
+            val wetL = max(car.wheelWetL, if (onEdgeDrainL) 0.38 else 0.0)
+            val wetR = max(car.wheelWetR, if (onEdgeDrainR) 0.38 else 0.0)
+            if (!isLooseSurf && wetL < 0.25 && wetR < 0.25 && (!isStormRain || car.wheelWaterDepth < 0.2)) continue
+
+            val rNode = EmberEngine.at(frame.road, car.s - 1.45)
+            val spdFactor = ((car.v - 12.0) / 48.0).coerceIn(0.2, 1.0).toFloat()
+            val plCount = if (car.index == focusCar.index) sprayBudget else 4
+            for (wIdx in 0 until plCount) {
+                val isRight = (wIdx and 1) == 1
+                val trackWet = (if (isLooseSurf) 0.72 else if (isRight) wetR else wetL).toFloat().coerceIn(0f, 1f)
+                if (trackWet < 0.25f) continue
+                val phase = detHash(wIdx * 59 + car.index * 17 + (frame.timeSec * 90).toInt())
+                val spreadX = (if (isRight) 0.96f else -0.96f) + (phase - 0.5f) * 0.24f
+                val backM = (wIdx / 2) * (0.42f + car.wheelWaterDepth.toFloat() * 0.55f)
+                val sx = (rNode.x + cos(rNode.a) * (car.x + spreadX) - sin(rNode.a) * backM).toFloat()
+                val sz = -(rNode.z - sin(rNode.a) * (car.x + spreadX) - cos(rNode.a) * backM).toFloat()
+                val sy = (rNode.y + 0.14 + phase * (0.36 + trackWet * 0.45) * spdFactor).toFloat()
+                val szQ = 0.14f + trackWet * 0.13f * spdFactor
+                var sprayCol = when (car.surfaceMat) {
+                    com.duelarena.core.EmberSurfaceMaterial.SNOW -> 0x8CEAF4FA.toInt()
+                    com.duelarena.core.EmberSurfaceMaterial.MUD, com.duelarena.core.EmberSurfaceMaterial.GRAVEL,
+                    com.duelarena.core.EmberSurfaceMaterial.GRASS, com.duelarena.core.EmberSurfaceMaterial.SHOULDER -> 0x6A7E644A
+                    else -> 0x5EE6EEF5
+                }
+                if (isNightScene && !low) {
+                    val remSprayS = if (frame.classicHandling) car.s else (car.s % max(1, frame.trackLen))
+                    val localRgb = EmberEngine.sampleLocalLightRgb(cachedTrackLights, remSprayS, car.x, 0.4, visAtten.toDouble())
+                    var beamBoost = 0f
+                    for (other in frame.cars) {
+                        if (other.index == car.index || other.eliminated) continue
+                        val behindGap = car.s - other.s
+                        if (behindGap in 2.5..28.0 && abs(other.x - car.x) < 4.2) {
+                            beamBoost = max(beamBoost, (1.0f - (behindGap / 28.0).toFloat()).coerceIn(0.25f, 1.0f))
+                        }
+                    }
+                    val sr = ((0.52f + localRgb[0] * 0.48f + beamBoost * 0.45f) * 255f).toInt().coerceIn(70, 255)
+                    val sg = ((0.58f + localRgb[1] * 0.42f + beamBoost * 0.42f) * 255f).toInt().coerceIn(80, 255)
+                    val sb = ((0.68f + localRgb[2] * 0.45f + beamBoost * 0.36f) * 255f).toInt().coerceIn(95, 255)
+                    val sa = (108 + (beamBoost * 84f).toInt()).coerceIn(90, 210)
+                    sprayCol = (sa shl 24) or (sr shl 16) or (sg shl 8) or sb
+                }
+                fxBuilder.quad(floatArrayOf(sx - szQ, sy, sz), floatArrayOf(sx + szQ, sy, sz), floatArrayOf(sx + szQ * 0.6f, sy + szQ * 1.2f, sz), floatArrayOf(sx - szQ * 0.6f, sy + szQ * 1.2f, sz), sprayCol, PbrMeshBuilder.MAT_MATTE, 0.5f)
+            }
         }
-        headlightVertexCount = hl.vertexCount
-        uploadFloatBuffer(headlightVboId, hl.toFloatBuffer())
 
-        // Ground Contact Shadow Quad
-        shadowVboId = extraIds[4]
-        val shadowMesh = WorldMeshBuilder(initialFloats = 128, negateZ = true)
-        shadowMesh.quad(
-            floatArrayOf(-1.14f, 0.03f, -2.26f),
-            floatArrayOf(1.18f, 0.03f, -2.26f),
-            floatArrayOf(1.22f, 0.03f, 2.15f),
-            floatArrayOf(-1.12f, 0.03f, 2.15f),
-            0xB00F0D18.toInt(),
-        )
-        shadowVertexCount = shadowMesh.vertexCount
-        uploadFloatBuffer(shadowVboId, shadowMesh.toFloatBuffer())
-
-        // Twin Boost Flame Cone Mesh
-        flameVboId = extraIds[5]
-        val flameMesh = WorldMeshBuilder(initialFloats = 256, negateZ = true)
-        flameMesh.quad(floatArrayOf(-0.08f, 0.03f, 0f), floatArrayOf(0.08f, 0.03f, 0f), floatArrayOf(0.01f, 0f, -1.65f), floatArrayOf(-0.01f, 0f, -1.65f), 0xCCFF7528.toInt())
-        flameMesh.quad(floatArrayOf(-0.045f, 0.01f, 0f), floatArrayOf(0.045f, 0.01f, 0f), floatArrayOf(0.005f, 0f, -0.92f), floatArrayOf(-0.005f, 0f, -0.92f), 0xFFFFF8C1.toInt())
-        flameVertexCount = flameMesh.vertexCount
-        uploadFloatBuffer(flameVboId, flameMesh.toFloatBuffer())
-
-        // Sky Fullscreen Triangle Pair
-        skyQuadVboId = extraIds[6]
-        val skyData = floatArrayOf(
-            -1f, 1f, 0f, 0f,
-            1f, 1f, 1f, 0f,
-            1f, -1f, 1f, 1f,
-            -1f, 1f, 0f, 0f,
-            1f, -1f, 1f, 1f,
-            -1f, -1f, 0f, 1f,
-        )
-        uploadFloatBuffer(skyQuadVboId, floatArrayToBuffer(skyData))
-
-        // Car Wear Scratch streaks (primer grey/white scuff marks on doors & hood)
-        val wearIds = IntArray(4)
-        GLES30.glGenBuffers(4, wearIds, 0)
-        scratchVboId = wearIds[0]
-        val scratchMesh = WorldMeshBuilder(initialFloats = 192, negateZ = true).apply {
-            val scCol = 0xFFD0C9BD.toInt()
-            quad(floatArrayOf(-0.62f, 0.90f, 0.52f), floatArrayOf(-0.34f, 0.90f, 0.52f), floatArrayOf(-0.42f, 0.85f, 1.55f), floatArrayOf(-0.56f, 0.85f, 1.55f), scCol)
-            quad(floatArrayOf(0.99f, 0.55f, -0.8f), floatArrayOf(1.01f, 0.63f, -0.8f), floatArrayOf(1.01f, 0.72f, 1.1f), floatArrayOf(0.99f, 0.62f, 1.1f), scCol)
-            quad(floatArrayOf(-1.01f, 0.63f, -0.9f), floatArrayOf(-0.99f, 0.55f, -0.9f), floatArrayOf(-0.99f, 0.61f, 0.9f), floatArrayOf(-1.01f, 0.71f, 0.9f), scCol)
+        // 3B. Cold-Air Idle / Low-Speed Exhaust Vapour Wisps (Summit Run, Khardung, Fog, or Night)
+        if (!low && com.duelarena.core.EmberM3Systems.isColdAirCondition(frame.trackId, frame.timeOfDay, frame.weather)) {
+            for (car in frame.cars) {
+                if (car.eliminated || car.v > 20.0 || abs(car.s - focusCar.s) > 60.0) continue
+                val idleStrength = ((20.0 - car.v) / 20.0).coerceIn(0.25, 1.0).toFloat()
+                val rNode = EmberEngine.at(frame.road, car.s - 2.35)
+                val wispCount = if (car.index == focusCar.index) 6 else 2
+                for (w in 0 until wispCount) {
+                    val sidePipe = if ((w and 1) == 0) -0.58f else 0.58f
+                    val tickDrift = ((frame.timeSec * 5.0 + w * 0.37) % 1.0).toFloat()
+                    val driftUp = 0.20f + tickDrift * 0.55f * idleStrength
+                    val driftBack = tickDrift * (0.45f + (car.v.toFloat() * 0.04f))
+                    val px = (rNode.x + cos(rNode.a) * (car.x + sidePipe) - sin(rNode.a) * driftBack).toFloat()
+                    val pz = -(rNode.z - sin(rNode.a) * (car.x + sidePipe) - cos(rNode.a) * driftBack).toFloat()
+                    val py = (rNode.y + driftUp).toFloat()
+                    val qR = (0.09f + tickDrift * 0.12f)
+                    val al = ((1f - tickDrift) * 72f * idleStrength).toInt().coerceIn(8, 84)
+                    val col = (al shl 24) or 0xE6EDF5
+                    fxBuilder.quad(floatArrayOf(px - qR, py, pz), floatArrayOf(px + qR, py, pz), floatArrayOf(px + qR * 1.15f, py + qR * 1.4f, pz), floatArrayOf(px - qR * 1.15f, py + qR * 1.4f, pz), col, PbrMeshBuilder.MAT_MATTE, 0.85f)
+                }
+            }
         }
-        scratchVertexCount = scratchMesh.vertexCount
-        uploadFloatBuffer(scratchVboId, scratchMesh.toFloatBuffer())
 
-        // Rival Heated/Nemesis Floating Chevron Diamond
-        rivalMarkerVboId = wearIds[1]
-        val rivalMesh = WorldMeshBuilder(initialFloats = 128, negateZ = true).apply {
-            addBox(this, -0.22f, 0.22f, 1.98f, 2.35f, -0.18f, 0.18f, 0xFFED421F.toInt())
-            addBox(this, -0.12f, 0.12f, 2.35f, 2.52f, -0.12f, 0.12f, 0xFFFFD06F.toInt())
+        // 3C. Long Drive Ahead Fork Overhead Signage Banner
+        frame.forkOffer?.let { offer ->
+            val signS = offer.triggerS - 18.0
+            if ((signS - focusCar.s) in -6.0..240.0) {
+                val fNode = EmberEngine.at(frame.road, signS)
+                val saF = sin(fNode.a).toFloat(); val caF = cos(fNode.a).toFloat()
+                val wx = fNode.x.toFloat(); val wy = fNode.y.toFloat(); val wz = -fNode.z.toFloat()
+                // Left amber branch board (-3.4..-0.2m), Right teal branch board (+0.2..+3.4m)
+                val l0x = wx - caF * 4.4f; val l0z = wz + saF * 4.4f
+                val m0x = wx - caF * 0.25f; val m0z = wz + saF * 0.25f
+                val m1x = wx + caF * 0.25f; val m1z = wz - saF * 0.25f
+                val r0x = wx + caF * 4.4f; val r0z = wz - saF * 4.4f
+                fxBuilder.quad(floatArrayOf(l0x, wy + 4.2f, l0z), floatArrayOf(m0x, wy + 4.2f, m0z), floatArrayOf(m0x, wy + 5.7f, m0z), floatArrayOf(l0x, wy + 5.7f, l0z), 0xE6C53119.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+                fxBuilder.quad(floatArrayOf(m1x, wy + 4.2f, m1z), floatArrayOf(r0x, wy + 4.2f, r0z), floatArrayOf(r0x, wy + 5.7f, r0z), floatArrayOf(m1x, wy + 5.7f, m1z), 0xE61F6E7A.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+            }
         }
-        rivalMarkerVertexCount = rivalMesh.vertexCount
-        uploadFloatBuffer(rivalMarkerVboId, rivalMesh.toFloatBuffer())
 
-        // Dynamic Sabotage Obstacle Meshes (placed mid-race by Spectators)
-        dynBarrierVboId = wearIds[2]
-        val dynBarMesh = WorldMeshBuilder(initialFloats = 128, negateZ = true).apply {
-            addBox(this, -1.05f, 1.05f, 0.0f, 0.92f, -0.9f, 0.9f, 0xFFD93018.toInt())
-            addBox(this, -0.78f, 0.78f, 0.35f, 0.68f, -0.93f, 0.93f, 0xFFFFF1D4.toInt())
-            addBox(this, -0.24f, 0.24f, 0.92f, 1.18f, -0.24f, 0.24f, 0xFFFFC845.toInt())
+        // 4. Night mist wisps & Cockpit windscreen droplets when raining
+        if (isStormRain) {
+            if (isNightScene && highTier && isFog) {
+                val lap = if (frame.classicHandling || focusCar.s < 0.0) 0 else floor(focusCar.s / max(1, frame.trackLen)).toInt()
+                val remS = if (frame.classicHandling) focusCar.s else (focusCar.s - lap * frame.trackLen)
+                for (lt in cachedTrackLights) {
+                    if (lt.s - remS !in -14.0..92.0) continue
+                    val lNode = EmberEngine.at(frame.road, lt.s)
+                    val mx = (lNode.x + cos(lNode.a) * (lt.x * 0.45) + (if (frame.classicHandling) 0.0 else lap * frame.lapSpanX.toDouble())).toFloat()
+                    val mz = -(lNode.z - sin(lNode.a) * (lt.x * 0.45) + (if (frame.classicHandling) 0.0 else lap * frame.lapSpanZ.toDouble())).toFloat()
+                    val my = (lNode.y + 0.55).toFloat()
+                    val mr = ((0.35f + lt.r * 0.65f) * 255f).toInt().coerceIn(0, 255)
+                    val mg = ((0.38f + lt.g * 0.62f) * 255f).toInt().coerceIn(0, 255)
+                    val mb = ((0.42f + lt.b * 0.58f) * 255f).toInt().coerceIn(0, 255)
+                    val mistCol = (0x24 shl 24) or (mr shl 16) or (mg shl 8) or mb
+                    fxBuilder.quad(floatArrayOf(mx - 3.2f, my, mz), floatArrayOf(mx + 3.2f, my, mz), floatArrayOf(mx + 2.7f, my + 1.65f, mz), floatArrayOf(mx - 2.7f, my + 1.65f, mz), mistCol, PbrMeshBuilder.MAT_MATTE, 0.8f)
+                }
+            }
+            if (isCockpit && !low) {
+                if (!rainDropsInit) {
+                    rainDropsInit = true
+                    for (k in 0 until waterDropMax) {
+                        rainDropX[k] = (detHash(k * 31) - 0.5f) * 1.15f; rainDropY[k] = detHash(k * 73) * 0.52f + 0.92f; rainDropSpeed[k] = 0.24f + detHash(k * 101) * 0.30f
+                    }
+                }
+                val rFocus = EmberEngine.at(frame.road, focusCar.s)
+                val wiperAng = sin(frame.timeSec * 5.2).toFloat() * 0.76f
+                val sa = sin(rFocus.a).toFloat(); val ca = cos(rFocus.a).toFloat()
+                for (k in 0 until waterDropMax) {
+                    rainDropY[k] -= dtF * rainDropSpeed[k]
+                    if (rainDropY[k] < 0.90f) { rainDropY[k] = 1.42f; rainDropX[k] = (detHash(k * 31 + (frame.timeSec * 30).toInt()) - 0.5f) * 1.15f }
+                    val dxW = rainDropX[k] - (-0.10f); val dyW = rainDropY[k] - 0.89f
+                    if (abs(atan2(dxW, max(0.05f, dyW)) - wiperAng) < 0.26f && (dxW * dxW + dyW * dyW) < 0.32f) continue
+                    val cabRelX = (focusCar.x - 0.30f + rainDropX[k]); val forwardZ = 0.58f
+                    val px = (rFocus.x + ca * cabRelX + sa * forwardZ).toFloat()
+                    val pz = -(rFocus.z - sa * cabRelX + ca * forwardZ).toFloat()
+                    val py = rFocus.y.toFloat() + focusCar.jumpY.toFloat() + rainDropY[k]
+                    fxBuilder.quad(floatArrayOf(px - 0.012f, py, pz), floatArrayOf(px + 0.012f, py, pz), floatArrayOf(px + 0.008f, py + 0.036f, pz), floatArrayOf(px - 0.008f, py + 0.036f, pz), 0x99DFEEFA.toInt(), PbrMeshBuilder.MAT_GLASS, 0.1f)
+                }
+            }
         }
-        dynBarrierVertexCount = dynBarMesh.vertexCount
-        uploadFloatBuffer(dynBarrierVboId, dynBarMesh.toFloatBuffer())
 
-        dynSlickVboId = wearIds[3]
-        val dynSlickMesh = WorldMeshBuilder(initialFloats = 128, negateZ = true).apply {
-            quad(floatArrayOf(-2.15f, 0.032f, -7.0f), floatArrayOf(2.15f, 0.032f, -7.0f), floatArrayOf(2.15f, 0.032f, 7.0f), floatArrayOf(-2.15f, 0.032f, 7.0f), 0xDD1A3E59.toInt())
-            quad(floatArrayOf(-1.2f, 0.036f, -5.0f), floatArrayOf(1.2f, 0.036f, -5.0f), floatArrayOf(1.2f, 0.036f, 5.0f), floatArrayOf(-1.2f, 0.036f, 5.0f), 0xDD285F7D.toInt())
-        }
-        dynSlickVertexCount = dynSlickMesh.vertexCount
-        uploadFloatBuffer(dynSlickVboId, dynSlickMesh.toFloatBuffer())
+        val verts = fxBuilder.vertexCount
+        if (verts <= 0) return
+        Matrix.setIdentityM(modelMatrix, 0)
+        GLES30.glUniformMatrix4fv(wMvpLoc, 1, false, vpMatrix, 0)
+        GLES30.glUniformMatrix4fv(wModelLoc, 1, false, modelMatrix, 0)
+        GLES30.glUniform1f(wAlphaLoc, 1.0f)
+        val writtenFloats = fxBuilder.fillDirectBuffer(fxDirectBuf)
+        if (writtenFloats <= 0) return
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, fxVboId)
+        GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, writtenFloats * 4, fxDirectBuf)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glDepthMask(false)
+        bindWorldBuffer(fxVboId)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, writtenFloats / 14)
+        GLES30.glDepthMask(true)
+        GLES30.glDisable(GLES30.GL_BLEND)
     }
 
     private fun drawDynamicFeature3D(feat: EmberRoadFeature, road: List<RoadNode>) {
@@ -1184,457 +1832,283 @@ class EmberGlRenderer(
         GLES30.glUniform1f(wAlphaLoc, 1.0f)
         when (feat.kind) {
             EmberFeatureKind.CHICANE_BARRIER -> if (dynBarrierVboId != 0) {
-                bindWorldBuffer(dynBarrierVboId)
-                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, dynBarrierVertexCount)
+                bindWorldBuffer(dynBarrierVboId); GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, dynBarrierVertexCount)
             }
             EmberFeatureKind.WET_SLICK -> if (dynSlickVboId != 0) {
-                bindWorldBuffer(dynSlickVboId)
-                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, dynSlickVertexCount)
+                bindWorldBuffer(dynSlickVboId); GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, dynSlickVertexCount)
             }
             else -> Unit
         }
     }
 
-    private fun buildCarBodyMesh(
-        skin: IntArray,
-        shape: EmberBodyShape,
-        isGhost: Boolean,
-        kit: EmberBodyKit = EmberBodyKit.STOCK,
-        decal: EmberDecalStyle = EmberDecalStyle.NONE,
-        isPolice: Boolean = false,
-    ): WorldMeshBuilder {
-        val (coat, hi, lo, shade, edge) = skin
-        val glass = if (isGhost) coat else 0xFF122431.toInt()
-        val carbon = if (isGhost) shade else 0xFF11171E.toInt()
-        val creamPlate = if (isGhost) edge else 0xFFFFF1D4.toInt()
-        val m = WorldMeshBuilder(initialFloats = 5600, negateZ = true)
-        val wideExpand = if (kit == EmberBodyKit.WIDEBODY) 0.11f else 0f
-
-        fun symQuad(col: Int, a: FloatArray, b: FloatArray, c: FloatArray, d: FloatArray) {
-            m.quad(a, b, c, d, col)
-            m.quad(
-                floatArrayOf(-b[0], b[1], b[2]),
-                floatArrayOf(-a[0], a[1], a[2]),
-                floatArrayOf(-d[0], d[1], d[2]),
-                floatArrayOf(-c[0], c[1], c[2]),
-                col,
-            )
-        }
-
-        if (shape == EmberBodyShape.BOXY_4X4_SUV) {
-            // Rugged Boxy 4x4 SUV Silhouette (Thar Roxx, Scorpio-N, Fortuner, Defender):
-            // High ground clearance, upright boxy roof + roof rack, wide flared wheel arches & tailgate spare tire!
-            val hardTop = if (isGhost) shade else if (isPolice) 0xFFFFFFFF.toInt() else 0xFF1B1F26.toInt()
-            // High hood & boxy front fenders
-            m.quad(floatArrayOf(-0.98f - wideExpand, 1.05f, 0.55f), floatArrayOf(0.98f + wideExpand, 1.05f, 0.55f), floatArrayOf(0.96f + wideExpand, 0.98f, 2.02f), floatArrayOf(-0.96f - wideExpand, 0.98f, 2.02f), hi)
-            // Flat upright matte hardtop roof
-            m.quad(floatArrayOf(-0.88f, 1.78f, -1.68f), floatArrayOf(0.88f, 1.78f, -1.68f), floatArrayOf(0.86f, 1.78f, 0.42f), floatArrayOf(-0.86f, 1.78f, 0.42f), hardTop)
-            // Upright raked front windshield & square rear glass
-            m.quad(floatArrayOf(-0.84f, 1.75f, 0.42f), floatArrayOf(0.84f, 1.75f, 0.42f), floatArrayOf(0.90f, 1.07f, 1.04f), floatArrayOf(-0.90f, 1.07f, 1.04f), glass)
-            m.quad(floatArrayOf(-0.84f, 1.12f, -1.96f), floatArrayOf(0.84f, 1.12f, -1.96f), floatArrayOf(0.84f, 1.74f, -1.68f), floatArrayOf(-0.84f, 1.74f, -1.68f), glass)
-            // Tall slab body sides + matte black wheel flare skirts
-            symQuad(shade, floatArrayOf(1.04f + wideExpand, 0.34f, -2.02f), floatArrayOf(1.04f + wideExpand, 1.08f, -2.02f), floatArrayOf(1.00f + wideExpand, 1.05f, 2.00f), floatArrayOf(1.00f + wideExpand, 0.34f, 2.00f))
-            symQuad(carbon, floatArrayOf(1.05f + wideExpand, 0.30f, -2.05f), floatArrayOf(1.12f + wideExpand, 0.52f, -2.04f), floatArrayOf(1.12f + wideExpand, 0.52f, 1.98f), floatArrayOf(1.05f + wideExpand, 0.30f, 1.98f))
-            // Side cabin pillars & windows
-            symQuad(hardTop, floatArrayOf(0.87f, 1.08f, -1.92f), floatArrayOf(0.86f, 1.76f, -1.68f), floatArrayOf(0.85f, 1.76f, 0.42f), floatArrayOf(0.90f, 1.08f, 0.56f))
-            symQuad(glass, floatArrayOf(0.90f, 1.15f, -1.55f), floatArrayOf(0.88f, 1.66f, -1.42f), floatArrayOf(0.88f, 1.66f, 0.30f), floatArrayOf(0.91f, 1.15f, 0.44f))
-            // Roof rails + Amber LED Light Bar on roof front
-            symQuad(carbon, floatArrayOf(0.76f, 1.78f, -1.55f), floatArrayOf(0.82f, 1.88f, -1.55f), floatArrayOf(0.82f, 1.88f, 0.32f), floatArrayOf(0.76f, 1.78f, 0.32f))
-            m.quad(floatArrayOf(-0.68f, 1.80f, 0.28f), floatArrayOf(0.68f, 1.80f, 0.28f), floatArrayOf(0.68f, 1.92f, 0.36f), floatArrayOf(-0.68f, 1.92f, 0.36f), edge)
-            // Square tailgate (white police panel if interceptor), armored steel rear bumper & plate (flush with rear lights at -2.17f)
-            val tailColor = if (isPolice) 0xFFFFFFFF.toInt() else coat
-            m.quad(floatArrayOf(-1.02f - wideExpand, 0.40f, -2.17f), floatArrayOf(1.02f + wideExpand, 0.40f, -2.17f), floatArrayOf(0.98f + wideExpand, 1.10f, -2.13f), floatArrayOf(-0.98f - wideExpand, 1.10f, -2.13f), tailColor)
-            m.quad(floatArrayOf(-1.08f - wideExpand, 0.24f, -2.24f), floatArrayOf(1.08f + wideExpand, 0.24f, -2.24f), floatArrayOf(1.08f + wideExpand, 0.45f, -2.22f), floatArrayOf(-1.08f - wideExpand, 0.45f, -2.22f), carbon)
-            m.quad(floatArrayOf(-0.62f, 0.50f, -2.19f), floatArrayOf(-0.20f, 0.50f, -2.19f), floatArrayOf(-0.20f, 0.66f, -2.19f), floatArrayOf(-0.62f, 0.66f, -2.19f), creamPlate)
-            if (decal != EmberDecalStyle.NONE) {
-                m.quad(floatArrayOf(-0.34f, 1.79f, -1.5f), floatArrayOf(0.34f, 1.79f, -1.5f), floatArrayOf(0.34f, 1.79f, 0.3f), floatArrayOf(-0.34f, 1.79f, 0.3f), edge)
-            }
-            // Full-size Tailgate-Mounted Spare Tire + Center Alloy Cap!
-            if (!isGhost) {
-                addDisc(m, 0.08f, 0.88f, -2.26f, 0.43f, 0xFF0E121A.toInt(), 16)
-                addDisc(m, 0.08f, 0.88f, -2.30f, 0.24f, 0xFF838896.toInt(), 12)
-                addDisc(m, 0.08f, 0.88f, -2.32f, 0.11f, coat, 10)
-            }
-            return m
-        }
-
-        val roofHeight = when (shape) {
-            EmberBodyShape.LOW_SUPERCAR -> 1.17f
-            EmberBodyShape.HYPER_WEDGE -> 1.15f
-            EmberBodyShape.MUSCLE_GT -> 1.32f
-            else -> 1.30f
-        }
-        val wingHeight = when {
-            kit == EmberBodyKit.GT_AERO -> 1.24f
-            shape == EmberBodyShape.HYPER_WEDGE -> 1.16f
-            shape == EmberBodyShape.LOW_SUPERCAR -> 1.10f
-            shape == EmberBodyShape.MUSCLE_GT -> 1.03f
-            else -> 1.086f
-        }
-
-        // Front hood, nose splitter, lower flanks & upper fenders
-        m.quad(floatArrayOf(-0.96f - wideExpand, 0.72f, 0.60f), floatArrayOf(0.96f + wideExpand, 0.72f, 0.60f), floatArrayOf(0.88f + wideExpand, 0.52f, 2.12f), floatArrayOf(-0.88f - wideExpand, 0.52f, 2.12f), hi)
-        m.quad(floatArrayOf(-0.92f - wideExpand, 0.17f, 2.14f), floatArrayOf(0.92f + wideExpand, 0.17f, 2.14f), floatArrayOf(0.88f + wideExpand, 0.52f, 2.12f), floatArrayOf(-0.88f - wideExpand, 0.52f, 2.12f), lo)
-        if (kit != EmberBodyKit.STOCK) {
-            m.quad(floatArrayOf(-1.12f - wideExpand, 0.12f, -2.34f), floatArrayOf(1.12f + wideExpand, 0.12f, -2.34f), floatArrayOf(1.06f + wideExpand, 0.14f, -2.14f), floatArrayOf(-1.06f - wideExpand, 0.14f, -2.14f), carbon)
-        }
-        // Roof, windshield, cabin sides & louvered fastback rear glass
-        m.quad(floatArrayOf(-0.63f, roofHeight, -0.36f), floatArrayOf(0.63f, roofHeight, -0.36f), floatArrayOf(0.62f, roofHeight + 0.005f, 0.57f), floatArrayOf(-0.62f, roofHeight + 0.005f, 0.57f), coat)
-        m.quad(floatArrayOf(-0.62f, roofHeight - 0.01f, 0.57f), floatArrayOf(0.62f, roofHeight - 0.01f, 0.57f), floatArrayOf(0.75f, 0.80f, 1.48f), floatArrayOf(-0.75f, 0.80f, 1.48f), glass)
-        m.quad(floatArrayOf(-0.75f, 0.85f, -1.57f), floatArrayOf(0.75f, 0.85f, -1.57f), floatArrayOf(0.61f, roofHeight - 0.04f, -0.38f), floatArrayOf(-0.61f, roofHeight - 0.04f, -0.38f), glass)
-        // Windshield sheen reflection stripe
-        m.quad(floatArrayOf(-0.58f, roofHeight - 0.06f, -0.43f), floatArrayOf(0.58f, roofHeight - 0.06f, -0.43f), floatArrayOf(0.63f, roofHeight - 0.18f, -0.74f), floatArrayOf(-0.62f, roofHeight - 0.25f, -0.94f), 0xFF385566.toInt())
-
-        // Decals (Stripes, Side Blade, Checkered or Heritage Tricolor)
-        if (decal == EmberDecalStyle.RACING_STRIPES || shape == EmberBodyShape.MUSCLE_GT || shape == EmberBodyShape.HYPER_WEDGE) {
-            for (sx in floatArrayOf(-0.18f, 0.18f)) {
-                m.quad(floatArrayOf(sx - 0.09f, roofHeight + 0.012f, -0.34f), floatArrayOf(sx + 0.09f, roofHeight + 0.012f, -0.34f), floatArrayOf(sx + 0.09f, roofHeight + 0.015f, 0.55f), floatArrayOf(sx - 0.09f, roofHeight + 0.015f, 0.55f), edge)
-                m.quad(floatArrayOf(sx - 0.10f, 0.865f, -2.08f), floatArrayOf(sx + 0.10f, 0.865f, -2.08f), floatArrayOf(sx + 0.10f, 0.87f, -1.58f), floatArrayOf(sx - 0.10f, 0.87f, -1.58f), edge)
-            }
-        } else if (decal == EmberDecalStyle.TRICOLOR) {
-            val tri = intArrayOf(0xFFFF9933.toInt(), 0xFFFFFFFF.toInt(), 0xFF138808.toInt())
-            tri.forEachIndexed { idx, col ->
-                val sx = -0.20f + idx * 0.20f
-                m.quad(floatArrayOf(sx - 0.09f, roofHeight + 0.013f, -0.34f), floatArrayOf(sx + 0.09f, roofHeight + 0.013f, -0.34f), floatArrayOf(sx + 0.09f, roofHeight + 0.015f, 0.55f), floatArrayOf(sx - 0.09f, roofHeight + 0.015f, 0.55f), col)
-                m.quad(floatArrayOf(sx - 0.09f, 0.866f, -2.08f), floatArrayOf(sx + 0.09f, 0.866f, -2.08f), floatArrayOf(sx + 0.09f, 0.87f, -1.58f), floatArrayOf(sx - 0.09f, 0.87f, -1.58f), col)
-            }
-        } else if (decal == EmberDecalStyle.SIDE_STRIPE || decal == EmberDecalStyle.CHECKERED) {
-            symQuad(edge, floatArrayOf(1.03f + wideExpand, 0.44f, -1.8f), floatArrayOf(1.03f + wideExpand, 0.54f, -1.8f), floatArrayOf(0.99f + wideExpand, 0.56f, 1.4f), floatArrayOf(0.99f + wideExpand, 0.44f, 1.4f))
-        }
-
-        // Center Shark-Fin / Intake on Hyper Wedges & Low Supercars
-        if (shape == EmberBodyShape.HYPER_WEDGE || shape == EmberBodyShape.LOW_SUPERCAR) {
-            m.quad(floatArrayOf(-0.04f, roofHeight, -0.40f), floatArrayOf(0.04f, roofHeight, -0.40f), floatArrayOf(0.02f, roofHeight + 0.18f, -1.48f), floatArrayOf(-0.02f, roofHeight + 0.18f, -1.48f), carbon)
-        }
-
-        // Sides & C-pillars & wing mirrors
-        symQuad(
-            shade,
-            floatArrayOf(0.99f + wideExpand, 0.19f, -2.15f),
-            floatArrayOf(1.02f + wideExpand, 0.56f, -2.14f),
-            floatArrayOf(0.96f + wideExpand, 0.65f, 1.81f),
-            floatArrayOf(0.93f + wideExpand, 0.16f, 2.12f),
-        )
-        symQuad(
-            hi,
-            floatArrayOf(0.94f + wideExpand, 0.75f, -2.06f),
-            floatArrayOf(1.04f + wideExpand, 0.56f, -1.96f),
-            floatArrayOf(1.00f + wideExpand, 0.61f, 1.42f),
-            floatArrayOf(0.79f, 0.84f, 0.64f),
-        )
-        symQuad(
-            glass,
-            floatArrayOf(0.80f, 0.82f, -1.20f),
-            floatArrayOf(0.63f, roofHeight - 0.03f, -0.28f),
-            floatArrayOf(0.65f, roofHeight - 0.09f, 0.67f),
-            floatArrayOf(0.86f, 0.79f, 1.33f),
-        )
-        symQuad(
-            hi,
-            floatArrayOf(0.60f, roofHeight - 0.03f, -0.38f),
-            floatArrayOf(0.66f, roofHeight - 0.02f, -0.38f),
-            floatArrayOf(0.90f, 0.82f, -1.62f),
-            floatArrayOf(0.75f, 0.835f, -1.62f),
-        )
-        // Side Mirrors
-        symQuad(
-            coat,
-            floatArrayOf(0.95f + wideExpand, 0.91f, 0.37f),
-            floatArrayOf(1.18f + wideExpand, 0.91f, 0.34f),
-            floatArrayOf(1.16f + wideExpand, 0.98f, 0.49f),
-            floatArrayOf(1.00f + wideExpand, 0.98f, 0.50f),
-        )
-
-        // Rear deck & muscular rear fascia
-        m.quad(floatArrayOf(-0.95f - wideExpand, 0.85f, -2.10f), floatArrayOf(0.95f + wideExpand, 0.85f, -2.10f), floatArrayOf(0.91f + wideExpand, 0.86f, -1.57f), floatArrayOf(-0.91f - wideExpand, 0.86f, -1.57f), hi)
-        m.quad(floatArrayOf(-1.02f - wideExpand, 0.19f, -2.18f), floatArrayOf(1.02f + wideExpand, 0.19f, -2.18f), floatArrayOf(0.97f + wideExpand, 0.865f, -2.13f), floatArrayOf(-0.97f - wideExpand, 0.865f, -2.13f), coat)
-        m.quad(floatArrayOf(-0.94f - wideExpand, 0.836f, -2.145f), floatArrayOf(0.94f + wideExpand, 0.836f, -2.145f), floatArrayOf(0.94f + wideExpand, 0.865f, -2.145f), floatArrayOf(-0.94f - wideExpand, 0.865f, -2.145f), edge)
-        // Recessed rear lamp carbon panel & diffuser & license plate
-        m.quad(floatArrayOf(-0.97f, 0.474f, -2.20f), floatArrayOf(0.97f, 0.474f, -2.20f), floatArrayOf(0.97f, 0.781f, -2.20f), floatArrayOf(-0.97f, 0.781f, -2.20f), carbon)
-        m.quad(floatArrayOf(-1.05f - wideExpand, 0.115f, -2.28f), floatArrayOf(1.05f + wideExpand, 0.115f, -2.28f), floatArrayOf(1.03f + wideExpand, 0.25f, -2.24f), floatArrayOf(-1.03f - wideExpand, 0.25f, -2.24f), carbon)
-        m.quad(floatArrayOf(-0.29f, 0.25f, -2.26f), floatArrayOf(0.29f, 0.25f, -2.26f), floatArrayOf(0.29f, 0.43f, -2.26f), floatArrayOf(-0.29f, 0.43f, -2.26f), creamPlate)
-        for (r in floatArrayOf(-0.42f, -0.27f, -0.12f, 0.12f, 0.27f, 0.42f)) {
-            m.quad(floatArrayOf(r - 0.016f, 0.115f, -2.282f), floatArrayOf(r + 0.016f, 0.115f, -2.282f), floatArrayOf(r + 0.016f, 0.22f, -2.282f), floatArrayOf(r - 0.016f, 0.22f, -2.282f), 0xFF353846.toInt())
-        }
-
-        // Tall Rear GT Spoiler Wing & Endplates & Pylons
-        m.quad(floatArrayOf(-1.06f - wideExpand, wingHeight - 0.014f, -1.988f), floatArrayOf(1.06f + wideExpand, wingHeight - 0.014f, -1.988f), floatArrayOf(1.02f + wideExpand, wingHeight, -1.67f), floatArrayOf(-1.02f - wideExpand, wingHeight, -1.67f), carbon)
-        m.quad(floatArrayOf(-1.04f - wideExpand, wingHeight - 0.056f, -1.99f), floatArrayOf(1.04f + wideExpand, wingHeight - 0.056f, -1.99f), floatArrayOf(1.04f + wideExpand, wingHeight + 0.004f, -1.98f), floatArrayOf(-1.04f - wideExpand, wingHeight + 0.004f, -1.98f), hi)
-        symQuad(
-            carbon,
-            floatArrayOf(1.04f + wideExpand, wingHeight - 0.086f, -2.02f),
-            floatArrayOf(1.08f + wideExpand, wingHeight - 0.086f, -2.02f),
-            floatArrayOf(1.08f + wideExpand, wingHeight + 0.054f, -1.63f),
-            floatArrayOf(1.03f + wideExpand, wingHeight + 0.054f, -1.63f),
-        )
-        symQuad(
-            carbon,
-            floatArrayOf(0.65f, 0.86f, -1.94f),
-            floatArrayOf(0.52f, 0.86f, -1.94f),
-            floatArrayOf(0.60f, wingHeight - 0.006f, -1.80f),
-            floatArrayOf(0.686f, wingHeight - 0.006f, -1.80f),
-        )
-
-        // Exhaust chrome outer rings
-        if (!isGhost) {
-            for (d in floatArrayOf(-1f, 1f)) {
-                for (i in 0..1) {
-                    val cx = d * (0.54f + i * 0.172f)
-                    addDisc(m, cx, 0.185f, -2.302f, 0.082f, 0xFF999994.toInt(), 12)
-                    addDisc(m, cx, 0.185f, -2.306f, 0.060f, 0xFF100E14.toInt(), 12)
-                }
-            }
-        }
-        return m
-    }
-
-    private fun buildTaillightsMesh(braking: Boolean): WorldMeshBuilder {
-        val m = WorldMeshBuilder(initialFloats = 1024, negateZ = true)
-        val mainCol = if (braking) 0xFFFFFAAC.toInt() else 0xFFFF3017.toInt()
-        val browCol = if (braking) 0xFFFFF6D4.toInt() else 0xFFFFBE75.toInt()
-        for (d in floatArrayOf(-1f, 1f)) {
-            for (l in 0..2) {
-                val x = 0.449f + l * 0.169f
-                m.quad(
-                    floatArrayOf(d * (x - 0.053f), 0.599f, -2.214f),
-                    floatArrayOf(d * (x + 0.077f), 0.599f, -2.214f),
-                    floatArrayOf(d * (x + 0.104f), 0.721f, -2.214f),
-                    floatArrayOf(d * (x - 0.025f), 0.721f, -2.214f),
-                    mainCol,
-                )
-                m.quad(
-                    floatArrayOf(d * (x - 0.023f), 0.690f, -2.216f),
-                    floatArrayOf(d * (x + 0.099f), 0.690f, -2.216f),
-                    floatArrayOf(d * (x + 0.106f), 0.715f, -2.216f),
-                    floatArrayOf(d * (x - 0.022f), 0.715f, -2.216f),
-                    browCol,
-                )
-            }
-        }
-        if (braking) {
-            m.quad(
-                floatArrayOf(-0.258f, 0.857f, -1.555f),
-                floatArrayOf(0.258f, 0.857f, -1.555f),
-                floatArrayOf(0.258f, 0.884f, -1.555f),
-                floatArrayOf(-0.258f, 0.884f, -1.555f),
-                0xFFFF361C.toInt(),
-            )
-        }
-        return m
-    }
-
-    private fun buildWheelMesh(metalColor: Int = 0xFF838896.toInt()): WorldMeshBuilder {
-        val m = WorldMeshBuilder(initialFloats = 1600)
-        val segs = 16
-        val rOuter = 0.365f
-        val rRim = 0.25f
-        val halfW = 0.14f
-        val rubber = 0xFF0E121A.toInt()
-        val metal = metalColor
-        val darkRim = 0xFF1A1E26.toInt()
-
-        for (i in 0 until segs) {
-            val a0 = (2.0 * PI * i / segs).toFloat()
-            val a1 = (2.0 * PI * (i + 1) / segs).toFloat()
-            val y0 = sin(a0) * rOuter
-            val z0 = cos(a0) * rOuter
-            val y1 = sin(a1) * rOuter
-            val z1 = cos(a1) * rOuter
-
-            // Tread band
-            m.quad(
-                floatArrayOf(-halfW, y0, z0),
-                floatArrayOf(halfW, y0, z0),
-                floatArrayOf(halfW, y1, z1),
-                floatArrayOf(-halfW, y1, z1),
-                rubber,
-            )
-            // Outer & inner sidewalls + rim disc + spokes
-            for (sx in floatArrayOf(-halfW, halfW)) {
-                m.tri(floatArrayOf(sx, 0f, 0f), floatArrayOf(sx, y0, z0), floatArrayOf(sx, y1, z1), rubber)
-                val ry0 = sin(a0) * rRim
-                val rz0 = cos(a0) * rRim
-                val ry1 = sin(a1) * rRim
-                val rz1 = cos(a1) * rRim
-                val rimCol = if (i % 2 == 0) metal else darkRim
-                m.tri(floatArrayOf(sx + (if (sx > 0) 0.005f else -0.005f), 0f, 0f), floatArrayOf(sx + (if (sx > 0) 0.005f else -0.005f), ry0, rz0), floatArrayOf(sx + (if (sx > 0) 0.005f else -0.005f), ry1, rz1), rimCol)
-            }
-        }
-        return m
-    }
-
-    private fun loadHorizonTexture(): Int {
-        val opts = BitmapFactory.Options().apply { inScaled = false }
-        val bmp = BitmapFactory.decodeResource(context.resources, R.drawable.ember_horizon, opts)
-            ?: Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.parseColor("#D89B6B")) }
-        horizonAspect = bmp.width.toFloat() / max(1, bmp.height).toFloat()
-        val ids = IntArray(1)
-        GLES30.glGenTextures(1, ids, 0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[0])
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0)
-        bmp.recycle()
-        return ids[0]
-    }
-
-    /** Builds a 4x2 atlas (1024x512): row 0 = 4 trees (2 cedars, 2 autumn maples); row 1 = chevrons R/L + 2 vertical banners. */
-    private fun buildPropAtlasTexture(): Int {
-        val cell = 256
-        val bmp = Bitmap.createBitmap(cell * 4, cell * 2, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        c.drawColor(Color.TRANSPARENT)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-
-        // Row 0: 4 stylized foliage silhouettes (0,1 pines; 2,3 autumn maples)
-        for (idx in 0..3) {
-            val ox = idx * cell.toFloat()
-            if (idx < 2) {
-                p.color = Color.parseColor("#202334")
-                c.drawRect(ox + 120f, 30f, ox + 136f, 256f, p)
-                val pal = if (idx == 1) intArrayOf(0xFF111F2C.toInt(), 0xFF1F3640.toInt(), 0xFF324949.toInt()) else intArrayOf(0xFF122531.toInt(), 0xFF223A42.toInt(), 0xFF34504F.toInt())
-                for (tier in 0..6) {
-                    val topY = 20f + tier * 24f
-                    val botY = topY + 52f
-                    val halfW = 24f + tier * 12f
-                    val path = Path().apply {
-                        moveTo(ox + 128f, topY)
-                        lineTo(ox + 128f + halfW, botY)
-                        lineTo(ox + 128f - halfW, botY)
-                        close()
-                    }
-                    p.color = pal[tier % 3]
-                    c.drawPath(path, p)
-                }
-            } else {
-                p.color = Color.parseColor("#281F25")
-                c.drawRect(ox + 118f, 110f, ox + 138f, 256f, p)
-                val layers = if (idx == 2) intArrayOf(0xFF9E311E.toInt(), 0xFFD24C19.toInt(), 0xFFFF8523.toInt(), 0xFFFFC04A.toInt())
-                else intArrayOf(0xFF7E2522.toInt(), 0xFFBA351A.toInt(), 0xFFE44C1E.toInt(), 0xFFFF8932.toInt())
-                for (blob in 0..17) {
-                    val ang = blob * 2.398
-                    val rad = 18f + (blob % 5) * 15f
-                    val bx = ox + 128f + (sin(ang) * rad).toFloat()
-                    val by = 108f + (cos(ang) * rad * 0.85).toFloat()
-                    p.color = layers[blob % layers.size]
-                    c.drawCircle(bx, by, 28f + (blob % 3) * 10f, p)
-                }
-            }
-        }
-
-        // Row 1 Col 0 & 1: Corner Chevron Warning Signs
-        for (col in 0..1) {
-            val ox = col * cell.toFloat()
-            val oy = cell.toFloat()
-            p.color = Color.parseColor("#141E25")
-            c.drawRect(ox + 48f, oy + 48f, ox + 208f, oy + 208f, p)
-            p.color = Color.parseColor("#FFBF33")
-            c.drawRect(ox + 58f, oy + 58f, ox + 198f, oy + 198f, p)
-            p.color = Color.parseColor("#141E25")
-            val dir = if (col == 0) 1f else -1f
-            val cx = ox + 128f
-            val cy = oy + 128f
-            val chevron = Path().apply {
-                moveTo(cx - dir * 32f, cy - 44f)
-                lineTo(cx - dir * 4f, cy - 44f)
-                lineTo(cx + dir * 34f, cy)
-                lineTo(cx - dir * 4f, cy + 44f)
-                lineTo(cx - dir * 32f, cy + 44f)
-                lineTo(cx + dir * 6f, cy)
-                close()
-            }
-            c.drawPath(chevron, p)
-        }
-
-        // Row 1 Col 2 & 3: Vertical Track Banners (`EMBER / GT`, `RAVEN MOTOR`)
-        val labels = arrayOf("EMBER  /  GT", "RAVEN MOTOR")
-        val bgs = intArrayOf(Color.parseColor("#FFF1D4"), Color.parseColor("#141E25"))
-        val fgs = intArrayOf(Color.parseColor("#141E25"), Color.parseColor("#FFF1D4"))
-        for (i in 0..1) {
-            val ox = (2 + i) * cell.toFloat()
-            val oy = cell.toFloat()
-            p.color = bgs[i]
-            c.drawRect(ox + 76f, oy + 8f, ox + 180f, oy + 248f, p)
-            p.color = fgs[i]
-            p.textSize = 26f
-            p.typeface = Typeface.DEFAULT_BOLD
-            p.textAlign = Paint.Align.CENTER
-            c.save()
-            c.translate(ox + 128f, oy + 128f)
-            c.rotate(-90f)
-            c.drawText(labels[i], 0f, 9f, p)
-            c.restore()
-        }
-
-        val ids = IntArray(1)
-        GLES30.glGenTextures(1, ids, 0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[0])
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0)
-        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
-        bmp.recycle()
-        return ids[0]
-    }
-
-    private fun addOrientedQuad(
-        mb: TexMeshBuilder,
-        cx: Float,
-        cy: Float,
-        cz: Float,
-        yaw: Float,
-        halfWidth: Float,
-        height: Float,
-        atlasCol: Int,
-        atlasRow: Int,
+    private fun uploadTrackVbos(
+        track: EmberTrack,
+        road: List<RoadNode>,
+        trackFeatures: List<EmberRoadFeature>,
+        isNight: Boolean,
+        lowTier: Boolean,
     ) {
-        val rx = cos(yaw) * halfWidth
-        val rz = sin(yaw) * halfWidth
-        val u0 = atlasCol * 0.25f + 0.005f
-        val u1 = (atlasCol + 1) * 0.25f - 0.005f
-        val v0 = atlasRow * 0.50f + 0.005f
-        val v1 = (atlasRow + 1) * 0.50f - 0.005f
-        mb.quad(
-            cx - rx, cy + height, cz - rz, u0, v0,
-            cx + rx, cy + height, cz + rz, u1, v0,
-            cx + rx, cy, cz + rz, u1, v1,
-            cx - rx, cy, cz - rz, u0, v1,
-        )
+        if (roadVboId != 0) GLES30.glDeleteBuffers(1, intArrayOf(roadVboId), 0)
+        if (propVboId != 0) GLES30.glDeleteBuffers(1, intArrayOf(propVboId), 0)
+
+        val built = EmberSceneryBuilder.buildTrackGeometry(track, road, trackFeatures, isNight, lowTier)
+        roadStartByNode = built.roadStartByNode
+        roadCountByNode = built.roadCountByNode
+        propStartByNode = built.foliageStartByNode
+        propCountByNode = built.foliageCountByNode
+        trackNodeOffset = built.trackNodeOffset
+        trackNodeCount = built.trackNodeCount
+
+        val bufIds = IntArray(2)
+        GLES30.glGenBuffers(2, bufIds, 0)
+        roadVboId = bufIds[0]
+        propVboId = bufIds[1]
+        uploadFloatBuffer(roadVboId, built.roadBuilder.toFloatBuffer())
+        uploadFloatBuffer(propVboId, built.foliageBuilder.toFloatBuffer())
     }
 
-    private fun addBox(m: WorldMeshBuilder, x0: Float, x1: Float, y0: Float, y1: Float, z0: Float, z1: Float, rgba: Int) {
-        m.quad(floatArrayOf(x0, y0, z1), floatArrayOf(x1, y0, z1), floatArrayOf(x1, y1, z1), floatArrayOf(x0, y1, z1), rgba)
-        m.quad(floatArrayOf(x1, y0, z0), floatArrayOf(x0, y0, z0), floatArrayOf(x0, y1, z0), floatArrayOf(x1, y1, z0), rgba)
-        m.quad(floatArrayOf(x0, y0, z0), floatArrayOf(x0, y0, z1), floatArrayOf(x0, y1, z1), floatArrayOf(x0, y1, z0), rgba)
-        m.quad(floatArrayOf(x1, y0, z1), floatArrayOf(x1, y0, z0), floatArrayOf(x1, y1, z0), floatArrayOf(x1, y1, z1), rgba)
-        m.quad(floatArrayOf(x0, y1, z1), floatArrayOf(x1, y1, z1), floatArrayOf(x1, y1, z0), floatArrayOf(x0, y1, z0), rgba)
-    }
-
-    private fun addDisc(m: WorldMeshBuilder, cx: Float, cy: Float, cz: Float, r: Float, rgba: Int, segs: Int) {
-        for (i in 0 until segs) {
-            val a0 = (2.0 * PI * i / segs).toFloat()
-            val a1 = (2.0 * PI * (i + 1) / segs).toFloat()
-            m.tri(
-                floatArrayOf(cx, cy, cz),
-                floatArrayOf(cx + cos(a0) * r, cy + sin(a0) * r * 0.85f, cz),
-                floatArrayOf(cx + cos(a1) * r, cy + sin(a1) * r * 0.85f, cz),
-                rgba,
-            )
+    private fun getOrCreateCarBodyVbos(
+        specId: String,
+        paintIdx: Int,
+        decalId: String,
+        bodyKitId: String,
+        isPolice: Boolean,
+    ): CachedCarVbos {
+        val spec = EmberEngine.carSpecById(specId)
+        val pIdx = paintIdx.coerceIn(0, EmberWorldCatalog.paintSwatches.lastIndex)
+        val key = "${spec.id}_${pIdx}_${decalId}_${bodyKitId}_${if (isPolice) 1 else 0}"
+        carBodyMeshCache[key]?.let { return it }
+        val skin = when {
+            isPolice -> intArrayOf(0xFF141821.toInt(), 0xFF283042.toInt(), 0xFF0A0D12.toInt(), 0xFF05070A.toInt(), 0xFFFFFFFF.toInt())
+            pIdx > 0 -> EmberWorldCatalog.paintSwatches[pIdx].second
+            else -> spec.skinColors
         }
+        val kit = EmberBodyKit.entries.firstOrNull { it.id == bodyKitId } ?: EmberBodyKit.STOCK
+        val decal = if (isPolice) EmberDecalStyle.CHECKERED else (EmberDecalStyle.entries.firstOrNull { it.id == decalId } ?: EmberDecalStyle.NONE)
+        val meshes = EmberCarMeshBuilder.buildCarBody(spec.id, skin, spec.shape, isGhost = false, kit = kit, decal = decal, isPolice = isPolice, defaultPaintIdx = pIdx)
+        val ids = IntArray(2)
+        GLES30.glGenBuffers(2, ids, 0)
+        uploadFloatBuffer(ids[0], meshes.bodyOpaque.toFloatBuffer())
+        uploadFloatBuffer(ids[1], meshes.glassLayer.toFloatBuffer())
+        val entry = CachedCarVbos(ids[0], meshes.bodyOpaque.vertexCount, ids[1], meshes.glassLayer.vertexCount)
+        carBodyMeshCache[key] = entry
+        return entry
+    }
+
+    private fun getOrCreateWheelVbo(wheelId: String): Pair<Int, Int> {
+        wheelMeshCache[wheelId]?.let { return it }
+        val style = EmberWheelStyle.entries.firstOrNull { it.id == wheelId } ?: EmberWheelStyle.STOCK_ALLOY
+        val ids = IntArray(1)
+        GLES30.glGenBuffers(1, ids, 0)
+        val metalCol = if (style == EmberWheelStyle.STOCK_ALLOY) 0xFF3E444E.toInt() else style.rimColorHex
+        val mesh = EmberCarMeshBuilder.buildWheel(metalCol)
+        uploadFloatBuffer(ids[0], mesh.toFloatBuffer())
+        val entry = ids[0] to mesh.vertexCount
+        wheelMeshCache[wheelId] = entry
+        return entry
+    }
+
+    private fun buildStaticCarAndSkyBuffers() {
+        getOrCreateCarBodyVbos("gt_ember", 0, "none", "stock", false)
+        getOrCreateWheelVbo("stock")
+
+        val extraIds = IntArray(11)
+        GLES30.glGenBuffers(11, extraIds, 0)
+
+        carGhostVboId = extraIds[0]
+        val ghostMeshes = EmberCarMeshBuilder.buildCarBody(
+            "gt_ember",
+            intArrayOf(0xFFA8D8EA.toInt(), 0xFFEAF7FA.toInt(), 0xFF619BB3.toInt(), 0xFF3E6C80.toInt(), 0xFFFFFFFF.toInt()),
+            shape = EmberBodyShape.TRACK_COUPE,
+            isGhost = true,
+        )
+        carGhostVerts = ghostMeshes.bodyOpaque.vertexCount
+        uploadFloatBuffer(carGhostVboId, ghostMeshes.bodyOpaque.toFloatBuffer())
+
+        tailIdleVboId = extraIds[1]
+        val idleMesh = EmberCarMeshBuilder.buildTaillights(braking = false)
+        tailIdleCount = idleMesh.vertexCount
+        uploadFloatBuffer(tailIdleVboId, idleMesh.toFloatBuffer())
+
+        brakeLightVboId = extraIds[2]
+        val brakeMesh = EmberCarMeshBuilder.buildTaillights(braking = true)
+        brakeLightCount = brakeMesh.vertexCount
+        uploadFloatBuffer(brakeLightVboId, brakeMesh.toFloatBuffer())
+
+        wheelVboId = extraIds[3]
+        val wheelMesh = EmberCarMeshBuilder.buildWheel(0xFF3E444E.toInt())
+        wheelVertexCount = wheelMesh.vertexCount
+        uploadFloatBuffer(wheelVboId, wheelMesh.toFloatBuffer())
+
+        // Chassis Directional/Under-Body Soft Occlusion Shadow
+        chassisShadowVboId = extraIds[4]
+        val chassisMesh = PbrMeshBuilder(initialFloats = 512, negateZ = true).apply {
+            val core = 0xB007090E.toInt()
+            val edge = 0x0007090E
+            quad(floatArrayOf(-0.98f, 0.02f, -2.02f), floatArrayOf(0.98f, 0.02f, -2.02f), floatArrayOf(0.98f, 0.02f, 1.98f), floatArrayOf(-0.98f, 0.02f, 1.98f), core, PbrMeshBuilder.MAT_MATTE, 0.9f)
+            quad(floatArrayOf(-1.35f, 0.019f, -2.38f), floatArrayOf(1.35f, 0.019f, -2.38f), floatArrayOf(0.98f, 0.02f, -2.02f), floatArrayOf(-0.98f, 0.02f, -2.02f), edge, PbrMeshBuilder.MAT_MATTE, 0.9f)
+            quad(floatArrayOf(-0.98f, 0.02f, 1.98f), floatArrayOf(0.98f, 0.02f, 1.98f), floatArrayOf(1.35f, 0.019f, 2.35f), floatArrayOf(-1.35f, 0.019f, 2.35f), edge, PbrMeshBuilder.MAT_MATTE, 0.9f)
+            quad(floatArrayOf(-1.35f, 0.019f, -2.38f), floatArrayOf(-0.98f, 0.02f, -2.02f), floatArrayOf(-0.98f, 0.02f, 1.98f), floatArrayOf(-1.35f, 0.019f, 2.35f), edge, PbrMeshBuilder.MAT_MATTE, 0.9f)
+            quad(floatArrayOf(0.98f, 0.02f, -2.02f), floatArrayOf(1.35f, 0.019f, -2.38f), floatArrayOf(1.35f, 0.019f, 2.35f), floatArrayOf(0.98f, 0.02f, 1.98f), edge, PbrMeshBuilder.MAT_MATTE, 0.9f)
+        }
+        chassisShadowVertexCount = chassisMesh.vertexCount
+        uploadFloatBuffer(chassisShadowVboId, chassisMesh.toFloatBuffer())
+
+        // Dense Radial Tyre Contact AO Shadow under each wheel contact patch
+        tyreShadowVboId = extraIds[10]
+        val tyreShadowMesh = PbrMeshBuilder(initialFloats = 512, negateZ = false).apply {
+            val segs = 12
+            val core = 0xE6050609.toInt()
+            val edge = 0x00050609
+            for (i in 0 until segs) {
+                val a0 = (2.0 * PI * i / segs).toFloat()
+                val a1 = (2.0 * PI * (i + 1) / segs).toFloat()
+                val rx0 = cos(a0) * 0.24f; val rz0 = sin(a0) * 0.38f
+                val rx1 = cos(a1) * 0.24f; val rz1 = sin(a1) * 0.38f
+                tri(floatArrayOf(0f, 0.022f, 0f), floatArrayOf(rx0, 0.022f, rz0), floatArrayOf(rx1, 0.022f, rz1), core, PbrMeshBuilder.MAT_MATTE, 0.9f)
+                val ox0 = cos(a0) * 0.42f; val oz0 = sin(a0) * 0.56f
+                val ox1 = cos(a1) * 0.42f; val oz1 = sin(a1) * 0.56f
+                quad(floatArrayOf(rx0, 0.022f, rz0), floatArrayOf(ox0, 0.021f, oz0), floatArrayOf(ox1, 0.021f, oz1), floatArrayOf(rx1, 0.022f, rz1), edge, PbrMeshBuilder.MAT_MATTE, 0.9f)
+            }
+        }
+        tyreShadowVertexCount = tyreShadowMesh.vertexCount
+        uploadFloatBuffer(tyreShadowVboId, tyreShadowMesh.toFloatBuffer())
+
+        flameVboId = extraIds[5]
+        val flameMesh = PbrMeshBuilder(initialFloats = 256, negateZ = true).apply {
+            quad(floatArrayOf(-0.07f, 0.03f, 0f), floatArrayOf(0.07f, 0.03f, 0f), floatArrayOf(0.01f, 0f, -1.35f), floatArrayOf(-0.01f, 0f, -1.35f), 0xBBFF7528.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+            quad(floatArrayOf(-0.04f, 0.01f, 0f), floatArrayOf(0.04f, 0.01f, 0f), floatArrayOf(0.005f, 0f, -0.78f), floatArrayOf(-0.005f, 0f, -0.78f), 0xFFFFF8C1.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+        }
+        flameVertexCount = flameMesh.vertexCount
+        uploadFloatBuffer(flameVboId, flameMesh.toFloatBuffer())
+
+        skyQuadVboId = extraIds[6]
+        val skyData = floatArrayOf(
+            -1f, 1f, 0f, 0f,
+            1f, 1f, 1f, 0f,
+            1f, -1f, 1f, 1f,
+            -1f, 1f, 0f, 0f,
+            1f, -1f, 1f, 1f,
+            -1f, -1f, 0f, 1f,
+        )
+        uploadFloatBuffer(skyQuadVboId, floatArrayToBuffer(skyData))
+
+        policeBarRedVboId = extraIds[7]
+        val pRed = PbrMeshBuilder(initialFloats = 256, negateZ = true).apply {
+            addBox(-0.52f, -0.02f, 1.32f, 1.46f, -0.25f, 0.05f, 0xFFFF1A1A.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+            addBox(0.02f, 0.52f, 1.32f, 1.46f, -0.25f, 0.05f, 0xFF1F3868.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+        }
+        uploadFloatBuffer(policeBarRedVboId, pRed.toFloatBuffer())
+
+        policeBarBlueVboId = extraIds[8]
+        val pBlue = PbrMeshBuilder(initialFloats = 256, negateZ = true).apply {
+            addBox(-0.52f, -0.02f, 1.32f, 1.46f, -0.25f, 0.05f, 0xFF551118.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+            addBox(0.02f, 0.52f, 1.32f, 1.46f, -0.25f, 0.05f, 0xFF288CFF.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+        }
+        uploadFloatBuffer(policeBarBlueVboId, pBlue.toFloatBuffer())
+
+        headlightVboId = extraIds[9]
+        val hl = PbrMeshBuilder(initialFloats = 512, negateZ = true).apply {
+            val nearGlow = 0x2AFFEFBE.toInt()
+            val midGlow = 0x16FFE7A6.toInt()
+            val farGlow = 0x03FFE090.toInt()
+            quad(floatArrayOf(-0.80f, 0.04f, 2.2f), floatArrayOf(-0.44f, 0.04f, 2.2f), floatArrayOf(-0.30f, 0.04f, 8.5f), floatArrayOf(-1.45f, 0.04f, 8.5f), nearGlow, PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+            quad(floatArrayOf(0.44f, 0.04f, 2.2f), floatArrayOf(0.80f, 0.04f, 2.2f), floatArrayOf(1.45f, 0.04f, 8.5f), floatArrayOf(0.30f, 0.04f, 8.5f), nearGlow, PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+            quad(floatArrayOf(-1.45f, 0.04f, 8.5f), floatArrayOf(-0.30f, 0.04f, 8.5f), floatArrayOf(-0.18f, 0.04f, 14.5f), floatArrayOf(-2.05f, 0.04f, 14.5f), midGlow, PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+            quad(floatArrayOf(0.30f, 0.04f, 8.5f), floatArrayOf(1.45f, 0.04f, 8.5f), floatArrayOf(2.05f, 0.04f, 14.5f), floatArrayOf(0.18f, 0.04f, 14.5f), midGlow, PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+            quad(floatArrayOf(-2.05f, 0.04f, 14.5f), floatArrayOf(-0.18f, 0.04f, 14.5f), floatArrayOf(-0.10f, 0.04f, 20.0f), floatArrayOf(-2.55f, 0.04f, 20.0f), farGlow, PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+            quad(floatArrayOf(0.18f, 0.04f, 14.5f), floatArrayOf(2.05f, 0.04f, 14.5f), floatArrayOf(2.55f, 0.04f, 20.0f), floatArrayOf(0.10f, 0.04f, 20.0f), farGlow, PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+        }
+        headlightVertexCount = hl.vertexCount
+        uploadFloatBuffer(headlightVboId, hl.toFloatBuffer())
+
+        val wearIds = IntArray(4)
+        GLES30.glGenBuffers(4, wearIds, 0)
+        scratchVboId = wearIds[0]
+        val scratchMesh = PbrMeshBuilder(initialFloats = 256, negateZ = true).apply {
+            val scCol = 0xFFD0C9BD.toInt()
+            quad(floatArrayOf(-0.62f, 0.90f, 0.52f), floatArrayOf(-0.34f, 0.90f, 0.52f), floatArrayOf(-0.42f, 0.85f, 1.55f), floatArrayOf(-0.56f, 0.85f, 1.55f), scCol, PbrMeshBuilder.MAT_MATTE, 0.8f)
+            quad(floatArrayOf(0.99f, 0.55f, -0.8f), floatArrayOf(1.01f, 0.63f, -0.8f), floatArrayOf(1.01f, 0.72f, 1.1f), floatArrayOf(0.99f, 0.62f, 1.1f), scCol, PbrMeshBuilder.MAT_MATTE, 0.8f)
+            quad(floatArrayOf(-1.01f, 0.63f, -0.9f), floatArrayOf(-0.99f, 0.55f, -0.9f), floatArrayOf(-0.99f, 0.61f, 0.9f), floatArrayOf(-1.01f, 0.71f, 0.9f), scCol, PbrMeshBuilder.MAT_MATTE, 0.8f)
+        }
+        scratchVertexCount = scratchMesh.vertexCount
+        uploadFloatBuffer(scratchVboId, scratchMesh.toFloatBuffer())
+
+        rivalMarkerVboId = wearIds[1]
+        val rivalMesh = PbrMeshBuilder(initialFloats = 256, negateZ = true).apply {
+            addBox(-0.22f, 0.22f, 1.98f, 2.35f, -0.18f, 0.18f, 0xFFED421F.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+            addBox(-0.12f, 0.12f, 2.35f, 2.52f, -0.12f, 0.12f, 0xFFFFD06F.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+        }
+        rivalMarkerVertexCount = rivalMesh.vertexCount
+        uploadFloatBuffer(rivalMarkerVboId, rivalMesh.toFloatBuffer())
+
+        dynBarrierVboId = wearIds[2]
+        val dynBarMesh = PbrMeshBuilder(initialFloats = 256, negateZ = true).apply {
+            addBox(-1.05f, 1.05f, 0.0f, 0.92f, -0.9f, 0.9f, 0xFFC02D18.toInt(), PbrMeshBuilder.MAT_MATTE, 0.70f)
+            addBox(-0.78f, 0.78f, 0.35f, 0.68f, -0.93f, 0.93f, 0xFFE5DFCE.toInt(), PbrMeshBuilder.MAT_MATTE, 0.70f)
+        }
+        dynBarrierVertexCount = dynBarMesh.vertexCount
+        uploadFloatBuffer(dynBarrierVboId, dynBarMesh.toFloatBuffer())
+
+        dynSlickVboId = wearIds[3]
+        val dynSlickMesh = PbrMeshBuilder(initialFloats = 256, negateZ = true).apply {
+            quad(floatArrayOf(-2.15f, 0.032f, -7.0f), floatArrayOf(2.15f, 0.032f, -7.0f), floatArrayOf(2.15f, 0.032f, 7.0f), floatArrayOf(-2.15f, 0.032f, 7.0f), 0xDD1A3E59.toInt(), PbrMeshBuilder.MAT_WATER, 0.08f)
+        }
+        dynSlickVertexCount = dynSlickMesh.vertexCount
+        uploadFloatBuffer(dynSlickVboId, dynSlickMesh.toFloatBuffer())
+
+        val cabIds = IntArray(3)
+        GLES30.glGenBuffers(3, cabIds, 0)
+        cockpitDashVboId = cabIds[0]
+        val dashMesh = PbrMeshBuilder(initialFloats = 1024, negateZ = true).apply {
+            val trimDark = 0xFF13181F.toInt()
+            val trimMid = 0xFF222A35.toInt()
+            quad(floatArrayOf(-0.98f, 0.72f, 0.12f), floatArrayOf(0.98f, 0.72f, 0.12f), floatArrayOf(0.92f, 0.85f, 0.68f), floatArrayOf(-0.92f, 0.85f, 0.68f), trimDark, PbrMeshBuilder.MAT_MATTE, 0.82f)
+            quad(floatArrayOf(-0.56f, 0.84f, 0.16f), floatArrayOf(-0.04f, 0.84f, 0.16f), floatArrayOf(-0.06f, 0.96f, 0.25f), floatArrayOf(-0.54f, 0.96f, 0.25f), trimMid, PbrMeshBuilder.MAT_MATTE, 0.75f)
+            quad(floatArrayOf(-0.46f, 0.88f, 0.155f), floatArrayOf(-0.20f, 0.88f, 0.155f), floatArrayOf(-0.20f, 0.91f, 0.175f), floatArrayOf(-0.46f, 0.91f, 0.175f), 0xFFFFB43B.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+            quad(floatArrayOf(-0.20f, 0.88f, 0.155f), floatArrayOf(-0.12f, 0.88f, 0.155f), floatArrayOf(-0.12f, 0.91f, 0.175f), floatArrayOf(-0.20f, 0.91f, 0.175f), 0xFFED421F.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
+            quad(floatArrayOf(-0.92f, 0.82f, 0.56f), floatArrayOf(-0.82f, 0.82f, 0.56f), floatArrayOf(-0.62f, 1.32f, 0.08f), floatArrayOf(-0.72f, 1.32f, 0.08f), trimDark, PbrMeshBuilder.MAT_MATTE, 0.84f)
+            quad(floatArrayOf(0.82f, 0.82f, 0.56f), floatArrayOf(0.92f, 0.82f, 0.56f), floatArrayOf(0.72f, 1.32f, 0.08f), floatArrayOf(0.62f, 1.32f, 0.08f), trimDark, PbrMeshBuilder.MAT_MATTE, 0.84f)
+            quad(floatArrayOf(-0.74f, 1.31f, 0.08f), floatArrayOf(0.74f, 1.31f, 0.08f), floatArrayOf(0.74f, 1.40f, 0.08f), floatArrayOf(-0.74f, 1.40f, 0.08f), trimDark, PbrMeshBuilder.MAT_MATTE, 0.84f)
+            addBox(-0.18f, 0.18f, 1.21f, 1.29f, 0.18f, 0.24f, trimMid, PbrMeshBuilder.MAT_MATTE, 0.78f)
+            quad(floatArrayOf(-0.16f, 1.22f, 0.175f), floatArrayOf(0.16f, 1.22f, 0.175f), floatArrayOf(0.16f, 1.28f, 0.175f), floatArrayOf(-0.16f, 1.28f, 0.175f), 0xFF53708A.toInt(), PbrMeshBuilder.MAT_GLASS, 0.05f)
+        }
+        cockpitDashVertexCount = dashMesh.vertexCount
+        uploadFloatBuffer(cockpitDashVboId, dashMesh.toFloatBuffer())
+
+        cockpitWheelVboId = cabIds[1]
+        val steerMesh = PbrMeshBuilder(initialFloats = 1024, negateZ = true).apply {
+            val segs = 18
+            for (i in 0 until segs) {
+                val a0 = (2.0 * PI * i / segs).toFloat()
+                val a1 = (2.0 * PI * (i + 1) / segs).toFloat()
+                val col = if (i == 4) 0xFFC22B18.toInt() else 0xFF181D24.toInt()
+                quad(floatArrayOf(cos(a0) * 0.125f, sin(a0) * 0.125f, 0f), floatArrayOf(cos(a0) * 0.162f, sin(a0) * 0.162f, 0f), floatArrayOf(cos(a1) * 0.162f, sin(a1) * 0.162f, 0f), floatArrayOf(cos(a1) * 0.125f, sin(a1) * 0.125f, 0f), col, PbrMeshBuilder.MAT_MATTE, 0.78f)
+            }
+            quad(floatArrayOf(-0.13f, -0.02f, -0.005f), floatArrayOf(0.13f, -0.02f, -0.005f), floatArrayOf(0.13f, 0.02f, -0.005f), floatArrayOf(-0.13f, 0.02f, -0.005f), 0xFF8C949E.toInt(), PbrMeshBuilder.MAT_METAL, 0.36f)
+            quad(floatArrayOf(-0.02f, -0.13f, -0.005f), floatArrayOf(0.02f, -0.13f, -0.005f), floatArrayOf(0.02f, 0.02f, -0.005f), floatArrayOf(-0.02f, 0.02f, -0.005f), 0xFF8C949E.toInt(), PbrMeshBuilder.MAT_METAL, 0.36f)
+        }
+        cockpitWheelVertexCount = steerMesh.vertexCount
+        uploadFloatBuffer(cockpitWheelVboId, steerMesh.toFloatBuffer())
+
+        cockpitWiperVboId = cabIds[2]
+        val wiperMesh = PbrMeshBuilder(initialFloats = 256, negateZ = true).apply {
+            quad(floatArrayOf(-0.014f, 0f, 0f), floatArrayOf(0.014f, 0f, 0f), floatArrayOf(0.009f, 0.56f, 0f), floatArrayOf(-0.009f, 0.56f, 0f), 0xFF0E1218.toInt(), PbrMeshBuilder.MAT_MATTE, 0.80f)
+        }
+        cockpitWiperVertexCount = wiperMesh.vertexCount
+        uploadFloatBuffer(cockpitWiperVboId, wiperMesh.toFloatBuffer())
     }
 
     private fun bindWorldBuffer(vboId: Int) {
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vboId)
         GLES30.glEnableVertexAttribArray(0)
-        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 40, 0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 56, 0)
         GLES30.glEnableVertexAttribArray(1)
-        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 40, 12)
+        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 56, 12)
         GLES30.glEnableVertexAttribArray(2)
-        GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, 40, 24)
+        GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, 56, 24)
+        GLES30.glEnableVertexAttribArray(3)
+        GLES30.glVertexAttribPointer(3, 4, GLES30.GL_FLOAT, false, 56, 40)
     }
 
     private fun bindTexBuffer(vboId: Int) {
@@ -1668,6 +2142,9 @@ class EmberGlRenderer(
         for (i in 0 until count) sum += copy[i]
         val avgMs = sum / count
         val fps = if (avgMs > 0f) (1000f / avgMs).coerceIn(1f, 120f) else 60f
+        if (BuildConfig.DEBUG) {
+            Log.d("EmberPerf", String.format(java.util.Locale.US, "fps=%.1f avgMs=%.2f p95Ms=%.2f lowDetail=%s", fps, avgMs, p95, adaptiveLowDetail))
+        }
         onPerfSample(EmberPerfSnapshot(fps = fps, p95FrameMs = p95, adaptiveLowDetail = adaptiveLowDetail))
     }
 
@@ -1689,6 +2166,7 @@ class EmberGlRenderer(
         val status = IntArray(1)
         GLES30.glGetProgramiv(prog, GLES30.GL_LINK_STATUS, status, 0)
         if (status[0] == 0) {
+            Log.e("EmberGL", "Link error: ${GLES30.glGetProgramInfoLog(prog)}")
             GLES30.glDeleteProgram(prog)
             return 0
         }
@@ -1702,89 +2180,11 @@ class EmberGlRenderer(
         val ok = IntArray(1)
         GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, ok, 0)
         if (ok[0] == 0) {
+            Log.e("EmberGL", "Compile error: ${GLES30.glGetShaderInfoLog(shader)}")
             GLES30.glDeleteShader(shader)
             return 0
         }
         return shader
-    }
-
-    private class WorldMeshBuilder(initialFloats: Int, private val negateZ: Boolean = false) {
-        private var buf = FloatArray(initialFloats)
-        private var count = 0
-        val vertexCount: Int get() = count / 10
-
-        fun tri(a: FloatArray, b: FloatArray, c: FloatArray, rgba: Int) {
-            val az = if (negateZ) -a[2] else a[2]
-            val bz = if (negateZ) -b[2] else b[2]
-            val cz = if (negateZ) -c[2] else c[2]
-            val ux = b[0] - a[0]; val uy = b[1] - a[1]; val uz = bz - az
-            val vx = c[0] - a[0]; val vy = c[1] - a[1]; val vz = cz - az
-            var nx = uy * vz - uz * vy
-            var ny = uz * vx - ux * vz
-            var nz = ux * vy - uy * vx
-            val len = sqrt(nx * nx + ny * ny + nz * nz)
-            if (len > 1e-5f) {
-                nx /= len; ny /= len; nz /= len
-            } else {
-                nx = 0f; ny = 1f; nz = 0f
-            }
-            val cr = ((rgba ushr 16) and 0xFF) / 255f
-            val cg = ((rgba ushr 8) and 0xFF) / 255f
-            val cb = (rgba and 0xFF) / 255f
-            val ca = ((rgba ushr 24) and 0xFF) / 255f
-            push(a[0], a[1], az, nx, ny, nz, cr, cg, cb, ca)
-            push(b[0], b[1], bz, nx, ny, nz, cr, cg, cb, ca)
-            push(c[0], c[1], cz, nx, ny, nz, cr, cg, cb, ca)
-        }
-
-        fun quad(a: FloatArray, b: FloatArray, c: FloatArray, d: FloatArray, rgba: Int) {
-            tri(a, b, c, rgba)
-            tri(a, c, d, rgba)
-        }
-
-        private fun push(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, r: Float, g: Float, b: Float, a: Float) {
-            if (count + 10 > buf.size) {
-                buf = buf.copyOf(buf.size * 2)
-            }
-            buf[count++] = x; buf[count++] = y; buf[count++] = z
-            buf[count++] = nx; buf[count++] = ny; buf[count++] = nz
-            buf[count++] = r; buf[count++] = g; buf[count++] = b; buf[count++] = a
-        }
-
-        fun toFloatBuffer(): FloatBuffer =
-            ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
-                put(buf, 0, count)
-                position(0)
-            }
-    }
-
-    private class TexMeshBuilder(initialFloats: Int) {
-        private var buf = FloatArray(initialFloats)
-        private var count = 0
-        val vertexCount: Int get() = count / 5
-
-        fun quad(
-            x0: Float, y0: Float, z0: Float, u0: Float, v0: Float,
-            x1: Float, y1: Float, z1: Float, u1: Float, v1: Float,
-            x2: Float, y2: Float, z2: Float, u2: Float, v2: Float,
-            x3: Float, y3: Float, z3: Float, u3: Float, v3: Float,
-        ) {
-            push(x0, y0, z0, u0, v0); push(x1, y1, z1, u1, v1); push(x2, y2, z2, u2, v2)
-            push(x0, y0, z0, u0, v0); push(x2, y2, z2, u2, v2); push(x3, y3, z3, u3, v3)
-        }
-
-        private fun push(x: Float, y: Float, z: Float, u: Float, v: Float) {
-            if (count + 5 > buf.size) {
-                buf = buf.copyOf(buf.size * 2)
-            }
-            buf[count++] = x; buf[count++] = y; buf[count++] = z; buf[count++] = u; buf[count++] = v
-        }
-
-        fun toFloatBuffer(): FloatBuffer =
-            ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
-                put(buf, 0, count)
-                position(0)
-            }
     }
 
     companion object {
@@ -1792,38 +2192,234 @@ class EmberGlRenderer(
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNorm;
 layout(location = 2) in vec4 aColor;
+layout(location = 3) in vec4 aPbr;
 uniform mat4 uMvp;
 uniform mat4 uModel;
 out vec4 vColor;
 out vec3 vNormal;
+out vec3 vWorldPos;
+out vec4 vPbr;
 out float vDepth;
 void main() {
+    vec4 world = uModel * vec4(aPos, 1.0);
     vec4 clip = uMvp * vec4(aPos, 1.0);
     gl_Position = clip;
     vDepth = clip.w;
-    vNormal = mat3(uModel) * aNorm;
+    vWorldPos = world.xyz;
+    vNormal = normalize(mat3(uModel) * aNorm);
     vColor = aColor;
+    vPbr = aPbr;
 }"""
 
         private const val WORLD_FS = """#version 300 es
 precision mediump float;
 in vec4 vColor;
 in vec3 vNormal;
+in vec3 vWorldPos;
+in vec4 vPbr;
 in float vDepth;
 uniform vec3 uFogColor;
 uniform float uFogStart;
 uniform float uFogEnd;
 uniform vec3 uLightDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyFill;
+uniform vec3 uEyePos;
+uniform float uTimeSec;
 uniform float uAlpha;
 uniform vec4 uTint;
+uniform float uWetRoad;
+uniform float uIsNight;
+uniform float uStudioMode;
+uniform float uCedarDapple;
+uniform sampler2D uAsphaltTex;
+uniform sampler2D uAsphaltDetailTex;
+uniform sampler2D uAtlasTex;
+uniform vec4 uLocalPos[4];
+uniform vec4 uLocalCol[4];
+uniform int uNumLocalLights;
 out vec4 fragColor;
+
+// Analytic PBR environment bands reflecting sky dome, cedar horizon silhouette, steel-blue lake & galvanized rail
+vec3 sampleEnvBand(vec3 rDir, vec3 sunDir) {
+    if (uStudioMode > 0.5) {
+        float overhead = smoothstep(0.38, 0.88, rDir.y);
+        float softbox = smoothstep(-0.04, 0.14, rDir.y) * (1.0 - smoothstep(0.14, 0.30, rDir.y));
+        float keyLobe = pow(max(dot(rDir, sunDir), 0.0), 26.0);
+        return vec3(0.06, 0.065, 0.07) + vec3(0.42) * softbox + vec3(0.55) * overhead * 0.65 + vec3(0.95) * keyLobe;
+    }
+    // Crisp sky dome & soft dark pine/tree reflection bands vs clear guardrail band
+    vec3 skyCol = mix(vec3(0.46, 0.50, 0.58), vec3(0.16, 0.32, 0.60), clamp(rDir.y * 1.4, 0.0, 1.0));
+    float cloudBand = smoothstep(0.24, 0.52, sin(rDir.x * 3.1 + rDir.z * 2.2) * 0.5 + 0.5) * smoothstep(0.12, 0.42, rDir.y);
+    skyCol = mix(skyCol, vec3(0.80, 0.78, 0.74), cloudBand * 0.25);
+    float sunGlow = pow(max(dot(rDir, sunDir), 0.0), 48.0);
+    skyCol += uSunColor * sunGlow * 0.72;
+
+    float treeMask = smoothstep(-0.08, 0.03, rDir.y) * (1.0 - smoothstep(0.08, 0.20, rDir.y));
+    vec3 bandCol = mix(vec3(0.025, 0.045, 0.022), vec3(0.12, 0.21, 0.31), smoothstep(-0.15, 0.35, rDir.x));
+    vec3 col = mix(skyCol, bandCol, treeMask);
+
+    float railBand = smoothstep(-0.14, -0.07, rDir.y) * (1.0 - smoothstep(-0.05, 0.01, rDir.y)) * smoothstep(0.28, 0.75, abs(rDir.x));
+    col = mix(col, vec3(0.42, 0.46, 0.50), railBand * 0.72);
+
+    // Dark ground asphalt bounce below horizon
+    vec3 groundCol = mix(vec3(0.03, 0.035, 0.040), bandCol, smoothstep(-0.28, -0.06, rDir.y));
+    col = mix(groundCol, col, smoothstep(-0.09, 0.03, rDir.y));
+    return mix(col, col * 0.16, uIsNight);
+}
+
+float ggxD(float ndh, float rough) {
+    float a = max(0.04, rough * rough);
+    float a2 = a * a;
+    float d = ndh * ndh * (a2 - 1.0) + 1.0;
+    return a2 / max(0.001, 3.14159 * d * d);
+}
+
 void main() {
     vec3 n = normalize(vNormal);
-    float diff = max(abs(dot(n, normalize(uLightDir))), 0.62);
-    vec3 lit = (vColor.rgb * uTint.rgb) * (0.76 + 0.34 * diff);
-    float fog = clamp((vDepth - uFogStart) / (uFogEnd - uFogStart), 0.0, 0.91);
-    vec3 finalRgb = mix(lit, uFogColor, fog);
-    fragColor = vec4(finalRgb, vColor.a * uTint.a * uAlpha);
+    vec3 viewDir = normalize(uEyePos - vWorldPos);
+    vec3 lDir = normalize(uLightDir);
+    float matId = vPbr.z;
+    float rough = clamp(vPbr.w, 0.04, 0.94);
+
+    // Linear sRGB -> linear albedo (single gamma decode; single ACES + sRGB encode at output!)
+    vec3 albedo = pow(max(vColor.rgb * uTint.rgb, vec3(0.001)), vec3(2.2));
+    float waterMask = 0.0;
+
+    if (matId >= 4.5 && matId < 5.5) {
+        // Mipmapped matte asphalt + micro bump + local gutter drainage water mask
+        vec3 roadTex = pow(max(texture(uAsphaltTex, vPbr.xy).rgb, vec3(0.01)), vec3(2.2));
+        vec4 det = texture(uAsphaltDetailTex, vPbr.xy);
+        vec2 microN = det.xy * 2.0 - 1.0;
+        n = normalize(n + vec3(microN.x * 0.24, 0.0, microN.y * 0.24));
+        albedo = albedo * roadTex * 1.95;
+
+        float edgeMoist = clamp((vColor.b - vColor.r) * 18.0, 0.0, 1.0);
+        float macroWet = smoothstep(0.42, 0.78, det.a);
+        waterMask = max(uWetRoad * (0.28 + 0.72 * macroWet), edgeMoist * (0.45 + 0.55 * macroWet));
+        rough = mix(rough, 0.09, waterMask);
+        albedo *= (1.0 - 0.34 * waterMask);
+    } else if (matId >= 6.5) {
+        // Atlas-mapped mossy stone retaining wall masonry
+        vec3 stone = pow(max(texture(uAtlasTex, vPbr.xy).rgb, vec3(0.01)), vec3(2.2));
+        albedo = albedo * stone * 1.55;
+    } else if (matId >= 5.5 && matId < 6.5) {
+        // Steel-blue Lake Asahi water with capillary wave ripples
+        vec2 rp = mod(vWorldPos.xz, 32.0);
+        float wx = sin(rp.x * 1.3 + uTimeSec * 1.6) * 0.035 + cos(rp.y * 2.1 - uTimeSec * 1.1) * 0.025;
+        float wz = cos(rp.y * 1.7 + uTimeSec * 1.4) * 0.035 + sin(rp.x * 2.6 + uTimeSec * 0.9) * 0.025;
+        n = normalize(vec3(wx, 1.0, wz));
+        rough = 0.07;
+        waterMask = 1.0;
+    }
+
+    if (matId >= 3.5 && matId < 4.5) {
+        // Emissive tail lights, reflectors, or LEDs without exaggerated bloom wash
+        vec3 hdrEm = albedo * 1.95;
+        vec3 mappedEm = (hdrEm * (2.51 * hdrEm + 0.03)) / (hdrEm * (2.43 * hdrEm + 0.59) + 0.14);
+        fragColor = vec4(pow(clamp(mappedEm, 0.0, 1.0), vec3(1.0 / 2.2)), vColor.a * uTint.a * uAlpha);
+        return;
+    }
+
+    // Overhanging cedar canopy sunlight breakup across left shoulder, road & moving car
+    float dappleSun = 1.0;
+    if (uCedarDapple > 0.01 && uIsNight < 0.5 && uStudioMode < 0.5) {
+        vec2 dp = mod(vWorldPos.xz, 32.0);
+        float canopyWave = sin(dp.y * 0.56 + dp.x * 0.24) + 0.5 * cos(dp.y * 1.25 - dp.x * 0.45);
+        float branchShade = smoothstep(-0.35, 0.45, canopyWave);
+        float reachWeight = smoothstep(5.5, -5.8, vWorldPos.x * 0.35) * 0.55 + 0.28;
+        dappleSun = mix(1.0, mix(0.46, 1.0, branchShade), uCedarDapple * reachWeight);
+    }
+
+    float ndl = max(dot(n, lDir), 0.0);
+    float ndv = max(dot(n, viewDir), 0.001);
+    vec3 halfV = normalize(lDir + viewDir);
+    float ndh = max(dot(n, halfV), 0.0);
+    float hdv = max(dot(halfV, viewDir), 0.0);
+
+    vec3 sunIrradiance = uSunColor * ndl * dappleSun;
+    vec3 groundBounce = vec3(0.09, 0.095, 0.09);
+    vec3 skyAmbient = mix(groundBounce, uSkyFill, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+
+    vec3 R = reflect(-viewDir, n);
+    vec3 envCol = sampleEnvBand(R, lDir);
+
+    vec3 litLinear = vec3(0.0);
+    if (matId < 0.5) {
+        // Ruby-Red / Gloss Paint with Rich Base & Crisp Fresnel Clearcoat Reflection Bands (0.14-0.20 linear roughness)
+        vec3 baseDiff = albedo * (sunIrradiance + skyAmbient * 0.92);
+        float fresnelCoat = 0.04 + 0.42 * pow(1.0 - ndv, 4.6);
+        float specD = ggxD(ndh, rough);
+        vec3 sunCoatSpec = uSunColor * (specD * (0.04 + 0.85 * pow(1.0 - hdv, 5.0)) * ndl * dappleSun * 0.34);
+        vec3 envCoat = envCol * (fresnelCoat * mix(0.88, 0.32, rough));
+        litLinear = baseDiff * 0.94 + sunCoatSpec + envCoat;
+    } else if (matId >= 0.5 && matId < 1.5) {
+        // Dark Tinted Automotive Glass (kept darker than sky reflection over recessed cabin)
+        float glassFres = 0.04 + 0.96 * pow(1.0 - ndv, 4.5);
+        float specGlass = ggxD(ndh, 0.06) * ndl * dappleSun * 0.35;
+        litLinear = albedo * skyAmbient * 0.45 + envCol * clamp(glassFres + 0.14, 0.14, 0.94) + uSunColor * specGlass;
+    } else if (matId >= 1.5 && matId < 2.5) {
+        // Brushed Metal (wing brackets, exhausts, rims, W-beam rail: linear rough 0.30..0.48)
+        vec3 f0 = mix(vec3(0.04), max(albedo, vec3(0.28)), 0.92);
+        vec3 fres = f0 + (1.0 - f0) * pow(1.0 - ndv, 4.0);
+        float specD = ggxD(ndh, rough);
+        litLinear = albedo * skyAmbient * 0.25 + uSunColor * f0 * (specD * ndl * dappleSun * 0.42) + envCol * fres * 0.72;
+    } else if (matId >= 5.5 && matId < 6.5) {
+        // Steel-Blue Lake Water
+        float waterFres = 0.02 + 0.98 * pow(1.0 - ndv, 4.6);
+        float sunSparkle = pow(max(dot(R, lDir), 0.0), 96.0) * dappleSun;
+        litLinear = albedo * (skyAmbient * 1.15 + sunIrradiance * 0.35) + envCol * waterFres + uSunColor * sunSparkle * 1.1;
+    } else {
+        // Matte Rubber / Carbon / Asphalt / Stone (linear roughness 0.72..0.90; lower only where wet!)
+        vec3 diff = albedo * (sunIrradiance + skyAmbient * 0.82);
+        float f0 = mix(0.030, 0.055, waterMask);
+        float fres = f0 + (1.0 - f0) * pow(1.0 - ndv, 4.4);
+        float specD = ggxD(ndh, rough);
+        vec3 envRefl = (waterMask > 0.02) ? (envCol * fres * waterMask * 1.15) : (envCol * 0.014);
+        litLinear = diff + uSunColor * (specD * fres * ndl * dappleSun * mix(0.16, 0.45, waterMask)) + envRefl;
+    }
+
+    // Dynamic Local Night Streetlamps, Workshop Bay, Wet Crimson Brake Reflections & Rival Headlights
+    if (uNumLocalLights > 0 && uStudioMode < 0.5) {
+        vec3 accumLocal = vec3(0.0);
+        bool isFlatRoad = (abs(n.y) > 0.84 && matId >= 4.5 && matId < 5.5);
+        for (int i = 0; i < 4; i++) {
+            if (i >= uNumLocalLights) break;
+            vec4 lp = uLocalPos[i];
+            vec4 lc = uLocalCol[i];
+            float rad = max(lp.w, 0.5);
+            vec3 toL = lp.xyz - vWorldPos;
+            float dist = length(toL);
+            if (dist < rad) {
+                float t = clamp(1.0 - dist / rad, 0.0, 1.0);
+                float att = t * t * (3.0 - 2.0 * t);
+                vec3 lVec = toL / max(dist, 0.001);
+                float mode = lc.w;
+                if (mode > 0.5 && mode < 1.5) {
+                    if (isFlatRoad && (uWetRoad > 0.04 || waterMask > 0.1)) {
+                        vec2 rP = mod(vWorldPos.xz, 32.0);
+                        float ripple = 0.42 + 0.58 * smoothstep(0.15, 0.85, sin(rP.y * 0.92 + rP.x * 2.7 + 0.45 * sin(rP.y * 3.1)) * 0.5 + 0.5);
+                        accumLocal += pow(lc.rgb, vec3(2.0)) * (att * att * 0.95 * ripple * max(uWetRoad, waterMask));
+                    }
+                } else {
+                    float lDiff = max(dot(n, lVec) * 0.75 + 0.25, 0.08);
+                    vec3 hLoc = normalize(lVec + viewDir);
+                    float locSpec = pow(max(dot(n, hLoc), 0.0), mix(36.0, 8.0, rough)) * (1.0 - rough * 0.75);
+                    accumLocal += pow(lc.rgb, vec3(1.8)) * att * (albedo * lDiff * 1.45 + locSpec * 0.75);
+                }
+            }
+        }
+        litLinear += accumLocal * mix(0.55, 1.0, uIsNight);
+    }
+
+    // Aerial Perspective Fog + Single ACES Filmic Tone Mapping + Single sRGB Encode (smooth full lake mist fade)
+    vec3 linFog = pow(max(uFogColor, vec3(0.001)), vec3(2.2));
+    float maxFog = (matId >= 5.5 && matId < 6.5) ? 0.99 : 0.89;
+    float fog = clamp((vDepth - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, maxFog);
+    vec3 hdr = mix(litLinear, linFog, fog);
+    vec3 mapped = (hdr * (2.51 * hdr + 0.03)) / (hdr * (2.43 * hdr + 0.59) + 0.14);
+    vec3 srgbOut = pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2));
+    fragColor = vec4(srgbOut, vColor.a * uTint.a * uAlpha);
 }"""
 
         private const val TEX_VS = """#version 300 es
@@ -1831,29 +2427,42 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aUv;
 uniform mat4 uMvp;
 out vec2 vUv;
+out vec3 vWorldPos;
 out float vDepth;
 void main() {
     vec4 clip = uMvp * vec4(aPos, 1.0);
     gl_Position = clip;
     vUv = aUv;
+    vWorldPos = aPos;
     vDepth = clip.w;
 }"""
 
         private const val TEX_FS = """#version 300 es
 precision mediump float;
 in vec2 vUv;
+in vec3 vWorldPos;
 in float vDepth;
 uniform sampler2D uTex;
 uniform vec3 uFogColor;
 uniform float uFogStart;
 uniform float uFogEnd;
+uniform vec3 uLightDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyFill;
+uniform float uCedarDapple;
 uniform float uAlpha;
 out vec4 fragColor;
 void main() {
     vec4 tex = texture(uTex, vUv);
-    if (tex.a < 0.45) discard;
-    float fog = clamp((vDepth - uFogStart) / (uFogEnd - uFogStart), 0.0, 0.91);
-    fragColor = vec4(mix(tex.rgb, uFogColor, fog), uAlpha);
+    if (tex.a < 0.42) discard;
+    vec3 albedo = pow(max(tex.rgb, vec3(0.001)), vec3(2.2));
+    float facing = mix(0.45, 1.0, clamp(uLightDir.y * 0.9 + 0.35, 0.0, 1.0));
+    vec3 litLin = albedo * (uSunColor * 0.54 * facing + uSkyFill * 0.72);
+    vec3 linFog = pow(max(uFogColor, vec3(0.001)), vec3(2.2));
+    float fog = clamp((vDepth - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.88);
+    vec3 hdr = mix(litLin, linFog, fog);
+    vec3 mapped = (hdr * (2.51 * hdr + 0.03)) / (hdr * (2.43 * hdr + 0.59) + 0.14);
+    fragColor = vec4(pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2)), uAlpha);
 }"""
 
         private const val SKY_VS = """#version 300 es
@@ -1877,22 +2486,49 @@ uniform float uSpan;
 uniform float uTopY;
 uniform float uBottomY;
 uniform vec3 uSkyTint;
+uniform vec3 uSunDir;
+uniform float uCamYaw;
+uniform float uStudio;
+uniform float uNight;
 out vec4 fragColor;
 void main() {
-    if (vScreenPos.y > uTopY) {
-        fragColor = vec4(vec3(0.72, 0.62, 0.54) * uSkyTint, 1.0);
+    if (uStudio > 0.5) {
+        float g = mix(0.18, 0.34, clamp((vScreenPos.y + 1.0) * 0.5, 0.0, 1.0));
+        fragColor = vec4(vec3(g), 1.0);
         return;
     }
-    if (vScreenPos.y < uBottomY) {
-        float t = clamp((uBottomY - vScreenPos.y) / 1.1, 0.0, 1.0);
-        vec3 col = mix(vec3(0.45, 0.35, 0.33), vec3(0.16, 0.20, 0.24), t);
-        fragColor = vec4(col * uSkyTint, 1.0);
+    if (uNight > 0.5) {
+        float upN = clamp((vScreenPos.y - uBottomY) / max(0.2, uTopY - uBottomY), 0.0, 1.0);
+        vec3 nCol = mix(vec3(0.08, 0.11, 0.19), vec3(0.03, 0.05, 0.11), upN);
+        fragColor = vec4(nCol, 1.0);
         return;
     }
-    float v = clamp((uTopY - vScreenPos.y) / max(0.001, uTopY - uBottomY), 0.0, 1.0);
-    float u = clamp(uPan + vUv.x * uSpan, 0.0, 1.0);
-    vec4 sampled = texture(uTex, vec2(u, v));
-    fragColor = vec4(sampled.rgb * uSkyTint, sampled.a);
+    // Natural crisp upper sky blue fading cleanly toward pale warm mountain horizon, with soft high clouds
+    float upFrac = clamp((vScreenPos.y - uBottomY) / max(0.25, uTopY - uBottomY), 0.0, 1.0);
+    vec3 horizonLin = pow(vec3(0.76, 0.72, 0.68), vec3(2.2));
+    vec3 zenithLin = pow(vec3(0.24, 0.44, 0.72), vec3(2.2));
+    vec3 skyLin = mix(horizonLin, zenithLin, pow(upFrac, 0.72));
+
+    // Blend a whisper of far-horizon sky texture only tightly along bottom horizon band (12% transition, zero cartoon giant sun)
+    float texV = clamp((uTopY - vScreenPos.y) / max(0.001, uTopY - uBottomY), 0.0, 1.0);
+    float texU = clamp(uPan + vUv.x * uSpan, 0.0, 1.0);
+    vec3 horizonSample = pow(texture(uTex, vec2(texU, mix(0.32, 0.48, upFrac))).rgb, vec3(2.2));
+    float horBand = (1.0 - smoothstep(0.0, 0.24, upFrac));
+    skyLin = mix(skyLin, horizonSample * 0.85, horBand * 0.18);
+
+    // Subtle procedural cumulus cloud wisps + clean low solar horizon glow toward camera right (no bright corner stripe)
+    float cx = vUv.x * 3.4 - uCamYaw * 0.42;
+    float cy = upFrac * 2.5;
+    float cl = smoothstep(0.28, 0.78, sin(cx * 2.1 + cy * 1.4) * cos(cx * 3.7 - cy * 2.1) * 0.5 + 0.5);
+    float clBand = smoothstep(0.10, 0.30, upFrac) * (1.0 - smoothstep(0.55, 0.92, upFrac));
+    skyLin = mix(skyLin, vec3(0.95, 0.91, 0.85), cl * clBand * 0.32);
+
+    float rightGlow = clamp(vScreenPos.x * 0.55 + 0.15, 0.0, 1.0) * (1.0 - smoothstep(0.0, 0.36, upFrac));
+    skyLin += vec3(0.45, 0.30, 0.16) * (rightGlow * rightGlow * 0.42);
+
+    skyLin *= pow(max(uSkyTint, vec3(0.05)), vec3(1.6));
+    vec3 mapped = (skyLin * (2.51 * skyLin + 0.03)) / (skyLin * (2.43 * skyLin + 0.59) + 0.14);
+    fragColor = vec4(pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
 }"""
     }
 }

@@ -12,10 +12,13 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.ViewTreeObserver
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -75,6 +79,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -91,9 +96,17 @@ import com.duelarena.core.EmberCarSpec
 import com.duelarena.core.EmberColorBlindMode
 import com.duelarena.core.EmberControlPreset
 import com.duelarena.core.EmberEngine
+import com.duelarena.core.EmberM3Systems
 import com.duelarena.core.EmberMode
+import com.duelarena.core.EmberMusicContext
+import com.duelarena.core.EmberPaceLead
+import com.duelarena.core.EmberPatrolAggression
+import com.duelarena.core.EmberPursuitPhase
+import com.duelarena.core.EmberQualityTier
+import com.duelarena.core.EmberRepeatMode
 import com.duelarena.core.EmberSabotageKind
 import com.duelarena.core.EmberTimeOfDay
+import com.duelarena.core.EmberTrafficDensity
 import com.duelarena.core.EmberWeather
 import com.duelarena.core.EmberWorldCatalog
 import com.duelarena.core.LiveryDto
@@ -139,6 +152,11 @@ fun EmberPassHost(
 
     val glView = remember {
         EmberGlSurfaceView(context, vm.glRenderer, vm.controlState, vm)
+    }
+    val pickAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) vm.onLocalAudioFilesPicked(uris)
     }
 
     // Pause / resume & focus interruption hooks
@@ -240,6 +258,8 @@ fun EmberPassHost(
             EmberScreenPhase.CAREER_HUB -> vm.closeCareerHub()
             EmberScreenPhase.TRACK_EDITOR -> vm.closeTrackEditor()
             EmberScreenPhase.TOTD_HUB -> vm.closeTotdHub()
+            EmberScreenPhase.RALLY_SERVICE -> vm.closeRallyServicePark()
+            EmberScreenPhase.TOUCH_EDITOR -> vm.closeTouchLayoutEditor()
             EmberScreenPhase.PAUSED -> vm.resumeRun()
             EmberScreenPhase.HANDOFF, EmberScreenPhase.RESULT -> {
                 if (ui.isOnlineSprint) onExitToArena() else vm.returnToMenu()
@@ -286,10 +306,13 @@ fun EmberPassHost(
                     if (mode == EmberMode.CAREER) vm.openCareerHub() else vm.selectMode(mode)
                 },
                 onCycleTrack = vm::cycleTrack,
+                onSelectBreakwater = vm::selectBreakwaterSprint,
+                onSelectBreakwaterPreset = vm::selectBreakwaterPreset,
                 onToggleReversed = vm::toggleReversedTrack,
                 onToggleMirrored = vm::toggleMirroredTrack,
                 onSelectLevel = vm::selectLevel,
                 onSelectCarCount = vm::selectCarCount,
+                onSelectLaps = vm::selectLaps,
                 onOpenGarage = vm::openGarage,
                 onOpenTotd = vm::openTotdHub,
                 onOpenCareerHub = vm::openCareerHub,
@@ -308,6 +331,12 @@ fun EmberPassHost(
                 },
                 onStart = vm::startRaceFromMenu,
                 onOpenControls = { vm.openControls(EmberScreenPhase.MENU) },
+                onPickLocalSongs = { pickAudioLauncher.launch(arrayOf("audio/*")) },
+                onPrevTrack = vm::musicPreviousTrack,
+                onNextTrack = vm::musicNextTrack,
+                onRandomizeEnduranceSeed = vm::randomizeEnduranceSeed,
+                onCycleTrafficDensity = vm::cycleTrafficDensity,
+                onCyclePatrolAggression = vm::cyclePatrolAggression,
             )
             EmberScreenPhase.GARAGE -> EmberGarageLobbyOverlay(
                 ui = ui,
@@ -326,9 +355,29 @@ fun EmberPassHost(
                     vm.equipLivery(liv, grantLocalCreatorBonus = liv.creatorUserId != "local_player")
                     onUseOnlineLivery(liv.id)
                 },
+                onTuneSaved = vm::markCustomTuneSaved,
                 onUpdateSettings = vm::updateSetting,
                 onBack = vm::closeGarage,
                 onDrive = vm::closeGarage,
+            )
+            EmberScreenPhase.RALLY_SERVICE -> EmberRallyServiceOverlay(
+                ui = ui,
+                onRepairPart = vm::applyRallyRepair,
+                onUpdateRallySetup = { transform ->
+                    vm.updateSetting { it.copy(rallySetup = transform(it.rallySetup)) }
+                },
+                onResetDamage = vm::resetRallyDamageForNewChampionship,
+                onStartStage = vm::confirmRallyServiceStart,
+                onBack = vm::closeRallyServicePark,
+            )
+            EmberScreenPhase.TOUCH_EDITOR -> EmberTouchLayoutEditorOverlay(
+                ui = ui,
+                onUpdateLayout = { transform ->
+                    vm.updateSetting { it.copy(touchLayout = transform(it.touchLayout)) }
+                },
+                onUpdateGamepadDeadzone = { dz -> vm.updateSetting { it.copy(gamepadDeadzone = dz.coerceIn(0.04f, 0.30f)) } },
+                onUpdateVibrationStrength = { v -> vm.updateSetting { it.copy(vibrationStrength = v.coerceIn(0f, 1f)) } },
+                onDone = vm::closeTouchLayoutEditor,
             )
             EmberScreenPhase.TOTD_HUB -> EmberTotdHubOverlay(
                 ui = ui,
@@ -339,6 +388,7 @@ fun EmberPassHost(
             EmberScreenPhase.CAREER_HUB -> EmberCareerHubOverlay(
                 ui = ui,
                 onStartCareerEvent = vm::startCareerEvent,
+                onStartNightCupStage = vm::startNightCupStage,
                 onUpdateClubName = { name -> vm.updateSetting { it.copy(clubName = name) } },
                 onBack = vm::closeCareerHub,
             )
@@ -349,30 +399,72 @@ fun EmberPassHost(
             )
             EmberScreenPhase.PHOTO_MODE -> EmberPhotoModeOverlay(
                 ui = ui,
-                onUpdatePhotoCamera = vm::updatePhotoCamera,
+                onUpdatePhotoFly = vm::updatePhotoFlyCamera,
+                onSavePhotoPng = { vm.saveCleanPhotoFromView(glView) },
+                onToggleHudHidden = vm::toggleHudHidden,
+                onToggleStudioInspect = vm::toggleStudioInspect,
+                onToggleAutoOrbit = vm::toggleAutoOrbitInspect,
+                onToggleEffectsDisabled = vm::toggleEffectsDisabled,
+                onJumpBendPoint = vm::jumpToBreakwaterBendPoint,
+                onPlayBendClip = { vm.startFirstBendShowcase(hideHudOnStart = ui.hudHidden) },
                 onClose = vm::closePhotoMode,
             )
-            EmberScreenPhase.RACING, EmberScreenPhase.REPLAY -> EmberHudOverlay(
-                ui = ui,
-                isReplay = ui.phase == EmberScreenPhase.REPLAY,
-                controlState = vm.controlState,
-                onToggleSound = { vm.updateSetting { s -> s.copy(sound = !s.sound) } },
-                onCycleCam = vm::cycleCameraMode,
-                onRewind = vm::triggerRewind,
-                onCycleSpectateCar = vm::cycleSpectateCamera,
-                onTriggerSabotage = vm::triggerLocalSabotage,
-                onPause = vm::pauseRun,
-                onExitFreeRoamOrReplay = vm::returnToMenu,
-                onRecentreTilt = vm::recentreTilt,
-            )
+            EmberScreenPhase.RACING, EmberScreenPhase.REPLAY -> {
+                if (ui.isGridLoading) {
+                    EmberGridLoadingOverlay(
+                        trackName = ui.customTrackName ?: EmberEngine.tracks[ui.trackIndex].name,
+                        routePoints = ui.routeMapPoints,
+                        reducedMotion = ui.settings.reducedMotion,
+                    )
+                } else {
+                    EmberHudOverlay(
+                        ui = ui,
+                        isReplay = ui.phase == EmberScreenPhase.REPLAY,
+                        controlState = vm.controlState,
+                        onToggleSound = { vm.updateSetting { s -> s.copy(sound = !s.sound) } },
+                        onNextTrack = vm::musicNextTrack,
+                        onCycleCam = vm::cycleCameraMode,
+                        onToggleHudHidden = vm::toggleHudHidden,
+                        onRewind = vm::triggerRewind,
+                        onCycleSpectateCar = vm::cycleSpectateCamera,
+                        onTriggerSabotage = vm::triggerLocalSabotage,
+                        onAdjustLookYaw = vm::adjustLookYaw,
+                        onReleaseLookYaw = vm::releaseLookYaw,
+                        onToggleReplayPause = vm::toggleReplayPause,
+                        onCycleReplaySpeed = vm::cycleReplaySpeed,
+                        onSeekReplay = vm::seekReplay,
+                        onCycleReplayCam = vm::cycleReplayCam,
+                        onOpenPhotoFromReplay = vm::openPhotoMode,
+                        onPause = vm::pauseRun,
+                        onSkipFinishReplay = vm::skipFinishReplay,
+                        onExitFreeRoamOrReplay = vm::returnToMenu,
+                        onRecentreTilt = vm::recentreTilt,
+                        onSkipIntro = vm::skipIntroSweep,
+                        onTriggerRoamDuel = vm::triggerImpromptuDuel,
+                    )
+                }
+            }
             EmberScreenPhase.CONTROLS -> EmberControlsDialog(
                 ui = ui,
                 orientationMode = orientationMode,
                 onCycleOrientation = onCycleOrientation,
                 onCycleControlPreset = vm::cycleControlPreset,
+                onCycleTrafficDensity = vm::cycleTrafficDensity,
+                onCyclePatrolAggression = vm::cyclePatrolAggression,
                 onCycleCamera = vm::cycleCameraMode,
+                onOpenTouchEditor = vm::openTouchLayoutEditor,
                 onUpdate = vm::updateSetting,
                 onRecentreTilt = vm::recentreTilt,
+                onPickLocalSongs = { pickAudioLauncher.launch(arrayOf("audio/*")) },
+                onToggleMusicSource = vm::toggleMusicSource,
+                onSelectTrack = vm::selectMusicTrack,
+                onRemoveTrack = vm::removeLocalTrack,
+                onClearTracks = vm::clearLocalTracks,
+                onSaveNamedPlaylist = vm::saveNamedPlaylist,
+                onPrevTrack = vm::musicPreviousTrack,
+                onNextTrack = vm::musicNextTrack,
+                onToggleShuffle = vm::toggleMusicShuffle,
+                onCycleRepeat = vm::cycleMusicRepeatMode,
                 onDone = vm::closeControls,
             )
             EmberScreenPhase.PAUSED -> EmberPauseDialog(
@@ -383,6 +475,12 @@ fun EmberPassHost(
                 onRestart = vm::restartCurrentRun,
                 onChangeRace = vm::returnToMenu,
                 onExitArena = onExitToArena,
+                onPickLocalSongs = { pickAudioLauncher.launch(arrayOf("audio/*")) },
+                onToggleMusicSource = vm::toggleMusicSource,
+                onPrevTrack = vm::musicPreviousTrack,
+                onNextTrack = vm::musicNextTrack,
+                onToggleShuffle = vm::toggleMusicShuffle,
+                onCycleRepeat = vm::cycleMusicRepeatMode,
             )
             EmberScreenPhase.HANDOFF -> EmberResultOrHandoffDialog(
                 ui = ui,
@@ -400,6 +498,7 @@ fun EmberPassHost(
                     if (ui.isOnlineSprint) onExitToArena() else vm.restartCurrentRun()
                 },
                 onWatchReplay = vm::startReplayPlayback,
+                onNextNightCupStage = { stageIdx -> vm.startNightCupStage(stageIdx) },
                 onSecondary = {
                     if (ui.isOnlineSprint) onExitToArena() else vm.returnToMenu()
                 },
@@ -444,6 +543,24 @@ private class EmberGlSurfaceView(
             KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT,
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_Y, -> {
                 controlState.setKeyState(boost = true); return true
+            }
+            KeyEvent.KEYCODE_X, KeyEvent.KEYCODE_BUTTON_X -> {
+                controlState.setKeyState(handbrake = true); return true
+            }
+            KeyEvent.KEYCODE_B -> {
+                controlState.setKeyState(lookBack = true); return true
+            }
+            KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_BUTTON_R1 -> {
+                if (event?.repeatCount == 0) controlState.triggerShift(up = true)
+                return true
+            }
+            KeyEvent.KEYCODE_Q, KeyEvent.KEYCODE_BUTTON_L1 -> {
+                if (event?.repeatCount == 0) controlState.triggerShift(up = false)
+                return true
+            }
+            KeyEvent.KEYCODE_H -> {
+                if (event?.repeatCount == 0) vm.toggleHudHidden()
+                return true
             }
             KeyEvent.KEYCODE_R -> {
                 if (event?.repeatCount == 0) vm.triggerRewind()
@@ -490,6 +607,12 @@ private class EmberGlSurfaceView(
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_Y, -> {
                 controlState.setKeyState(boost = false); return true
             }
+            KeyEvent.KEYCODE_X, KeyEvent.KEYCODE_BUTTON_X -> {
+                controlState.setKeyState(handbrake = false); return true
+            }
+            KeyEvent.KEYCODE_B -> {
+                controlState.setKeyState(lookBack = false); return true
+            }
         }
         return super.onKeyUp(keyCode, event)
     }
@@ -515,6 +638,7 @@ private class EmberGlSurfaceView(
             gasTrigger = rTrig,
             brakePressed = lTrig > 0.18f,
             boostPressed = false,
+            deadzone = vm.ui.value.settings.gamepadDeadzone,
         )
         return true
     }
@@ -526,10 +650,13 @@ private fun EmberMenuOverlay(
     onBackHome: () -> Unit,
     onSelectMode: (EmberMode) -> Unit,
     onCycleTrack: (Int) -> Unit,
+    onSelectBreakwater: () -> Unit,
+    onSelectBreakwaterPreset: (Int) -> Unit,
     onToggleReversed: () -> Unit,
     onToggleMirrored: () -> Unit,
     onSelectLevel: (Int) -> Unit,
     onSelectCarCount: (Int) -> Unit,
+    onSelectLaps: (Int) -> Unit,
     onOpenGarage: () -> Unit,
     onOpenTotd: () -> Unit,
     onOpenCareerHub: () -> Unit,
@@ -538,6 +665,12 @@ private fun EmberMenuOverlay(
     onCycleTimeOfDay: () -> Unit,
     onStart: () -> Unit,
     onOpenControls: () -> Unit,
+    onPickLocalSongs: () -> Unit,
+    onPrevTrack: () -> Unit,
+    onNextTrack: () -> Unit,
+    onRandomizeEnduranceSeed: () -> Unit,
+    onCycleTrafficDensity: () -> Unit,
+    onCyclePatrolAggression: () -> Unit,
 ) {
     val track = EmberEngine.tracks[ui.trackIndex]
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -667,7 +800,11 @@ private fun EmberMenuOverlay(
                             lineHeight = 30.sp,
                         )
                         Text(
-                            text = "${"%.2f".format(ui.remainingMeters / 1000.0)} KM  /  ${track.desc.uppercase()}",
+                            text = if (ui.laps > 1) {
+                                "${"%.2f".format(ui.totalDistanceMeters / 1000.0)} KM (${ui.laps} LAPS)  /  ${track.desc.uppercase()}"
+                            } else {
+                                "${"%.2f".format(ui.remainingMeters / 1000.0)} KM  /  ${track.desc.uppercase()}"
+                            },
                             fontFamily = BarlowCondensed,
                             fontSize = 13.sp,
                             color = EmberPalette.CreamSoft,
@@ -676,6 +813,76 @@ private fun EmberMenuOverlay(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         EmberSlantedTab("<", selected = false, onClick = { onCycleTrack(-1) }, modifier = Modifier.size(44.dp))
                         EmberSlantedTab(">", selected = false, onClick = { onCycleTrack(1) }, modifier = Modifier.size(44.dp))
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                val isBreakwaterSelected = ui.trackIndex == EmberEngine.BREAKWATER_TRACK_ID && ui.customTrackName == null
+                val bwBestStr = if (ui.settings.breakwaterBestTimeMs > 0L) {
+                    " · PB ${EmberEngine.formatLapMillis(ui.settings.breakwaterBestTimeMs)}"
+                } else {
+                    ""
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .background(if (isBreakwaterSelected) EmberPalette.Red.copy(alpha = 0.24f) else Color(0xFF1A2936))
+                        .border(1.dp, if (isBreakwaterSelected) EmberPalette.Amber else EmberPalette.Amber.copy(alpha = 0.45f))
+                        .clickable(role = Role.Button, onClick = onSelectBreakwater)
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (isBreakwaterSelected) {
+                                "BREAKWATER SPRINT · 115 KM/H · 43% NITRO · 2 RAMPS"
+                            } else {
+                                "FEATURED: BREAKWATER SPRINT · 1.12 KM · 115 KM/H"
+                            },
+                            fontFamily = BarlowCondensed,
+                            fontSize = 13.sp,
+                            color = if (isBreakwaterSelected) EmberPalette.Amber else EmberPalette.Cream,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = if (isBreakwaterSelected) "ACTIVE$bwBestStr" else "SELECT >>",
+                            fontFamily = BarlowCondensed,
+                            fontSize = 13.sp,
+                            color = EmberPalette.Amber,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (isBreakwaterSelected) {
+                    Spacer(Modifier.height(5.dp))
+                    val isNightPreset = ui.settings.timeOfDay == EmberTimeOfDay.NIGHT.name
+                    val isWetPreset = !isNightPreset && (ui.settings.weather == EmberWeather.RAIN.name || ui.settings.weather == EmberWeather.DYNAMIC.name)
+                    val dryBestTag = if (ui.settings.breakwaterDryBestTimeMs > 0L) " · ${EmberEngine.formatLapMillis(ui.settings.breakwaterDryBestTimeMs)}" else ""
+                    val wetBestTag = if (ui.settings.breakwaterWetBestTimeMs > 0L) " · ${EmberEngine.formatLapMillis(ui.settings.breakwaterWetBestTimeMs)}" else ""
+                    val nightBestTag = if (ui.settings.breakwaterNightBestTimeMs > 0L) " · ${EmberEngine.formatLapMillis(ui.settings.breakwaterNightBestTimeMs)}" else ""
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        EmberSlantedTab(
+                            label = "DRY RACE$dryBestTag",
+                            selected = !isNightPreset && !isWetPreset && ui.mode == EmberMode.RACE,
+                            onClick = { onSelectBreakwaterPreset(0) },
+                            modifier = Modifier.weight(1f).height(32.dp),
+                        )
+                        EmberSlantedTab(
+                            label = "WET TRIAL$wetBestTag",
+                            selected = isWetPreset && ui.mode == EmberMode.TIME,
+                            onClick = { onSelectBreakwaterPreset(1) },
+                            modifier = Modifier.weight(1f).height(32.dp),
+                        )
+                        EmberSlantedTab(
+                            label = "NIGHT RAIN$nightBestTag",
+                            selected = isNightPreset,
+                            onClick = { onSelectBreakwaterPreset(2) },
+                            modifier = Modifier.weight(1f).height(32.dp),
+                        )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -818,7 +1025,86 @@ private fun EmberMenuOverlay(
                         Text("P1  /  P2", fontFamily = BarlowCondensed, fontSize = 23.sp, fontStyle = FontStyle.Italic, color = EmberPalette.Cream)
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                if (ui.mode == EmberMode.ENDURANCE) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().background(Color(0xFF152534)).border(1.dp, EmberPalette.Amber.copy(alpha = 0.55f)).padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("ENDURANCE SEED · #${ui.settings.enduranceSeed}", fontFamily = BarlowCondensed, fontSize = 15.sp, color = EmberPalette.Amber)
+                            Text("60s start · 90s cap · Best ${ui.settings.bestEnduranceDistM}m (${ui.settings.bestEnduranceCleanSectors} clean)", fontFamily = DmSans, fontSize = 11.sp, color = EmberPalette.CreamSoft)
+                        }
+                        EmberSlantedTab("NEW SEED", selected = false, onClick = onRandomizeEnduranceSeed, modifier = Modifier.height(30.dp))
+                    }
+                }
+                if (ui.mode == EmberMode.ENDURANCE || ui.mode == EmberMode.OPEN_ROAM || ui.mode == EmberMode.LONG_DRIVE || ui.mode == EmberMode.POLICE_CHASE) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        val tLabel = EmberTrafficDensity.entries.firstOrNull { it.name == ui.settings.trafficDensity }?.label ?: "MED"
+                        val pLabel = EmberPatrolAggression.entries.firstOrNull { it.name == ui.settings.patrolAggression }?.label ?: "STD"
+                        EmberSlantedTab("TRAFFIC: $tLabel", selected = tLabel != "OFF", onClick = onCycleTrafficDensity, modifier = Modifier.weight(1f).height(30.dp))
+                        EmberSlantedTab("PATROL: $pLabel", selected = pLabel != "OFF", onClick = onCyclePatrolAggression, modifier = Modifier.weight(1f).height(30.dp))
+                    }
+                }
+                if (!ui.settings.classicHandling && ui.mode != EmberMode.DRAG && ui.mode != EmberMode.OPEN_ROAM && ui.mode != EmberMode.LONG_DRIVE && ui.mode != EmberMode.ENDURANCE) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "LAPS",
+                            fontFamily = BarlowCondensed,
+                            fontSize = 17.sp,
+                            color = EmberPalette.Amber,
+                            modifier = Modifier.padding(end = 6.dp),
+                        )
+                        listOf(0 to "AUTO", 1 to "1", 2 to "2", 3 to "3", 5 to "5").forEach { (lapsVal, tag) ->
+                            EmberSlantedTab(
+                                label = tag,
+                                selected = ui.settings.selectedLaps == lapsVal,
+                                onClick = { onSelectLaps(lapsVal) },
+                                modifier = Modifier.weight(1f).height(34.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+
+                // Compact Soundtrack & Mixer bar cleanly integrated above Start CTA
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF132230))
+                        .border(1.dp, Color(0xFF2D4356))
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = if (ui.settings.useCustomMusic && ui.settings.localMusicTracks.isNotEmpty()) {
+                            "♪ ${ui.currentMusicTitle}"
+                        } else {
+                            "♪ ADAPTIVE SOUNDTRACK"
+                        },
+                        fontFamily = BarlowCondensed,
+                        fontSize = 13.sp,
+                        color = EmberPalette.Amber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (ui.settings.localMusicTracks.isNotEmpty()) {
+                        EmberSlantedTab("<<", selected = false, onClick = onPrevTrack, modifier = Modifier.size(width = 34.dp, height = 28.dp))
+                        EmberSlantedTab(">>", selected = false, onClick = onNextTrack, modifier = Modifier.size(width = 34.dp, height = 28.dp))
+                    }
+                    EmberSlantedTab("+ SONGS", selected = ui.settings.useCustomMusic && ui.settings.localMusicTracks.isNotEmpty(), onClick = onPickLocalSongs, modifier = Modifier.height(28.dp))
+                    EmberSlantedTab("MIXER", selected = false, onClick = onOpenControls, modifier = Modifier.height(28.dp))
+                }
+                Spacer(Modifier.height(8.dp))
 
                 // Primary CTA + Settings gear button
                 Row(
@@ -873,38 +1159,202 @@ private fun EmberMenuOverlay(
 }
 
 @Composable
+private fun EmberGridLoadingOverlay(
+    trackName: String,
+    routePoints: List<Pair<Float, Float>> = emptyList(),
+    reducedMotion: Boolean,
+) {
+    var litCount by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(if (reducedMotion) 3 else 1) }
+    var routeSweep by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(if (reducedMotion) 1f else 0.18f) }
+    LaunchedEffect(reducedMotion, trackName) {
+        if (reducedMotion) {
+            litCount = 3
+            routeSweep = 1f
+        } else {
+            val steps = 12
+            for (s in 1..steps) {
+                routeSweep = (s.toFloat() / steps.toFloat()).coerceIn(0.18f, 1f)
+                litCount = when {
+                    s < 4 -> 1
+                    s < 8 -> 2
+                    else -> 3
+                }
+                delay(18L)
+            }
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xEB0A1018)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+            if (routePoints.size >= 2) {
+                Canvas(
+                    modifier = Modifier
+                        .size(width = 168.dp, height = 88.dp)
+                        .background(Color(0xFF101B26))
+                        .border(1.dp, Color(0xFF2B3D4D))
+                        .padding(10.dp),
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    val fullPath = Path()
+                    val tracePath = Path()
+                    val traceCount = ((routePoints.size - 1) * routeSweep).toInt().coerceIn(1, routePoints.size - 1)
+                    routePoints.forEachIndexed { idx, (nx, ny) ->
+                        val px = nx * w
+                        val py = (1f - ny) * h
+                        if (idx == 0) {
+                            fullPath.moveTo(px, py)
+                            tracePath.moveTo(px, py)
+                        } else {
+                            fullPath.lineTo(px, py)
+                            if (idx <= traceCount) tracePath.lineTo(px, py)
+                        }
+                    }
+                    drawPath(
+                        path = fullPath,
+                        color = Color(0xFF3E5263),
+                        style = Stroke(width = 3.5f, cap = StrokeCap.Round),
+                    )
+                    drawPath(
+                        path = tracePath,
+                        color = EmberPalette.Red,
+                        style = Stroke(width = 4.5f, cap = StrokeCap.Round),
+                    )
+                    val startPt = routePoints.first()
+                    val endPt = routePoints[traceCount]
+                    drawCircle(
+                        color = EmberPalette.Cream,
+                        radius = 4.5f,
+                        center = Offset(startPt.first * w, (1f - startPt.second) * h),
+                    )
+                    drawCircle(
+                        color = EmberPalette.Amber,
+                        radius = 5.5f,
+                        center = Offset(endPt.first * w, (1f - endPt.second) * h),
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (i in 1..3) {
+                    val lit = i <= litCount
+                    Box(
+                        modifier = Modifier
+                            .size(width = 34.dp, height = 16.dp)
+                            .background(if (lit) EmberPalette.Red else Color(0xFF281619))
+                            .border(1.dp, if (lit) EmberPalette.Amber else Color(0xFF4F3832)),
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "STARTING GRID · ${trackName.uppercase()}",
+                fontFamily = BarlowCondensed,
+                fontSize = 24.sp,
+                color = EmberPalette.Cream,
+            )
+            Text(
+                text = "Staging course route — ready for green flag",
+                fontFamily = DmSans,
+                fontSize = 12.sp,
+                color = EmberPalette.CreamSoft,
+            )
+        }
+    }
+}
+
+@Composable
 private fun EmberHudOverlay(
     ui: EmberHudUiState,
     isReplay: Boolean,
     controlState: EmberControlState,
     onToggleSound: () -> Unit,
+    onNextTrack: () -> Unit,
     onCycleCam: () -> Unit,
+    onToggleHudHidden: () -> Unit,
     onRewind: () -> Unit,
     onCycleSpectateCar: (Int) -> Unit,
     onTriggerSabotage: (EmberSabotageKind) -> Boolean,
+    onAdjustLookYaw: (Float) -> Unit,
+    onReleaseLookYaw: () -> Unit,
+    onToggleReplayPause: () -> Unit,
+    onCycleReplaySpeed: () -> Unit,
+    onSeekReplay: (Float) -> Unit,
+    onCycleReplayCam: () -> Unit,
+    onOpenPhotoFromReplay: () -> Unit,
     onPause: () -> Unit,
+    onSkipFinishReplay: () -> Unit,
     onExitFreeRoamOrReplay: () -> Unit,
     onRecentreTilt: () -> Unit,
+    onSkipIntro: () -> Unit = {},
+    onTriggerRoamDuel: () -> Unit = {},
 ) {
     val track = EmberEngine.tracks[ui.trackIndex]
+    val tl = ui.settings.touchLayout
+    val highContrast = ui.settings.highContrastHud
+    val hudPanelBg = if (highContrast) Color(0xEC060B12) else EmberPalette.Dark.copy(alpha = 0.88f)
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight
         val compactLandscape = isLandscape && maxHeight < 430.dp
         val isSplit = ui.mode == EmberMode.SPLIT_SCREEN
 
-        // Full-bleed top & bottom gradient scrims
+        if (ui.hudHidden) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(10.dp),
+                contentAlignment = Alignment.TopEnd,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 52.dp, height = 32.dp)
+                        .background(EmberPalette.Dark.copy(alpha = 0.28f))
+                        .clickable(role = Role.Button, onClick = onToggleHudHidden)
+                        .semantics { contentDescription = "Show HUD" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("HUD", fontFamily = BarlowCondensed, fontSize = 11.sp, color = EmberPalette.Cream.copy(alpha = 0.55f))
+                }
+            }
+            return@BoxWithConstraints
+        }
+
+        // Optional upper-viewport drag look-around (never blocks bottom pedals or steering)
+        if (!isReplay && ui.settings.lookAroundEnabled && !isSplit) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.55f)
+                    .align(Alignment.TopCenter)
+                    .pointerInput(ui.settings.lookAroundEnabled, ui.settings.lookAroundAutoRecenter) {
+                        detectDragGestures(
+                            onDrag = { _, dragAmount -> onAdjustLookYaw(dragAmount.x * 0.26f) },
+                            onDragEnd = { onReleaseLookYaw() },
+                            onDragCancel = { onReleaseLookYaw() },
+                        )
+                    },
+            )
+        }
+
+        // Light top & bottom gradient scrims keeping road & ground shadows unobstructed
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isLandscape) 104.dp else 164.dp)
-                .background(Brush.verticalGradient(listOf(Color(0xC804101C), Color.Transparent))),
+                .height(if (isLandscape) 86.dp else 132.dp)
+                .background(Brush.verticalGradient(listOf(Color(0x5E04101C), Color.Transparent))),
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isLandscape) 136.dp else 190.dp)
+                .height(if (isLandscape) 106.dp else 142.dp)
                 .align(Alignment.BottomCenter)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD207111E)))),
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x4607111E)))),
         )
 
         Box(
@@ -918,14 +1368,21 @@ private fun EmberHudOverlay(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
                         text = when {
+                            ui.isFinishReplay -> "FINISH REPLAY · ${(ui.customTrackName ?: track.name).uppercase()}"
                             isReplay -> "REPLAY · ${(ui.customTrackName ?: track.name).uppercase()}"
                             ui.isOnlineSprint -> "${track.name.uppercase()} · ONLINE"
+                            ui.laps > 1 -> "${(ui.customTrackName ?: track.name).uppercase()} · LAP ${ui.currentLap}/${ui.laps}"
                             else -> (ui.customTrackName ?: track.name).uppercase()
                         },
                         fontFamily = BarlowCondensed, fontSize = 14.sp, color = EmberPalette.Cream,
                     )
                     Text(
-                        text = if (ui.mode == EmberMode.OPEN_ROAM) "FREE ROAM · ★ ${ui.collectiblesPicked}" else "${ui.remainingMeters} M",
+                        text = when {
+                            ui.mode == EmberMode.ENDURANCE -> "ENDURANCE · #${ui.settings.enduranceSeed}"
+                            ui.mode == EmberMode.LONG_DRIVE -> "LONG DRIVE · ${ui.longDriveDistM} M"
+                            ui.mode == EmberMode.OPEN_ROAM -> "FREE ROAM · ★ ${ui.collectiblesPicked}"
+                            else -> "${ui.remainingMeters} M"
+                        },
                         fontFamily = BarlowCondensed, fontSize = 14.sp, color = EmberPalette.Cream,
                     )
                 }
@@ -974,9 +1431,11 @@ private fun EmberHudOverlay(
                                 EmberMode.TIME -> if (ui.isTotdRun) "DAILY" else "TIME"
                                 EmberMode.DRIFT -> "${ui.driftScore} PTS"
                                 EmberMode.ELIMINATION -> "${ui.place}/${ui.totalCars} · ${ui.elimCountdownSec ?: 15}s"
-                                EmberMode.POLICE_CHASE -> "BUST ${ui.bustedPct}%"
+                                EmberMode.POLICE_CHASE -> "${ui.pursuitPhase.label} H${ui.pursuitHeat}"
                                 EmberMode.BATTLE -> "${ui.place}/${ui.totalCars} · KO ${ui.takedowns}"
                                 EmberMode.OPEN_ROAM -> "ROAM"
+                                EmberMode.LONG_DRIVE -> "CRUISE"
+                                EmberMode.ENDURANCE -> "⏳ ${"%.1f".format(ui.enduranceClockSec)}s"
                                 else -> "${ui.place} / ${ui.totalCars}"
                             },
                             fontFamily = BarlowCondensed,
@@ -1007,10 +1466,40 @@ private fun EmberHudOverlay(
                     EmberHudCircleButton(desc = if (ui.settings.sound) "Mute audio" else "Unmute audio", onClick = onToggleSound) {
                         Text(if (ui.settings.sound) "VOL" else "MUTE", fontFamily = BarlowCondensed, fontSize = 12.sp, color = if (ui.settings.sound) EmberPalette.Cream else EmberPalette.BrakePeach)
                     }
-                    EmberHudCircleButton(desc = "Cycle camera angle", onClick = onCycleCam) {
-                        Text(ui.settings.cameraMode.take(4), fontFamily = BarlowCondensed, fontSize = 12.sp, color = EmberPalette.Amber)
+                    if (ui.settings.localMusicTracks.isNotEmpty() && !isReplay) {
+                        EmberHudCircleButton(desc = "Next song", onClick = onNextTrack) {
+                            Text("♪>>", fontFamily = BarlowCondensed, fontSize = 12.sp, color = EmberPalette.Amber)
+                        }
                     }
-                    if (isReplay || ui.mode == EmberMode.OPEN_ROAM) {
+                    EmberHudCircleButton(desc = "Cycle camera angle", onClick = onCycleCam) {
+                        val camShort = when (ui.settings.cameraMode) {
+                            "CLOSE" -> "NEAR"
+                            "FAR" -> "FAR"
+                            "COCKPIT" -> "COCK"
+                            "HOOD" -> "HOOD"
+                            "BUMPER" -> "BUMP"
+                            else -> ui.settings.cameraMode.take(4)
+                        }
+                        Text(camShort, fontFamily = BarlowCondensed, fontSize = 12.sp, color = EmberPalette.Amber)
+                    }
+                    if (!isReplay) {
+                        EmberTouchPedal(
+                            buttonId = "look_back",
+                            label = "LOOK",
+                            subLabel = null,
+                            held = ui.lookBackHeld,
+                            accentColor = EmberPalette.Cream,
+                            sizeDp = 44.dp,
+                            controlState = controlState,
+                            opacity = tl.opacity,
+                        )
+                    }
+                    EmberHudCircleButton(desc = "Hide HUD overlay", onClick = onToggleHudHidden) {
+                        Text("HUD", fontFamily = BarlowCondensed, fontSize = 11.sp, color = EmberPalette.Cream)
+                    }
+                    if (ui.isFinishReplay) {
+                        EmberSlantedTab("SKIP >>", selected = true, onClick = onSkipFinishReplay, modifier = Modifier.height(48.dp))
+                    } else if (isReplay || ui.mode == EmberMode.OPEN_ROAM || ui.mode == EmberMode.LONG_DRIVE) {
                         EmberHudCircleButton(desc = "Exit session", onClick = onExitFreeRoamOrReplay) {
                             Text("END", fontFamily = BarlowCondensed, fontSize = 12.sp, color = EmberPalette.BrakePeach)
                         }
@@ -1047,32 +1536,134 @@ private fun EmberHudOverlay(
                 if (ui.driftScore > 0 && ui.mode != EmberMode.DRIFT) {
                     Text("DRIFT ${ui.driftScore}", fontFamily = BarlowCondensed, fontSize = 13.sp, color = EmberPalette.Amber, modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.85f)).padding(horizontal = 6.dp, vertical = 2.dp))
                 }
+                if (ui.cleanCornerExits > 0) {
+                    Text("EXIT BOOST x${ui.cleanCornerExits}", fontFamily = BarlowCondensed, fontSize = 13.sp, color = EmberPalette.Amber, modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.85f)).padding(horizontal = 6.dp, vertical = 2.dp))
+                }
+                if (ui.splitDeltaText != null) {
+                    Text(
+                        text = "SPLIT ${ui.splitDeltaText}",
+                        fontFamily = BarlowCondensed,
+                        fontSize = 14.sp,
+                        color = if (ui.splitDeltaAhead) Color(0xFF7BE89E) else EmberPalette.BrakePeach,
+                        modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.88f)).border(1.dp, if (ui.splitDeltaAhead) Color(0xFF7BE89E) else EmberPalette.BrakePeach).padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
                 if (ui.collectiblesPicked > 0 && ui.mode != EmberMode.OPEN_ROAM) {
                     Text("★ ${ui.collectiblesPicked}", fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFFFFD43B), modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.85f)).padding(horizontal = 6.dp, vertical = 2.dp))
                 }
+                if (ui.mode == EmberMode.ENDURANCE) {
+                    Text("DIST ${ui.enduranceDistM}M · CLEAN ${ui.enduranceCleanSectors}", fontFamily = BarlowCondensed, fontSize = 13.sp, color = EmberPalette.Amber, modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.85f)).padding(horizontal = 6.dp, vertical = 2.dp))
+                }
+                if (ui.pursuitPhase != EmberPursuitPhase.PATROL) {
+                    val pText = when (ui.pursuitPhase) {
+                        EmberPursuitPhase.COOLDOWN -> "EVADING ${"%.1f".format(ui.pursuitCooldownSec)}s"
+                        EmberPursuitPhase.ROADBLOCK -> "ROADBLOCK · HEAT ${ui.pursuitHeat}"
+                        else -> "${ui.pursuitPhase.label} · HEAT ${ui.pursuitHeat} (${ui.bustedPct}% PIN)"
+                    }
+                    Text(pText, fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFF8CC4FF), modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.88f)).border(1.dp, Color(0xFF288CFF)).padding(horizontal = 6.dp, vertical = 2.dp))
+                }
             }
 
-            // Upcoming Curve Warning Banner + Road Feature / Commentator Callout
+            // Long Drive Fork Banner + Viewpoint Notification + One-Tap Impromptu Street Duel Bar
+            if (ui.longDriveFork != null) {
+                val fk = ui.longDriveFork
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().background(EmberPalette.Dark.copy(alpha = 0.90f)).border(1.dp, EmberPalette.Amber).padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("<< STEER LEFT: ${fk.leftBranch.label} (${fk.leftBranch.surfaceHint})", fontFamily = BarlowCondensed, fontSize = 13.sp, color = EmberPalette.Amber)
+                    Text("RIGHT: ${fk.rightBranch.label} (${fk.rightBranch.surfaceHint}) >>", fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFF9CE8FF))
+                }
+            }
+            if (ui.activeViewpointNote != null) {
+                Spacer(Modifier.height(4.dp))
+                Text(ui.activeViewpointNote, fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFF7BE89E), modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.90f)).border(1.dp, Color(0xFF66D19E)).padding(horizontal = 8.dp, vertical = 3.dp))
+            }
+            if (ui.roamDuelActive && ui.roamDuelRivalName != null) {
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.90f)).border(1.dp, if (ui.roamDuelSuspended) Color(0xFF288CFF) else EmberPalette.Red).padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val gapStr = if (ui.roamDuelLeadM >= 0f) "+${ui.roamDuelLeadM.toInt()}m" else "${ui.roamDuelLeadM.toInt()}m"
+                    Text("DUEL vs ${ui.roamDuelRivalName.uppercase()} · $gapStr / 150m", fontFamily = BarlowCondensed, fontSize = 14.sp, color = EmberPalette.Cream)
+                    if (ui.roamDuelSuspended) {
+                        Text("REJOIN ROUTE", fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFF8CC4FF))
+                    } else if (ui.roamDuelHoldSec > 0.05f) {
+                        Text("HOLD ${"%.1f".format(ui.roamDuelHoldSec)}/2.0s", fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFF7BE89E))
+                    }
+                }
+            } else if (!isReplay && ui.nearbyRoamDuelRival != null) {
+                Spacer(Modifier.height(4.dp))
+                EmberSlantedTab("⚔ CHALLENGE ${ui.nearbyRoamDuelRival.uppercase()} TO STREET DUEL >>", selected = true, onClick = onTriggerRoamDuel, modifier = Modifier.height(34.dp))
+            }
+
+            // Rally Pace Notes Card + Upcoming Curve Warning Banner + Road Feature Callout
+            val paceCall = ui.activePaceCall
             val warn = ui.turnWarning
             val featAlert = ui.activeCallout ?: ui.activeFeatureAlert
-            if (warn != null || featAlert != null) {
+            if (paceCall != null || warn != null || featAlert != null) {
                 Spacer(Modifier.height(if (isLandscape) 4.dp else 6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (warn != null) {
+                    if (paceCall != null) {
+                        val badgeCol = Color(paceCall.severity.badgeColorHex)
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .background(hudPanelBg)
+                                    .border(2.dp, badgeCol)
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (paceCall.severity == com.duelarena.core.EmberPaceSeverity.CREST || paceCall.severity == com.duelarena.core.EmberPaceSeverity.JUMP) "▲" else if (paceCall.turnRight) "↱" else "↰",
+                                    fontFamily = BarlowCondensed,
+                                    fontSize = 20.sp,
+                                    color = badgeCol,
+                                )
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    text = paceCall.callText,
+                                    fontFamily = BarlowCondensed,
+                                    fontSize = 17.sp,
+                                    color = EmberPalette.Cream,
+                                )
+                            }
+                            if (ui.settings.subtitlesEnabled && ui.subtitleText != null && !isReplay) {
+                                Text(
+                                    text = ui.subtitleText,
+                                    fontFamily = BarlowCondensed,
+                                    fontSize = 13.sp,
+                                    color = EmberPalette.Cream,
+                                    modifier = Modifier.background(hudPanelBg).padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (warn != null && paceCall == null) {
+                        val accent = if (warn.urgent) EmberPalette.BrakePeach else EmberPalette.Amber
                         Row(
-                            modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.85f)).padding(horizontal = 12.dp, vertical = 5.dp),
+                            modifier = Modifier
+                                .background(EmberPalette.Dark.copy(alpha = 0.88f))
+                                .then(if (warn.driftPrompt) Modifier.border(1.dp, accent.copy(alpha = 0.75f)) else Modifier)
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            val accent = if (warn.urgent) EmberPalette.BrakePeach else EmberPalette.Amber
+                            val arrow = if (warn.turnRight) ">" else "<"
+                            val dist = if (warn.isNow) "NOW" else "${warn.distanceMeters} M"
                             Text(
-                                text = (if (warn.turnRight) ">  " else "<  ") + (if (warn.isNow) "NOW" else "${warn.distanceMeters} M"),
-                                fontFamily = BarlowCondensed, fontSize = 18.sp, color = accent,
+                                text = if (warn.driftPrompt) "$arrow  TURN + TAP BRAKE · $dist" else "$arrow  $dist",
+                                fontFamily = BarlowCondensed,
+                                fontSize = if (warn.driftPrompt) 16.sp else 18.sp,
+                                color = accent,
                             )
                         }
                     }
                     if (featAlert != null) {
-                        val isBoost = featAlert.contains("NITRO") || featAlert.contains("AIRTIME") || featAlert.contains("STAR")
-                        val isWarn = featAlert.contains("BARRIER") || featAlert.contains("BUST") || featAlert.contains("ELIM")
+                        val isBoost = featAlert.contains("NITRO") || featAlert.contains("AIRTIME") || featAlert.contains("STAR") || featAlert.contains("EXIT BOOST") || featAlert.contains("CLEAN LANDING")
+                        val isWarn = featAlert.contains("BARRIER") || featAlert.contains("BUST") || featAlert.contains("ELIM") || featAlert.contains("ROUGH")
                         Box(
                             modifier = Modifier
                                 .background(EmberPalette.Dark.copy(alpha = 0.88f))
@@ -1113,7 +1704,7 @@ private fun EmberHudOverlay(
             }
         }
 
-        // Countdown 3 - 2 - 1 Overlay
+        // Countdown 3 - 2 - 1 Overlay (tap skips pre-grid camera sweep cleanly)
         if (ui.countdownSec > 0f && !isReplay) {
             val digit = ceil(ui.countdownSec.toDouble()).toInt().coerceAtLeast(1)
             Box(
@@ -1121,6 +1712,7 @@ private fun EmberHudOverlay(
                     .align(Alignment.Center)
                     .background(EmberPalette.Dark.copy(alpha = 0.86f))
                     .border(2.dp, EmberPalette.Red)
+                    .clickable(onClick = onSkipIntro)
                     .padding(horizontal = 36.dp, vertical = 14.dp),
             ) {
                 Text(
@@ -1133,7 +1725,8 @@ private fun EmberHudOverlay(
             }
         }
 
-        // Speedometer & Nitro Meter: sits between bottom pedals in landscape or below car in portrait
+        // Speedometer, Gear Indicator & Nitro Meter: sits cleanly between bottom pedals
+        val speedSizeScale = when (tl.speedoSize) { 0 -> 0.84f; 2 -> 1.18f; else -> 1.0f }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1144,28 +1737,42 @@ private fun EmberHudOverlay(
                 Text(
                     text = "${ui.speedKmh}",
                     fontFamily = BarlowCondensed,
-                    fontSize = if (isLandscape) 42.sp else 54.sp,
+                    fontSize = ((if (isLandscape) 42 else 54) * speedSizeScale).sp,
                     fontStyle = FontStyle.Italic,
                     color = Color(0xFFFFFAF0),
-                    lineHeight = if (isLandscape) 42.sp else 54.sp,
+                    lineHeight = ((if (isLandscape) 42 else 54) * speedSizeScale).sp,
                 )
                 Spacer(Modifier.width(5.dp))
-                Text(
-                    text = "KM/H",
-                    fontFamily = BarlowCondensed,
-                    fontSize = if (isLandscape) 15.sp else 18.sp,
-                    color = EmberPalette.Cream,
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
+                Column(modifier = Modifier.padding(bottom = 6.dp)) {
+                    Text(
+                        text = "${if (ui.manualShiftActive) "M" else "G"}${ui.gear}",
+                        fontFamily = BarlowCondensed,
+                        fontSize = 14.sp,
+                        color = EmberPalette.Amber,
+                    )
+                    Text(
+                        text = "KM/H",
+                        fontFamily = BarlowCondensed,
+                        fontSize = if (isLandscape) 14.sp else 16.sp,
+                        color = EmberPalette.Cream,
+                    )
+                }
             }
-            // 14-Segment Nitro Boost Meter
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            // 14-Segment Nitro Boost Meter (flares warm amber on Exit Boost award)
+            val flareActive = ui.exitBoostFlare > 0.05f
+            Row(
+                modifier = if (flareActive) {
+                    Modifier.border(1.5.dp, EmberPalette.Amber).background(EmberPalette.Amber.copy(alpha = 0.25f * ui.exitBoostFlare)).padding(horizontal = 4.dp, vertical = 2.dp)
+                } else Modifier,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 val segW = if (isLandscape) 8.dp else 10.dp
                 for (i in 0 until 14) {
                     val threshold = (i + 1) / 14f
                     val filled = ui.nitro >= threshold - 0.04f
                     val col = when {
                         !filled -> Color(0x4DFFF0DB)
+                        flareActive -> Color(0xFFFFE680)
                         i >= 11 -> EmberPalette.Red
                         i >= 8 -> EmberPalette.Amber
                         else -> EmberPalette.Cream
@@ -1187,69 +1794,136 @@ private fun EmberHudOverlay(
             }
         }
 
-        // Bottom Multi-Touch Controls (Mirrorable for left-hand/right-hand preference)
-        val mainPedalSize = if (compactLandscape) 60.dp else 68.dp
+        // Bottom Multi-Touch Controls (Virtual Analogue Stick + Mirrorable Buttons + Handbrake + Manual Shift)
+        val rawPedalDp = (if (compactLandscape) 60f else 68f) * tl.scale
+        val mainPedalSize = rawPedalDp.coerceIn(48f, 92f).dp
+        val isAnalogStickPreset = ui.settings.controlPreset == EmberControlPreset.ANALOGUE_STICK.name
+        val showHandbrake = ui.mode == EmberMode.RALLY || ui.mode == EmberMode.DRIFT || ui.mode == EmberMode.OFFROAD || ui.mode == EmberMode.OPEN_ROAM
+
         val steerPad: @Composable () -> Unit = {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                EmberTouchPedal(
-                    buttonId = "left",
-                    label = "<",
-                    subLabel = null,
-                    held = ui.leftHeld,
-                    accentColor = EmberPalette.Cream,
-                    sizeDp = mainPedalSize,
+            if (isAnalogStickPreset) {
+                EmberTouchAnalogueStick(
+                    steerValue = ui.analogSteerVal,
+                    sizeDp = (mainPedalSize * 1.95f),
+                    opacity = tl.opacity,
                     controlState = controlState,
                 )
-                EmberTouchPedal(
-                    buttonId = "right",
-                    label = ">",
-                    subLabel = null,
-                    held = ui.rightHeld,
-                    accentColor = EmberPalette.Cream,
-                    sizeDp = mainPedalSize,
-                    controlState = controlState,
-                )
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    EmberTouchPedal(
+                        buttonId = "left",
+                        label = "<",
+                        subLabel = null,
+                        held = ui.leftHeld,
+                        accentColor = EmberPalette.Cream,
+                        sizeDp = mainPedalSize,
+                        controlState = controlState,
+                        opacity = tl.opacity,
+                    )
+                    EmberTouchPedal(
+                        buttonId = "right",
+                        label = ">",
+                        subLabel = null,
+                        held = ui.rightHeld,
+                        accentColor = EmberPalette.Cream,
+                        sizeDp = mainPedalSize,
+                        controlState = controlState,
+                        opacity = tl.opacity,
+                    )
+                }
             }
         }
 
         val actionPedals: @Composable () -> Unit = {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
-                EmberTouchPedal(
-                    buttonId = "brake",
-                    label = "(!)",
-                    subLabel = "BRAKE",
-                    held = ui.brakeHeld,
-                    accentColor = EmberPalette.BrakePeach,
-                    sizeDp = if (compactLandscape) 56.dp else 64.dp,
-                    controlState = controlState,
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+                if (ui.manualShiftActive) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        EmberSlantedTab("UP", selected = false, onClick = { controlState.triggerShift(up = true) }, modifier = Modifier.size(width = 48.dp, height = 34.dp))
+                        EmberSlantedTab("DN", selected = false, onClick = { controlState.triggerShift(up = false) }, modifier = Modifier.size(width = 48.dp, height = 34.dp))
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    EmberTouchPedal(
-                        buttonId = "boost",
-                        label = "⚡",
-                        subLabel = "BOOST",
-                        held = ui.isBoosting || ui.boostHeld,
-                        accentColor = EmberPalette.Amber,
-                        sizeDp = if (ui.settings.autoThrottle) mainPedalSize else 56.dp,
-                        controlState = controlState,
-                        ringFraction = ui.nitro,
-                    )
-                    if (!ui.settings.autoThrottle) {
+                    if (showHandbrake) {
                         EmberTouchPedal(
-                            buttonId = "gas",
-                            label = "///",
-                            subLabel = "GAS",
-                            held = ui.gasHeld,
-                            accentColor = EmberPalette.Cream,
-                            sizeDp = mainPedalSize,
+                            buttonId = "handbrake",
+                            label = "HB",
+                            subLabel = null,
+                            held = ui.handbrakeHeld,
+                            accentColor = EmberPalette.Amber,
+                            sizeDp = 50.dp,
                             controlState = controlState,
+                            opacity = tl.opacity,
                         )
+                    }
+                    EmberTouchPedal(
+                        buttonId = "brake",
+                        label = "(!)",
+                        subLabel = "BRAKE",
+                        held = ui.brakeHeld,
+                        accentColor = EmberPalette.BrakePeach,
+                        sizeDp = (rawPedalDp * 0.94f).coerceIn(48f, 88f).dp,
+                        controlState = controlState,
+                        opacity = tl.opacity,
+                    )
+                }
+                if (ui.mode != EmberMode.RALLY || !ui.settings.autoThrottle) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (ui.mode != EmberMode.RALLY) {
+                            EmberTouchPedal(
+                                buttonId = "boost",
+                                label = "⚡",
+                                subLabel = "BOOST",
+                                held = ui.isBoosting || ui.boostHeld,
+                                accentColor = EmberPalette.Amber,
+                                sizeDp = if (ui.settings.autoThrottle) mainPedalSize else (rawPedalDp * 0.86f).coerceIn(48f, 82f).dp,
+                                controlState = controlState,
+                                ringFraction = ui.nitro,
+                                opacity = tl.opacity,
+                            )
+                        }
+                        if (!ui.settings.autoThrottle) {
+                            EmberTouchPedal(
+                                buttonId = "gas",
+                                label = "///",
+                                subLabel = "GAS",
+                                held = ui.gasHeld,
+                                accentColor = EmberPalette.Cream,
+                                sizeDp = mainPedalSize,
+                                controlState = controlState,
+                                opacity = tl.opacity,
+                            )
+                        }
                     }
                 }
             }
         }
 
-        if (!isReplay && ui.mode == EmberMode.SPECTATE_SABOTAGE) {
+        if (isReplay && !ui.isFinishReplay) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .background(hudPanelBg)
+                    .border(1.dp, EmberPalette.Amber.copy(alpha = 0.45f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Slider(
+                    value = ui.replayProgressFrac,
+                    onValueChange = onSeekReplay,
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(thumbColor = EmberPalette.Amber, activeTrackColor = EmberPalette.Red),
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EmberSlantedTab(if (ui.replayPaused) "PLAY" else "PAUSE", selected = ui.replayPaused, onClick = onToggleReplayPause, modifier = Modifier.weight(1f).height(34.dp))
+                    EmberSlantedTab("${ui.replaySpeed}x", selected = ui.replaySpeed != 1f, onClick = onCycleReplaySpeed, modifier = Modifier.weight(0.8f).height(34.dp))
+                    EmberSlantedTab(ui.replayCamMode.label, selected = true, onClick = onCycleReplayCam, modifier = Modifier.weight(1.3f).height(34.dp))
+                    EmberSlantedTab("PHOTO", selected = false, onClick = onOpenPhotoFromReplay, modifier = Modifier.weight(0.9f).height(34.dp))
+                    EmberSlantedTab("HIDE", selected = false, onClick = onToggleHudHidden, modifier = Modifier.weight(0.8f).height(34.dp))
+                    EmberSlantedTab("EXIT", selected = false, onClick = onExitFreeRoamOrReplay, modifier = Modifier.weight(0.8f).height(34.dp))
+                }
+            }
+        } else if (!isReplay && ui.mode == EmberMode.SPECTATE_SABOTAGE) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1303,6 +1977,56 @@ private fun EmberHudOverlay(
 }
 
 @Composable
+private fun EmberTouchAnalogueStick(
+    steerValue: Float,
+    sizeDp: Dp,
+    opacity: Float,
+    controlState: EmberControlState,
+) {
+    val alpha = opacity.coerceIn(0.45f, 1.0f)
+    Box(
+        modifier = Modifier
+            .size(width = sizeDp, height = (sizeDp * 0.54f).coerceAtLeast(56.dp))
+            .clip(CircleShape)
+            .background(EmberPalette.Dark.copy(alpha = 0.80f * alpha))
+            .border(2.dp, EmberPalette.Cream.copy(alpha = 0.72f * alpha), CircleShape)
+            .semantics { contentDescription = "Analogue steering slider" }
+            .pointerInput("analog_stick") {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        for (change in event.changes) {
+                            val pid = change.id.value.toInt()
+                            if (change.changedToDownIgnoreConsumed() || change.pressed) {
+                                val norm = ((change.position.x / w) * 2f - 1f).coerceIn(-1f, 1f)
+                                controlState.setAnalogStick(pid, active = true, xNorm = norm)
+                                change.consume()
+                            } else if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                                controlState.setAnalogStick(pid, active = false, xNorm = 0f)
+                                change.consume()
+                            }
+                        }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        val puckOffsetDp = ((sizeDp.value * 0.34f) * steerValue.coerceIn(-1f, 1f)).dp
+        Box(
+            modifier = Modifier
+                .offset(x = puckOffsetDp)
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(if (kotlin.math.abs(steerValue) > 0.1f) EmberPalette.Amber else EmberPalette.Cream.copy(alpha = 0.88f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("< >", fontFamily = BarlowCondensed, fontSize = 14.sp, color = EmberPalette.Ink)
+        }
+    }
+}
+
+@Composable
 private fun EmberTouchPedal(
     buttonId: String,
     label: String,
@@ -1312,9 +2036,11 @@ private fun EmberTouchPedal(
     sizeDp: Dp,
     controlState: EmberControlState,
     ringFraction: Float? = null,
+    opacity: Float = 0.88f,
 ) {
-    val bg = if (held) accentColor else EmberPalette.Dark.copy(alpha = 0.80f)
-    val fg = if (held) EmberPalette.Ink else accentColor
+    val aMult = opacity.coerceIn(0.45f, 1.0f)
+    val bg = if (held) accentColor else EmberPalette.Dark.copy(alpha = 0.80f * aMult)
+    val fg = if (held) EmberPalette.Ink else accentColor.copy(alpha = aMult)
 
     Box(
         modifier = Modifier
@@ -1322,7 +2048,13 @@ private fun EmberTouchPedal(
             .clip(CircleShape)
             .background(bg)
             .semantics {
-                contentDescription = subLabel ?: if (buttonId == "left") "Steer left" else "Steer right"
+                contentDescription = subLabel ?: when (buttonId) {
+                    "left" -> "Steer left"
+                    "right" -> "Steer right"
+                    "handbrake" -> "Handbrake"
+                    "look_back" -> "Look back"
+                    else -> buttonId
+                }
             }
             .pointerInput(buttonId) {
                 awaitPointerEventScope {
@@ -1365,9 +2097,11 @@ private fun EmberTouchPedal(
             Text(
                 text = label,
                 fontFamily = BarlowCondensed,
-                fontSize = if (subLabel == null) 28.sp else 18.sp,
+                fontSize = if (subLabel == null && label.length >= 3) 13.sp else if (subLabel == null) 28.sp else 18.sp,
                 color = fg,
-                lineHeight = 20.sp,
+                lineHeight = 16.sp,
+                maxLines = 1,
+                softWrap = false,
             )
             if (subLabel != null) {
                 Text(
@@ -1408,9 +2142,22 @@ private fun EmberControlsDialog(
     orientationMode: String,
     onCycleOrientation: () -> Unit,
     onCycleControlPreset: () -> Unit,
+    onCycleTrafficDensity: () -> Unit,
+    onCyclePatrolAggression: () -> Unit,
     onCycleCamera: () -> Unit,
+    onOpenTouchEditor: () -> Unit,
     onUpdate: ((EmberSettings) -> EmberSettings) -> Unit,
     onRecentreTilt: () -> Unit,
+    onPickLocalSongs: () -> Unit,
+    onToggleMusicSource: (Boolean) -> Unit,
+    onSelectTrack: (Int) -> Unit,
+    onRemoveTrack: (String) -> Unit,
+    onClearTracks: () -> Unit,
+    onSaveNamedPlaylist: (String, EmberMusicContext?) -> Unit,
+    onPrevTrack: () -> Unit,
+    onNextTrack: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onDone: () -> Unit,
 ) {
     val s = ui.settings
@@ -1450,6 +2197,12 @@ private fun EmberControlsDialog(
             )
             Spacer(Modifier.height(12.dp))
 
+            EmberSettingRow(
+                "Handling Physics",
+                if (s.classicHandling) "Original (Classic)" else "Upgraded + Drift",
+            ) {
+                onUpdate { it.copy(classicHandling = !it.classicHandling) }
+            }
             EmberSettingRow("Throttle", if (s.autoThrottle) "Automatic" else "Manual") {
                 onUpdate { it.copy(autoThrottle = !it.autoThrottle) }
             }
@@ -1482,8 +2235,63 @@ private fun EmberControlsDialog(
             ) {
                 onCycleControlPreset()
             }
+            EmberSettingRow(
+                "Traffic Density (Preset Rule)",
+                EmberTrafficDensity.entries.firstOrNull { it.name == s.trafficDensity }?.label ?: "MEDIUM",
+            ) {
+                onCycleTrafficDensity()
+            }
+            EmberSettingRow(
+                "Police Patrols (Preset Rule)",
+                EmberPatrolAggression.entries.firstOrNull { it.name == s.patrolAggression }?.label ?: "STANDARD",
+            ) {
+                onCyclePatrolAggression()
+            }
             EmberSettingRow("Camera View", s.cameraMode) {
                 onCycleCamera()
+            }
+            EmberSettingRow("Rear-View Mirror", if (s.mirrorEnabled) "On" else "Off") {
+                onUpdate { it.copy(mirrorEnabled = !it.mirrorEnabled) }
+            }
+            EmberSettingRow("Touch Drag Look-Around", if (s.lookAroundEnabled) (if (s.lookAroundAutoRecenter) "Auto Recenter" else "Hold Angle") else "Off") {
+                onUpdate {
+                    when {
+                        !it.lookAroundEnabled -> it.copy(lookAroundEnabled = true, lookAroundAutoRecenter = true)
+                        it.lookAroundAutoRecenter -> it.copy(lookAroundAutoRecenter = false)
+                        else -> it.copy(lookAroundEnabled = false, lookAroundAutoRecenter = true)
+                    }
+                }
+            }
+            EmberSettingRow("Manual Gearbox Shift", if (s.manualShift) "Manual (UP/DN)" else "Automatic") {
+                onUpdate { it.copy(manualShift = !it.manualShift) }
+            }
+            EmberSettingRow(
+                "Rally Pace Notes Timing",
+                "${EmberPaceLead.entries.firstOrNull { it.name == s.paceNoteLead }?.label ?: "Normal"} (${if (s.paceNotesSpoken) "Spoken" else "Muted"})",
+            ) {
+                val all = EmberPaceLead.entries
+                val next = all[(all.indexOfFirst { it.name == s.paceNoteLead }.coerceAtLeast(0) + 1) % all.size]
+                onUpdate { it.copy(paceNoteLead = next.name) }
+            }
+            EmberSettingRow("Co-Driver Spoken Notes", if (s.paceNotesSpoken) "On" else "Off") {
+                onUpdate { it.copy(paceNotesSpoken = !it.paceNotesSpoken) }
+            }
+            EmberSettingRow("Customize Touch Layout & HUD", "${(s.touchLayout.scale * 100).toInt()}% · EDIT >") {
+                onOpenTouchEditor()
+            }
+            if (s.showAssistNotes) {
+                Text(
+                    "Steer Response softens quick taps & extends lock on hairpins; Manual Shift adds rev-limit & engine braking; Rear Mirror renders on Medium/High.",
+                    fontFamily = DmSans, fontSize = 11.sp, color = EmberPalette.CreamSoft, modifier = Modifier.padding(vertical = 4.dp),
+                )
+            }
+            EmberSettingRow(
+                "Graphics Quality",
+                EmberQualityTier.entries.firstOrNull { it.name == s.qualityTier }?.label ?: "Medium",
+            ) {
+                val all = EmberQualityTier.entries
+                val next = all[(all.indexOfFirst { it.name == s.qualityTier }.coerceAtLeast(0) + 1) % all.size]
+                onUpdate { it.copy(qualityTier = next.name, fps30Cap = next == EmberQualityTier.LOW) }
             }
             EmberSettingRow("Weather", s.weather) {
                 val all = EmberWeather.entries
@@ -1509,12 +2317,65 @@ private fun EmberControlsDialog(
             EmberSettingRow("Engine Audio SFX", if (s.sound) "On" else "Off") {
                 onUpdate { it.copy(sound = !it.sound) }
             }
-            EmberSettingRow("Synth Music Track", if (s.musicEnabled) "On" else "Off") {
+            EmberSettingRow("Dynamic Music", if (s.musicEnabled) "On" else "Off") {
                 onUpdate { it.copy(musicEnabled = !it.musicEnabled) }
+            }
+            EmberSettingRow("Music Between Races Only", if (s.musicBetweenRacesOnly) "On" else "Off") {
+                onUpdate { it.copy(musicBetweenRacesOnly = !it.musicBetweenRacesOnly) }
+            }
+            EmberSettingRow("Subtitles & Captions", if (s.subtitlesEnabled) "On" else "Off") {
+                onUpdate { it.copy(subtitlesEnabled = !it.subtitlesEnabled) }
+            }
+            EmberSettingRow("High-Contrast HUD", if (s.highContrastHud) "On" else "Off") {
+                onUpdate { it.copy(highContrastHud = !it.highContrastHud) }
+            }
+            EmberSettingRow("Reduced Flashes (No Lightning)", if (s.reducedFlashes) "On" else "Off") {
+                onUpdate { it.copy(reducedFlashes = !it.reducedFlashes) }
+            }
+            EmberSettingRow("Show Assist Descriptions", if (s.showAssistNotes) "On" else "Off") {
+                onUpdate { it.copy(showAssistNotes = !it.showAssistNotes) }
             }
             EmberSettingRow("Race Commentator", if (s.commentatorEnabled) "On" else "Off") {
                 onUpdate { it.copy(commentatorEnabled = !it.commentatorEnabled) }
             }
+
+            Spacer(Modifier.height(10.dp))
+            EmberMusicTransportCard(
+                ui = ui,
+                showPlaylistItems = true,
+                onPickLocalSongs = onPickLocalSongs,
+                onToggleMusicSource = onToggleMusicSource,
+                onSelectTrack = onSelectTrack,
+                onRemoveTrack = onRemoveTrack,
+                onClearTracks = onClearTracks,
+                onPrevTrack = onPrevTrack,
+                onNextTrack = onNextTrack,
+                onToggleShuffle = onToggleShuffle,
+                onCycleRepeat = onCycleRepeat,
+            )
+            if (s.localMusicTracks.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    EmberSlantedTab("SAVE -> GARAGE", selected = s.garagePlaylistId.isNotEmpty(), onClick = { onSaveNamedPlaylist("Garage Mix", EmberMusicContext.GARAGE) }, modifier = Modifier.weight(1f).height(32.dp))
+                    EmberSlantedTab("SAVE -> RACE", selected = s.racePlaylistId.isNotEmpty(), onClick = { onSaveNamedPlaylist("Race Mix", EmberMusicContext.RACE) }, modifier = Modifier.weight(1f).height(32.dp))
+                    EmberSlantedTab("SAVE -> RESULTS", selected = s.resultsPlaylistId.isNotEmpty(), onClick = { onSaveNamedPlaylist("Victory Mix", EmberMusicContext.RESULTS) }, modifier = Modifier.weight(1f).height(32.dp))
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "AUDIO STEM MIXER",
+                fontFamily = BarlowCondensed,
+                fontSize = 18.sp,
+                color = EmberPalette.Amber,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            EmberVolumeSlider("Music Volume", s.musicVolume) { v -> onUpdate { it.copy(musicVolume = v) } }
+            EmberVolumeSlider("Engine Volume", s.engineVolume) { v -> onUpdate { it.copy(engineVolume = v) } }
+            EmberVolumeSlider("Tyres Volume", s.tyreVolume) { v -> onUpdate { it.copy(tyreVolume = v) } }
+            EmberVolumeSlider("Collisions Volume", s.collisionVolume) { v -> onUpdate { it.copy(collisionVolume = v) } }
+            EmberVolumeSlider("Environment Volume", s.environmentVolume) { v -> onUpdate { it.copy(environmentVolume = v) } }
+            Spacer(Modifier.height(4.dp))
             EmberSettingRow("Reduce Motion", if (s.reducedMotion) "On" else "Off") {
                 onUpdate { it.copy(reducedMotion = !it.reducedMotion) }
             }
@@ -1543,6 +2404,16 @@ private fun EmberControlsDialog(
                 valueRange = 0.6f..1.6f,
                 colors = SliderDefaults.colors(thumbColor = EmberPalette.Amber, activeTrackColor = EmberPalette.Red),
             )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Camera FOV Bias", fontFamily = DmSans, fontSize = 13.sp, color = EmberPalette.Cream)
+                Text("${if (s.cameraFovBiasDeg >= 0) "+" else ""}${s.cameraFovBiasDeg.toInt()}°", fontFamily = BarlowCondensed, fontSize = 15.sp, color = EmberPalette.Amber)
+            }
+            Slider(value = s.cameraFovBiasDeg, onValueChange = { v -> onUpdate { it.copy(cameraFovBiasDeg = v) } }, valueRange = -8f..10f)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Camera Height / Distance", fontFamily = DmSans, fontSize = 13.sp, color = EmberPalette.Cream)
+                Text("${"%.1f".format(s.cameraHeightBiasM)}m / ${"%.1f".format(s.cameraDistBiasM)}m", fontFamily = BarlowCondensed, fontSize = 15.sp, color = EmberPalette.Amber)
+            }
+            Slider(value = s.cameraDistBiasM, onValueChange = { v -> onUpdate { it.copy(cameraDistBiasM = v, cameraHeightBiasM = v * 0.2f) } }, valueRange = -1.2f..2.0f)
 
             Spacer(Modifier.height(6.dp))
             Text(
@@ -1552,7 +2423,7 @@ private fun EmberControlsDialog(
                 color = EmberPalette.CreamSoft,
             )
             Text(
-                text = "Keyboard: Arrows/WASD steer · W gas · S brake · Space boost · C cam · P pause",
+                text = "Keys: WASD/Arrows steer/pedals · X handbrake · B look-back · Q/E shift · Space boost · C cam · H hide HUD · P pause",
                 fontFamily = DmSans,
                 fontSize = 11.sp,
                 color = EmberPalette.CreamSoft,
@@ -1582,6 +2453,144 @@ private fun EmberSettingRow(label: String, value: String, onClick: () -> Unit) {
 }
 
 @Composable
+private fun EmberVolumeSlider(
+    label: String,
+    value: Float,
+    onValueChange: (Float) -> Unit,
+) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, fontFamily = DmSans, fontSize = 13.sp, color = EmberPalette.Cream)
+        Text("${(value * 100f).toInt()}%", fontFamily = BarlowCondensed, fontSize = 15.sp, color = EmberPalette.Amber)
+    }
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        valueRange = 0f..1f,
+        colors = SliderDefaults.colors(thumbColor = EmberPalette.Amber, activeTrackColor = EmberPalette.Red),
+    )
+}
+
+@Composable
+private fun EmberMusicTransportCard(
+    ui: EmberHudUiState,
+    showPlaylistItems: Boolean,
+    onPickLocalSongs: () -> Unit,
+    onToggleMusicSource: (Boolean) -> Unit,
+    onSelectTrack: (Int) -> Unit = {},
+    onRemoveTrack: (String) -> Unit = {},
+    onClearTracks: () -> Unit = {},
+    onPrevTrack: () -> Unit,
+    onNextTrack: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+) {
+    val s = ui.settings
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF12202E))
+            .border(1.dp, EmberPalette.Amber.copy(alpha = 0.35f))
+            .padding(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("DYNAMIC MUSIC DECK", fontFamily = BarlowCondensed, fontSize = 17.sp, color = EmberPalette.Amber)
+            Text(
+                text = ui.musicState.label,
+                fontFamily = BarlowCondensed,
+                fontSize = 13.sp,
+                color = EmberPalette.Cream,
+                modifier = Modifier.background(EmberPalette.Red.copy(alpha = 0.32f)).padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = if (s.useCustomMusic && s.localMusicTracks.isNotEmpty()) {
+                "NOW PLAYING: ${ui.currentMusicTitle}"
+            } else {
+                "MODE: ADAPTIVE RACING SYNTH"
+            },
+            fontFamily = DmSans,
+            fontSize = 12.sp,
+            color = EmberPalette.CreamSoft,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        ui.musicStatusNote?.let { note ->
+            Text(note, fontFamily = DmSans, fontSize = 11.sp, color = EmberPalette.Amber)
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            EmberSlantedTab("SYNTH", selected = !s.useCustomMusic, onClick = { onToggleMusicSource(false) }, modifier = Modifier.weight(1f).height(32.dp))
+            EmberSlantedTab("MY SONGS (${s.localMusicTracks.size})", selected = s.useCustomMusic, onClick = { onToggleMusicSource(true) }, modifier = Modifier.weight(1.2f).height(32.dp))
+            EmberSlantedTab("+ PICK", selected = false, onClick = onPickLocalSongs, modifier = Modifier.weight(0.9f).height(32.dp))
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            EmberSlantedTab("<< PREV", selected = false, onClick = onPrevTrack, modifier = Modifier.weight(1f).height(32.dp))
+            EmberSlantedTab(if (s.musicShuffle) "SHUF:ON" else "SHUF", selected = s.musicShuffle, onClick = onToggleShuffle, modifier = Modifier.weight(0.95f).height(32.dp))
+            val rptShort = when (EmberRepeatMode.fromName(s.musicRepeatMode)) {
+                EmberRepeatMode.ALL -> "RPT:ALL"
+                EmberRepeatMode.ONE -> "RPT:1"
+                EmberRepeatMode.OFF -> "RPT:OFF"
+            }
+            EmberSlantedTab(rptShort, selected = s.musicRepeatMode != EmberRepeatMode.OFF.name, onClick = onCycleRepeat, modifier = Modifier.weight(1f).height(32.dp))
+            EmberSlantedTab("NEXT >>", selected = false, onClick = onNextTrack, modifier = Modifier.weight(1f).height(32.dp))
+        }
+        if (showPlaylistItems && s.localMusicTracks.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("LOCAL PLAYLIST", fontFamily = BarlowCondensed, fontSize = 14.sp, color = EmberPalette.CreamSoft)
+                Text(
+                    text = "CLEAR ALL",
+                    fontFamily = BarlowCondensed,
+                    fontSize = 13.sp,
+                    color = EmberPalette.BrakePeach,
+                    modifier = Modifier.clickable(onClick = onClearTracks).padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+            s.localMusicTracks.forEachIndexed { idx, trackItem ->
+                val isCur = s.useCustomMusic && idx == s.currentMusicTrackIndex
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                        .background(if (isCur) EmberPalette.Red.copy(alpha = 0.24f) else Color(0xFF1A2A38))
+                        .clickable { onSelectTrack(idx) }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "${idx + 1}. ${trackItem.title}",
+                        fontFamily = DmSans,
+                        fontSize = 12.sp,
+                        color = if (isCur) EmberPalette.Amber else EmberPalette.Cream,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "✕",
+                        fontFamily = BarlowCondensed,
+                        fontSize = 15.sp,
+                        color = EmberPalette.BrakePeach,
+                        modifier = Modifier.clickable { onRemoveTrack(trackItem.uri) }.padding(horizontal = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmberPauseDialog(
     ui: EmberHudUiState,
     onResume: () -> Unit,
@@ -1590,6 +2599,12 @@ private fun EmberPauseDialog(
     onRestart: () -> Unit,
     onChangeRace: () -> Unit,
     onExitArena: () -> Unit,
+    onPickLocalSongs: () -> Unit,
+    onToggleMusicSource: (Boolean) -> Unit,
+    onPrevTrack: () -> Unit,
+    onNextTrack: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
 ) {
     val track = EmberEngine.tracks[ui.trackIndex]
     Box(
@@ -1622,12 +2637,23 @@ private fun EmberPauseDialog(
                 color = EmberPalette.Amber,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(10.dp))
+            EmberMusicTransportCard(
+                ui = ui,
+                showPlaylistItems = false,
+                onPickLocalSongs = onPickLocalSongs,
+                onToggleMusicSource = onToggleMusicSource,
+                onPrevTrack = onPrevTrack,
+                onNextTrack = onNextTrack,
+                onToggleShuffle = onToggleShuffle,
+                onCycleRepeat = onCycleRepeat,
+            )
+            Spacer(Modifier.height(12.dp))
             EmberActionButton("RESUME", accent = true, onClick = onResume, modifier = Modifier.fillMaxWidth().height(48.dp))
             Spacer(Modifier.height(8.dp))
             EmberActionButton("PHOTO MODE", accent = false, onClick = onPhotoMode, modifier = Modifier.fillMaxWidth().height(48.dp))
             Spacer(Modifier.height(8.dp))
-            EmberActionButton("CONTROLS & ASSISTS", accent = false, onClick = onControls, modifier = Modifier.fillMaxWidth().height(48.dp))
+            EmberActionButton("CONTROLS & AUDIO", accent = false, onClick = onControls, modifier = Modifier.fillMaxWidth().height(48.dp))
             if (!ui.isOnlineSprint) {
                 Spacer(Modifier.height(8.dp))
                 EmberActionButton("RESTART RUN", accent = false, onClick = onRestart, modifier = Modifier.fillMaxWidth().height(48.dp))
@@ -1651,6 +2677,7 @@ private fun EmberResultOrHandoffDialog(
     isHandoff: Boolean,
     onPrimary: () -> Unit,
     onWatchReplay: () -> Unit,
+    onNextNightCupStage: (Int) -> Unit = {},
     onSecondary: () -> Unit,
 ) {
     val track = EmberEngine.tracks[ui.trackIndex]
@@ -1670,6 +2697,10 @@ private fun EmberResultOrHandoffDialog(
             diffMs > 0L -> "PLAYER 1 WINS"
             else -> "PLAYER 2 WINS"
         }
+        ui.mode == EmberMode.ENDURANCE -> "ENDURANCE COMPLETE"
+        ui.mode == EmberMode.LONG_DRIVE -> "CRUISE ENDED"
+        ui.activeNightCupStage == 2 -> "NIGHT CUP CHAMPION!"
+        ui.activeNightCupStage != null -> "CUP STAGE ${ui.activeNightCupStage + 1}/3"
         ui.mode == EmberMode.TIME -> if (ui.isNewBest) "NEW BEST!" else "FINISHED"
         else -> listOf("", "VICTORY", "2ND PLACE", "3RD PLACE", "4TH PLACE", "5TH PLACE", "6TH PLACE").getOrElse(ui.place) { "FINISHED" }
     }
@@ -1679,6 +2710,8 @@ private fun EmberResultOrHandoffDialog(
         isHandoff -> "PLAYER 1   ${EmberEngine.formatLapMillis(ui.currentFinishMillis)}"
         ui.mode == EmberMode.DUEL -> "P1 ${EmberEngine.formatLapMillis(p1Ms)}   ·   P2 ${EmberEngine.formatLapMillis(p2Ms)}"
         ui.isBusted || ui.isEliminated -> "${ui.remainingMeters} M LEFT"
+        ui.mode == EmberMode.ENDURANCE -> "${ui.enduranceDistM} M"
+        ui.mode == EmberMode.LONG_DRIVE -> "${ui.longDriveDistM} M"
         else -> EmberEngine.formatLapMillis(ui.currentFinishMillis)
     }
 
@@ -1688,8 +2721,36 @@ private fun EmberResultOrHandoffDialog(
         isHandoff -> "Give the device to Player 2. All held controls have been cleared."
         ui.mode == EmberMode.DUEL -> "SAME TRACK  /  SAME CAR"
         ui.mode == EmberMode.COOP_RELAY -> "Team Co-op Endurance Finish · TOP ${ui.topSpeedKmh} KM/H"
-        ui.mode == EmberMode.TIME -> if (ui.isTotdRun) "TRACK OF THE DAY SUBMITTED · MAX 3 RUNS/DAY" else "BEST  ${EmberEngine.formatLapMillis(ui.settings.bestTimesMs.getOrElse(ui.trackIndex) { ui.currentFinishMillis })}"
-        else -> "${listOf("ROOKIE", "SPORT", "PRO")[ui.level]} · ${ui.totalCars} CARS · TOP ${ui.topSpeedKmh} KM/H"
+        ui.mode == EmberMode.ENDURANCE -> "Seed #${ui.settings.enduranceSeed} · ${ui.enduranceCleanSectors} Clean Sectors · ${ui.enduranceGatesCleared} Gates"
+        ui.mode == EmberMode.LONG_DRIVE -> "Total Cruise Distance · ${ui.settings.discoveredViewpoints.size} Viewpoints Logged"
+        ui.mode == EmberMode.TIME -> if (ui.isTotdRun) "TRACK OF THE DAY SUBMITTED · MAX 3 RUNS/DAY" else {
+            val bestMs = if (ui.trackIndex == EmberEngine.BREAKWATER_TRACK_ID && ui.customTrackName == null) {
+                ui.settings.breakwaterWetBestTimeMs.takeIf { it > 0L } ?: ui.settings.breakwaterBestTimeMs
+            } else {
+                ui.settings.bestTimesMs.getOrElse(ui.trackIndex) { 0L }
+            }.takeIf { it > 0L } ?: ui.currentFinishMillis
+            val diffStr = ui.pbDeltaMillis?.let { d ->
+                val sec = d / 1000.0
+                if (d < 0) " (${"%.3f".format(sec)}s FASTER)" else " (+${"%.3f".format(sec)}s VS PB)"
+            } ?: ""
+            "BEST ${EmberEngine.formatLapMillis(bestMs)}$diffStr"
+        }
+        else -> {
+            val base = "${listOf("ROOKIE", "SPORT", "PRO")[ui.level]} · ${ui.totalCars} CARS · TOP ${ui.topSpeedKmh} KM/H"
+            if (ui.trackIndex == EmberEngine.BREAKWATER_TRACK_ID && ui.customTrackName == null) {
+                val dry = ui.settings.breakwaterDryBestTimeMs
+                val wet = ui.settings.breakwaterWetBestTimeMs
+                val night = ui.settings.breakwaterNightBestTimeMs
+                buildString {
+                    append(base)
+                    if (dry > 0L) append(" · DRY PB ${EmberEngine.formatLapMillis(dry)}")
+                    if (wet > 0L) append(" · WET PB ${EmberEngine.formatLapMillis(wet)}")
+                    if (night > 0L) append(" · NIGHT PB ${EmberEngine.formatLapMillis(night)}")
+                }
+            } else {
+                base
+            }
+        }
     }
 
     Box(
@@ -1719,10 +2780,17 @@ private fun EmberResultOrHandoffDialog(
             Text(timeSummary, fontFamily = BarlowCondensed, fontSize = if (ui.mode == EmberMode.DUEL && !isHandoff) 24.sp else 38.sp, color = EmberPalette.Amber, textAlign = TextAlign.Center)
             Spacer(Modifier.height(6.dp))
             Text(subNote, fontFamily = DmSans, fontSize = 14.sp, color = EmberPalette.Cream, textAlign = TextAlign.Center)
+            if (!isHandoff && ui.sectorSplitsMs.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                val splitLine = ui.sectorSplitsMs.mapIndexed { idx, ms ->
+                    "S${idx + 1} ${EmberEngine.formatLapMillis(ms)}"
+                }.joinToString("  ·  ")
+                Text(splitLine, fontFamily = BarlowCondensed, fontSize = 14.sp, color = EmberPalette.CreamSoft, textAlign = TextAlign.Center)
+            }
             if (!isHandoff && !ui.isOnlineSprint) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "+${ui.lastEarnedXp} XP · +${ui.lastEarnedCredits} CR · DRIFT ${ui.driftScore} · ★ ${ui.collectiblesPicked} · KO ${ui.takedowns}",
+                    text = "+${ui.lastEarnedXp} XP · +${ui.lastEarnedCredits} CR · EXIT BOOST x${ui.cleanCornerExits} · DRIFT ${ui.driftScore}",
                     fontFamily = BarlowCondensed,
                     fontSize = 15.sp,
                     color = EmberPalette.Amber,
@@ -1737,6 +2805,16 @@ private fun EmberResultOrHandoffDialog(
                     }.joinToString(" · ")
                     Text(extras, fontFamily = DmSans, fontSize = 11.sp, color = EmberPalette.CreamSoft, textAlign = TextAlign.Center)
                 }
+                if (ui.newAchievements.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "ACHIEVEMENTS UNLOCKED: ${ui.newAchievements.joinToString(", ") { it.title }}",
+                        fontFamily = BarlowCondensed,
+                        fontSize = 15.sp,
+                        color = Color(0xFF66D19E),
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
             Spacer(Modifier.height(18.dp))
             val primaryLabel = when {
@@ -1744,16 +2822,20 @@ private fun EmberResultOrHandoffDialog(
                 isHandoff && ui.isRelayHandover -> "START LEG 2 >>"
                 isHandoff -> "START PLAYER 2"
                 ui.mode == EmberMode.DUEL -> "REMATCH"
-                else -> "RACE AGAIN"
+                else -> "RETRY"
             }
             EmberActionButton(primaryLabel, accent = true, onClick = onPrimary, modifier = Modifier.fillMaxWidth().height(52.dp))
+            if (ui.activeNightCupStage != null && ui.activeNightCupStage < 2 && !isHandoff) {
+                Spacer(Modifier.height(10.dp))
+                EmberActionButton("NEXT NIGHT CUP STAGE (${ui.activeNightCupStage + 2}/3) >>", accent = true, onClick = { onNextNightCupStage(ui.activeNightCupStage + 1) }, modifier = Modifier.fillMaxWidth().height(50.dp))
+            }
             if (ui.hasLastReplay && !isHandoff && !ui.isOnlineSprint) {
                 Spacer(Modifier.height(10.dp))
-                EmberActionButton("WATCH REPLAY", accent = false, onClick = onWatchReplay, modifier = Modifier.fillMaxWidth().height(48.dp))
+                EmberActionButton("WATCH FINISH REPLAY", accent = false, onClick = onWatchReplay, modifier = Modifier.fillMaxWidth().height(48.dp))
             }
             if (!ui.isOnlineSprint) {
                 Spacer(Modifier.height(10.dp))
-                EmberActionButton("CHANGE RACE", accent = false, onClick = onSecondary, modifier = Modifier.fillMaxWidth().height(50.dp))
+                EmberActionButton("CHANGE TRACK", accent = false, onClick = onSecondary, modifier = Modifier.fillMaxWidth().height(50.dp))
             }
         }
     }

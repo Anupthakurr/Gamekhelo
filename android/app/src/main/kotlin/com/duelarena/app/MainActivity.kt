@@ -58,12 +58,18 @@ class MainActivity : ComponentActivity() {
                 val backStack by navController.currentBackStackEntryAsState()
                 val currentRoute = backStack?.destination?.route
                 val isEmberRoute = currentRoute == "ember" || currentRoute?.startsWith("ember_online") == true
+                val isIronRoute = currentRoute == "iron"
+                val isFullBleedGame = isEmberRoute || isIronRoute
 
                 Surface(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(if (!isEmberRoute) Modifier.safeDrawingPadding() else Modifier),
-                    color = if (isEmberRoute) Color(0xFF0A1018) else PrintColors.Paper,
+                        .then(if (!isFullBleedGame) Modifier.safeDrawingPadding() else Modifier),
+                    color = when {
+                        isIronRoute -> Color(0xFF0E1218)
+                        isEmberRoute -> Color(0xFF0A1018)
+                        else -> PrintColors.Paper
+                    },
                 ) {
                     val scope = rememberCoroutineScope()
 
@@ -114,9 +120,19 @@ class MainActivity : ComponentActivity() {
                                             onPickGame = { game ->
                                                 navController.navigate("opponent/${game.id}") { launchSingleTop = true }
                                             },
+                                            onOpenIron = {
+                                                navController.navigate("iron") { launchSingleTop = true }
+                                            },
                                             onOpenEmber = {
                                                 navController.navigate("ember") { launchSingleTop = true }
                                             },
+                                        )
+                                    }
+
+                                    composable("iron") {
+                                        com.duelarena.app.iron.IronCircuitHost(
+                                            storage = container.ironStorage,
+                                            onExit = { navController.popBackStack() },
                                         )
                                     }
 

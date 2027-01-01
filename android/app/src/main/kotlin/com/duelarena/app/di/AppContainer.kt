@@ -30,6 +30,7 @@ class AppContainer(context: Context) {
     val tokenVault = KeystoreTokenVault()
     val prefs = PreferencesStore(context.applicationContext, tokenVault)
     val emberStorage = EmberStorage(context.applicationContext)
+    val ironStorage = com.duelarena.app.iron.IronStorage(context.applicationContext)
     val audio = SoundHapticsController(context.applicationContext)
     val lanManager = LocalFriendSessionManager(appScope)
     val onlineApi = OnlineApiClient(BuildConfig.ONLINE_SERVER_URL)

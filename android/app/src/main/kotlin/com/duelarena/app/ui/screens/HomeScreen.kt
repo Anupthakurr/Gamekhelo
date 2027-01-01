@@ -80,6 +80,7 @@ fun ArenaGameId.titleRes(): Int = when (this) {
 fun HomeScreen(
     savedGameIds: Set<String>,
     onPickGame: (ArenaGameId) -> Unit,
+    onOpenIron: () -> Unit = {},
     onOpenEmber: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -137,11 +138,19 @@ fun HomeScreen(
                             contentScale = ContentScale.Crop,
                         )
                     }
-                    EmberPassBanner(
-                        hideArt = compactBannerTextOnly,
-                        onClick = onOpenEmber,
-                        modifier = Modifier.weight(1.05f),
-                    )
+                    Column(modifier = Modifier.weight(1.05f)) {
+                        com.duelarena.app.iron.IronCircuitBanner(
+                            hideArt = compactBannerTextOnly,
+                            onClick = onOpenIron,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        EmberPassBanner(
+                            hideArt = compactBannerTextOnly,
+                            onClick = onOpenEmber,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             } else {
                 Image(
@@ -162,7 +171,15 @@ fun HomeScreen(
                     contentScale = ContentScale.Crop,
                 )
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
+                com.duelarena.app.iron.IronCircuitBanner(
+                    hideArt = compactBannerTextOnly,
+                    onClick = onOpenIron,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                )
+                Spacer(Modifier.height(10.dp))
                 EmberPassBanner(
                     hideArt = compactBannerTextOnly,
                     onClick = onOpenEmber,

@@ -9,4 +9,6 @@
     <string name="arena_snakes_name">SNAKES &amp; LADDERS</string>
     <string name="arena_ember_name">EMBER PASS</string>
     <string name="arena_ember_tag">MOUNTAIN RACING</string>
+    <string name="arena_iron_name">IRON CIRCUIT</string>
+    <string name="arena_iron_tag">ROBOT FIGHTING</string>
 </resources>

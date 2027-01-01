@@ -1,22 +1,57 @@
 package com.duelarena.app.ember
 
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.provider.MediaStore
+import android.view.PixelCopy
+import android.view.SurfaceView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.duelarena.core.EmberAchievementSpec
+import com.duelarena.core.EmberAchievements
+import com.duelarena.core.EmberAudioMix
 import com.duelarena.core.EmberBodyKit
 import com.duelarena.core.EmberCameraMode
 import com.duelarena.core.EmberCar
 import com.duelarena.core.EmberCarWearRecord
 import com.duelarena.core.EmberColorBlindMode
 import com.duelarena.core.EmberCustomTrackConfig
+import com.duelarena.core.EmberEnduranceState
 import com.duelarena.core.EmberEngine
 import com.duelarena.core.EmberFeatureKind
+import com.duelarena.core.EmberForkOffer
 import com.duelarena.core.EmberGhostBuilder
 import com.duelarena.core.EmberGhostPlayer
 import com.duelarena.core.EmberInput
+import com.duelarena.core.EmberLocalTrack
+import com.duelarena.core.EmberM3Systems
 import com.duelarena.core.EmberMode
+import com.duelarena.core.EmberMusicContext
+import com.duelarena.core.EmberMusicDirector
+import com.duelarena.core.EmberMusicPlaylist
+import com.duelarena.core.EmberMusicState
+import com.duelarena.core.EmberMusicTelemetry
+import com.duelarena.core.EmberPaceCall
+import com.duelarena.core.EmberPaceLead
+import com.duelarena.core.EmberPaceNotes
+import com.duelarena.core.EmberPatrolAggression
+import com.duelarena.core.EmberPlaylistQueue
+import com.duelarena.core.EmberPresetRules
+import com.duelarena.core.EmberPursuitPhase
+import com.duelarena.core.EmberQualityTier
+import com.duelarena.core.EmberRallyDamageState
+import com.duelarena.core.EmberRallySetup
+import com.duelarena.core.EmberRepeatMode
+import com.duelarena.core.EmberReplayCamMode
 import com.duelarena.core.EmberRivalRecord
 import com.duelarena.core.EmberRun
 import com.duelarena.core.EmberRunSnapshot
@@ -25,6 +60,7 @@ import com.duelarena.core.EmberTimeOfDay
 import com.duelarena.core.EmberTotdAttemptRecord
 import com.duelarena.core.EmberTrack
 import com.duelarena.core.EmberTrackOfDaySpec
+import com.duelarena.core.EmberTrafficDensity
 import com.duelarena.core.EmberWeather
 import com.duelarena.core.EmberWorldCatalog
 import com.duelarena.core.LiveryDto
@@ -34,11 +70,13 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -51,6 +89,8 @@ enum class EmberScreenPhase {
     CAREER_HUB,
     TRACK_EDITOR,
     TOTD_HUB,
+    RALLY_SERVICE,
+    TOUCH_EDITOR,
     RACING,
     REPLAY,
     PHOTO_MODE,
@@ -71,6 +111,7 @@ data class EmberTurnWarningUi(
     val isNow: Boolean,
     val distanceMeters: Int,
     val urgent: Boolean,
+    val driftPrompt: Boolean = false,
 )
 
 data class EmberHudUiState(
@@ -142,6 +183,16 @@ data class EmberHudUiState(
     val activeCareerEventId: String? = null,
     val reversedTrack: Boolean = false,
     val mirroredTrack: Boolean = false,
+    val laps: Int = 3,
+    val currentLap: Int = 1,
+    val totalDistanceMeters: Int = 2240,
+    val cleanCornerExits: Int = 0,
+    val exitBoostFlare: Float = 0f,
+    val splitDeltaText: String? = null,
+    val splitDeltaAhead: Boolean = true,
+    val pbDeltaMillis: Long? = null,
+    val isFinishReplay: Boolean = false,
+    val isGridLoading: Boolean = false,
     val isTotdRun: Boolean = false,
     val totdSpec: EmberTrackOfDaySpec = EmberEngine.trackOfDayForDate("2026-12-31"),
     val relayLeg: Int = 1,
@@ -151,6 +202,57 @@ data class EmberHudUiState(
     val activeSabotageRain: Boolean = false,
     val rivalBeatNote: String? = null,
     val carScratchAfter: Int = 0,
+    val routeMapPoints: List<Pair<Float, Float>> = emptyList(),
+    val musicState: EmberMusicState = EmberMusicState.IDLE,
+    val currentMusicTitle: String = "Adaptive Synth",
+    val musicStatusNote: String? = null,
+    val sectorSplitsMs: List<Long> = emptyList(),
+    val hudHidden: Boolean = false,
+    val isStudioInspect: Boolean = false,
+    val autoOrbitInspect: Boolean = false,
+    val effectsDisabled: Boolean = false,
+    // M2 Replay, Photo Fly-Around, Rally Pace Notes, Controls & Achievements
+    val lookBackHeld: Boolean = false,
+    val handbrakeHeld: Boolean = false,
+    val analogSteerVal: Float = 0f,
+    val manualShiftActive: Boolean = false,
+    val gear: Int = 1,
+    val rpmNorm: Float = 0.25f,
+    val lookYawOffsetDeg: Float = 0f,
+    val activePaceCall: EmberPaceCall? = null,
+    val subtitleText: String? = null,
+    val replayCamMode: EmberReplayCamMode = EmberReplayCamMode.BROADCAST,
+    val replayPaused: Boolean = false,
+    val replaySpeed: Float = 1f,
+    val replayProgressFrac: Float = 0f,
+    val photoReturnPhase: EmberScreenPhase = EmberScreenPhase.PAUSED,
+    val photoHeightOffsetM: Float = 0f,
+    val photoTiltDeg: Float = 0f,
+    val photoFovDeg: Float = 42f,
+    val photoExposureEv: Float = 0f,
+    val photoSaveNote: String? = null,
+    val newAchievements: List<EmberAchievementSpec> = emptyList(),
+    val customTuneWasSaved: Boolean = false,
+    // M3 Pursuit State, Endurance, Long Drive Forks/Viewpoints, Roam Duels & Night Cup
+    val pursuitPhase: EmberPursuitPhase = EmberPursuitPhase.PATROL,
+    val pursuitHeat: Int = 0,
+    val pursuitCooldownSec: Float = 0f,
+    val roadblockAhead: Boolean = false,
+    val enduranceClockSec: Float = 0f,
+    val enduranceDistM: Int = 0,
+    val enduranceCleanSectors: Int = 0,
+    val enduranceGatesCleared: Int = 0,
+    val longDriveDistM: Int = 0,
+    val longDriveFork: EmberForkOffer? = null,
+    val activeViewpointNote: String? = null,
+    val roamDuelActive: Boolean = false,
+    val roamDuelRivalName: String? = null,
+    val roamDuelLeadM: Float = 0f,
+    val roamDuelHoldSec: Float = 0f,
+    val roamDuelSuspended: Boolean = false,
+    val nearbyRoamDuelRival: String? = null,
+    val nearbyRoamDuelCarIdx: Int = -1,
+    val activeNightCupStage: Int? = null,
 )
 
 class EmberRaceViewModel(
@@ -160,11 +262,19 @@ class EmberRaceViewModel(
 
     val controlState = EmberControlState()
     val audioEngine = EmberAudioEngine(context)
+    val localMusicPlayer = EmberLocalMusicPlayer(context)
+    private val playlistQueue = EmberPlaylistQueue()
+    @Volatile private var localMusicAuditioning = false
+    private var syncedLocalTracksRef: List<EmberLocalTrack>? = null
+    private var syncedTrackIndex = -1
+    private var syncedShuffle = false
+    private var syncedRepeatName = ""
+    private var prevAbsXForKerb = 0.0
+    private var lastMusicUiState = EmberMusicState.IDLE
 
     private val _ui = MutableStateFlow(EmberHudUiState())
     val ui: StateFlow<EmberHudUiState> = _ui.asStateFlow()
 
-    private val roadCache = arrayOfNulls<List<RoadNode>>(EmberEngine.tracks.size)
     private val stateLock = Any()
 
     private var latestSettings = EmberSettings()
@@ -173,6 +283,11 @@ class EmberRaceViewModel(
     private var wheelAngles = FloatArray(6)
     private var onOnlineFinishCallback: ((finishMillis: Long, topSpeedKmh: Int) -> Unit)? = null
     private var activeCareerId: String? = null
+    private var activeNightCupStageIdx: Int? = null
+    private var lastRoamDuelWinRewardTick = -999
+    private var viewpointHoldSec = 0.0
+    private var viewpointToastUntilSec = -1.0
+    private var activeViewpointMsg: String? = null
     private var ghostBuilder: EmberGhostBuilder? = null
     private var ghostPlayer: EmberGhostPlayer? = null
     private var replayPlayer: EmberGhostPlayer? = null
@@ -180,10 +295,37 @@ class EmberRaceViewModel(
     private var rewindsRemaining = 4
     private var lastSnapshotTick = -60
     private var lastCalloutTickSeen = -1
+    private var lastExitEventSeen = -1
+    private var lastBridgeJointSeen = -1
+    private var lastGearShiftSeen = -1
+    private var lastLiftSeen = -1
+    private var lastLandingTickSeen = -1
+    private var prevCheckpointCount = 0
+    private var splitDisplayUntilSec = -1.0
+
+    // Rolling 5-second finish replay buffer + Full-Run Replay Timeline (10 Hz)
+    private val finishReplayFrames = ArrayDeque<Pair<Double, List<EmberRenderCarPose>>>(90)
+    private val fullReplayFrames = ArrayList<Pair<Double, List<EmberRenderCarPose>>>(600)
+    private var replayCursorFrac = 0.0
+    private var activeFullReplayTimeline = false
+    private var finishReplayCursor = 0
+    private var finishReplayStartNs = 0L
+    private var activeFinishReplayMode = false
+    private val roadCacheByKey = HashMap<String, List<RoadNode>>()
+
+    private var activePaceCalls: List<EmberPaceCall> = emptyList()
+    private var lastSpokenPaceId = -1
+    private var subtitleUntilSec = -1.0
+    private var usedServiceParkForRun = false
+    private var customTuneSavedFlag = false
+    private var tookBreakwaterRampFlag = false
+    private var tookBreakwaterFlatFlag = false
+    private var lastContextApplied: EmberMusicContext? = null
 
     private var lastFrameTickNs = 0L
     private var accumulatorSec = 0.0
     private var countdownRemainingSec = 0.0
+    private var introSweepSec = 0.0
     private var windowHasFocus = true
     private var activityResumed = true
     private var prevBrakeSoundHaptic = false
@@ -194,6 +336,7 @@ class EmberRaceViewModel(
     private var sabotageLastTriggerNs = 0L
     private var spectateCarIdx = 0
     private var activeTotdRun = false
+    private var activeBendShowcase = false
 
     fun todayUtcDateKey(): String {
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -226,6 +369,23 @@ class EmberRaceViewModel(
                     latestSettings.reversedTrack != s.reversedTrack ||
                     latestSettings.mirroredTrack != s.mirroredTrack
                 latestSettings = s
+                if (syncedLocalTracksRef != s.localMusicTracks ||
+                    syncedTrackIndex != s.currentMusicTrackIndex ||
+                    syncedShuffle != s.musicShuffle ||
+                    syncedRepeatName != s.musicRepeatMode
+                ) {
+                    syncedLocalTracksRef = s.localMusicTracks
+                    syncedTrackIndex = s.currentMusicTrackIndex
+                    syncedShuffle = s.musicShuffle
+                    syncedRepeatName = s.musicRepeatMode
+                    playlistQueue.restore(
+                        list = s.localMusicTracks,
+                        selectedIndex = s.currentMusicTrackIndex,
+                        shuffleEnabled = s.musicShuffle,
+                        repeat = EmberRepeatMode.fromName(s.musicRepeatMode),
+                    )
+                }
+                val titleNow = resolvedCurrentMusicTitle(s)
                 synchronized(stateLock) {
                     val phase = _ui.value.phase
                     if (needsMenuRebuild && (phase == EmberScreenPhase.MENU || phase == EmberScreenPhase.GARAGE || phase == EmberScreenPhase.TRACK_EDITOR || phase == EmberScreenPhase.TOTD_HUB)) {
@@ -237,9 +397,12 @@ class EmberRaceViewModel(
                                 selectedCarId = s.selectedCarId,
                                 totalCars = activeRun.cars.size,
                                 customTrackName = activeCustomTrackConfig()?.name,
+                                laps = activeRun.laps,
+                                totalDistanceMeters = activeRun.totalDistance,
                                 remainingMeters = activeRun.t.len,
                                 reversedTrack = s.reversedTrack,
                                 mirroredTrack = s.mirroredTrack,
+                                currentMusicTitle = titleNow,
                             )
                         }
                         pushRenderSnapshotLocked(isPortrait = true)
@@ -250,13 +413,35 @@ class EmberRaceViewModel(
                                 selectedCarId = s.selectedCarId,
                                 reversedTrack = s.reversedTrack,
                                 mirroredTrack = s.mirroredTrack,
+                                currentMusicTitle = titleNow,
                             )
                         }
                     }
+                    syncAudioAndMusicLocked(activeRun, sfxActive = phase == EmberScreenPhase.RACING && countdownRemainingSec <= 0.0, boostActive = false)
                 }
             }
         }
+        localMusicPlayer.onRequestAutoAdvance = { handleLocalTrackAutoAdvance() }
+        localMusicPlayer.onTrackLoadError = { badUri -> removeInvalidLocalTrack(badUri) }
         audioEngine.start()
+        controlState.onTouchStateChanged = {
+            _ui.update { cur ->
+                cur.copy(
+                    leftHeld = controlState.uiLeftHeld,
+                    rightHeld = controlState.uiRightHeld,
+                    brakeHeld = controlState.uiBrakeHeld,
+                    boostHeld = controlState.uiBoostHeld,
+                    gasHeld = controlState.uiGasHeld,
+                    handbrakeHeld = controlState.uiHandbrakeHeld,
+                    lookBackHeld = controlState.uiLookBackHeld,
+                    analogSteerVal = controlState.uiAnalogSteer,
+                    p2LeftHeld = controlState.uiP2LeftHeld,
+                    p2RightHeld = controlState.uiP2RightHeld,
+                    p2BrakeHeld = controlState.uiP2BrakeHeld,
+                    p2BoostHeld = controlState.uiP2BoostHeld,
+                )
+            }
+        }
         synchronized(stateLock) {
             pushRenderSnapshotLocked(isPortrait = true)
         }
@@ -284,6 +469,16 @@ class EmberRaceViewModel(
     private fun resolvedColorBlind(): EmberColorBlindMode =
         EmberColorBlindMode.entries.firstOrNull { it.name == latestSettings.colorBlindMode } ?: EmberColorBlindMode.OFF
 
+    private fun resolvedQualityTier(): EmberQualityTier =
+        EmberQualityTier.entries.firstOrNull { it.name == latestSettings.qualityTier }
+            ?: if (latestSettings.fps30Cap) EmberQualityTier.LOW else EmberQualityTier.MEDIUM
+
+    private fun resolvedTrafficDensity(): EmberTrafficDensity =
+        EmberTrafficDensity.entries.firstOrNull { it.name == latestSettings.trafficDensity } ?: EmberTrafficDensity.MEDIUM
+
+    private fun resolvedPatrolAggression(): EmberPatrolAggression =
+        EmberPatrolAggression.entries.firstOrNull { it.name == latestSettings.patrolAggression } ?: EmberPatrolAggression.STANDARD
+
     fun syncGlobalSettings(hapticsEnabled: Boolean, globalReducedMotion: Boolean) {
         hapticsGlobalEnabled = hapticsEnabled
         val merged = latestSettings.copy(reducedMotion = latestSettings.reducedMotion || globalReducedMotion)
@@ -304,6 +499,8 @@ class EmberRaceViewModel(
                     player1FinishMillis = 0L,
                     player2FinishMillis = 0L,
                     totalCars = activeRun.cars.size,
+                    laps = activeRun.laps,
+                    totalDistanceMeters = activeRun.totalDistance,
                     remainingMeters = activeRun.t.len,
                     activeCareerEventId = null,
                 )
@@ -322,20 +519,180 @@ class EmberRaceViewModel(
                 it.copy(
                     trackIndex = nextTrack,
                     customTrackName = null,
+                    laps = activeRun.laps,
+                    totalDistanceMeters = activeRun.totalDistance,
                     remainingMeters = activeRun.t.len,
+                    routeMapPoints = sampleNormalizedRoute(activeRun.road, activeRun.t.len),
                 )
             }
             pushRenderSnapshotLocked(isPortrait = true)
         }
     }
 
-    fun selectLevel(level: Int) {
+    fun selectBreakwaterSprint() {
+        val preset = when {
+            resolvedTimeOfDay() == EmberTimeOfDay.NIGHT -> 2
+            resolvedWeather() == EmberWeather.RAIN -> 1
+            else -> 0
+        }
+        selectBreakwaterPreset(preset)
+    }
+
+    fun selectBreakwaterPreset(preset: Int) {
+        val p = preset.coerceIn(0, 2)
+        val targetMode = if (p == 1) EmberMode.TIME else EmberMode.RACE
+        val targetWeather = if (p == 0) EmberWeather.CLEAR.name else EmberWeather.RAIN.name
+        val targetTime = when (p) {
+            2 -> EmberTimeOfDay.NIGHT.name
+            1 -> EmberTimeOfDay.DUSK.name
+            else -> EmberTimeOfDay.SUNSET.name
+        }
+        updateSetting {
+            it.copy(
+                selectedCustomTrackId = "",
+                weather = targetWeather,
+                timeOfDay = targetTime,
+                reversedTrack = false,
+                mirroredTrack = false,
+            )
+        }
         synchronized(stateLock) {
-            val lvl = level.coerceIn(0, 2)
+            val idx = EmberEngine.BREAKWATER_TRACK_ID
+            activeRun = buildMenuPreviewRun(idx, targetMode, _ui.value.level, latestSettings.raceCarCount)
+            wheelAngles.fill(0f)
+            _ui.update {
+                it.copy(
+                    trackIndex = idx,
+                    mode = targetMode,
+                    customTrackName = null,
+                    reversedTrack = false,
+                    mirroredTrack = false,
+                    laps = activeRun.laps,
+                    totalDistanceMeters = activeRun.totalDistance,
+                    remainingMeters = activeRun.totalDistance,
+                    routeMapPoints = sampleNormalizedRoute(activeRun.road, activeRun.t.len),
+                )
+            }
+            pushRenderSnapshotLocked(isPortrait = true)
+        }
+    }
+
+    fun skipIntroSweep() {
+        synchronized(stateLock) {
+            if (introSweepSec > 0.0) {
+                introSweepSec = 0.0
+                if (countdownRemainingSec > 2.0) countdownRemainingSec = 2.0
+            }
+        }
+    }
+
+    fun selectLevel(level: Int) {
+        val lvl = level.coerceIn(0, 2)
+        updateSetting { cur ->
+            val updatedMap = cur.perPresetRules.toMutableMap()
+            val prevRule = updatedMap[cur.controlPreset] ?: EmberPresetRules(lvl, cur.trafficDensity, cur.patrolAggression)
+            updatedMap[cur.controlPreset] = prevRule.copy(rivalSkill = lvl)
+            cur.copy(perPresetRules = updatedMap)
+        }
+        synchronized(stateLock) {
             activeRun = buildMenuPreviewRun(_ui.value.trackIndex, _ui.value.mode, lvl, latestSettings.raceCarCount)
             _ui.update { it.copy(level = lvl) }
             pushRenderSnapshotLocked(isPortrait = true)
         }
+    }
+
+    fun cycleTrafficDensity() {
+        val list = EmberTrafficDensity.entries
+        val cur = resolvedTrafficDensity()
+        val next = list[(list.indexOf(cur) + 1) % list.size]
+        updateSetting { s ->
+            val map = s.perPresetRules.toMutableMap()
+            val curRule = map[s.controlPreset] ?: EmberPresetRules(_ui.value.level, next.name, s.patrolAggression)
+            map[s.controlPreset] = curRule.copy(trafficDensity = next.name)
+            s.copy(trafficDensity = next.name, perPresetRules = map)
+        }
+    }
+
+    fun cyclePatrolAggression() {
+        val list = EmberPatrolAggression.entries
+        val cur = resolvedPatrolAggression()
+        val next = list[(list.indexOf(cur) + 1) % list.size]
+        updateSetting { s ->
+            val map = s.perPresetRules.toMutableMap()
+            val curRule = map[s.controlPreset] ?: EmberPresetRules(_ui.value.level, s.trafficDensity, next.name)
+            map[s.controlPreset] = curRule.copy(patrolAggression = next.name)
+            s.copy(patrolAggression = next.name, perPresetRules = map)
+        }
+    }
+
+    fun randomizeEnduranceSeed() {
+        val newSeed = ((SystemClock.elapsedRealtimeNanos() % 899999L) + 100000L).toInt()
+        updateSetting { it.copy(enduranceSeed = newSeed) }
+    }
+
+    fun setEnduranceSeed(rawSeed: String) {
+        val parsed = rawSeed.filter { it.isDigit() }.take(6).toIntOrNull()?.coerceIn(100, 999999) ?: return
+        updateSetting { it.copy(enduranceSeed = parsed) }
+    }
+
+    fun triggerImpromptuDuel() {
+        synchronized(stateLock) {
+            val r = activeRun
+            if (r.mode != EmberMode.OPEN_ROAM && r.mode != EmberMode.LONG_DRIVE) return
+            if (r.roamDuel.active) return
+            val player = r.cars.firstOrNull() ?: return
+            val candidate = r.cars.drop(1).filter { !it.isPolice && !it.eliminated && it.index !in r.roamDuel.challengedCarIndices }
+                .minByOrNull { abs(it.s - player.s) } ?: return
+            val gap = abs(candidate.s - player.s)
+            if (gap > 115.0) return
+            r.roamDuel.apply {
+                active = true
+                targetCarIndex = candidate.index
+                rivalName = candidate.rivalName ?: candidate.spec.name
+                playerAccumS = 0.0
+                rivalAccumS = 0.0
+                leadMeters = 0.0
+                holdSec = 0.0
+                suspended = false
+                finishedWon = null
+                resultNote = "HOLD +150m LEAD FOR 2.0s!"
+                challengedCarIndices += candidate.index
+            }
+            r.calloutText = "STREET DUEL VS ${r.roamDuel.rivalName.uppercase()}!"
+            r.calloutTick = r.tick
+            publishHudLocked(SystemClock.elapsedRealtimeNanos(), force = true)
+        }
+    }
+
+    fun startNightCupStage(stageIdx: Int) {
+        val stg = EmberM3Systems.nightCupStages.getOrNull(stageIdx.coerceIn(0, EmberM3Systems.nightCupStages.lastIndex)) ?: return
+        activeCareerId = null
+        activeTotdRun = false
+        activeNightCupStageIdx = stg.stageIndex
+        onOnlineFinishCallback = null
+        updateSetting {
+            it.copy(
+                selectedCustomTrackId = "",
+                weather = stg.weather.name,
+                timeOfDay = stg.timeOfDay.name,
+                reversedTrack = stg.reversed,
+                mirroredTrack = stg.mirrored,
+            )
+        }
+        _ui.update { it.copy(trackIndex = stg.trackId, mode = EmberMode.RACE, activeNightCupStage = stg.stageIndex) }
+        startFreshRun(
+            track = stg.trackId,
+            mode = EmberMode.RACE,
+            level = _ui.value.level,
+            duelTurn = 1,
+            p1Millis = 0L,
+            carCount = latestSettings.raceCarCount,
+            overrideReversed = stg.reversed,
+            overrideMirrored = stg.mirrored,
+            overrideWeather = stg.weather,
+            overrideTimeOfDay = stg.timeOfDay,
+            overrideLaps = 2,
+        )
     }
 
     fun selectCarCount(carCount: Int) {
@@ -351,8 +708,231 @@ class EmberRaceViewModel(
         }
     }
 
-    fun openGarage() { _ui.update { it.copy(phase = EmberScreenPhase.GARAGE) } }
+    fun selectLaps(laps: Int) {
+        val clamped = laps.coerceIn(0, 5)
+        updateSetting { it.copy(selectedLaps = clamped) }
+        synchronized(stateLock) {
+            if (_ui.value.phase == EmberScreenPhase.MENU) {
+                val st = _ui.value
+                activeRun = buildMenuPreviewRun(st.trackIndex, st.mode, st.level, latestSettings.raceCarCount)
+                wheelAngles.fill(0f)
+                _ui.update {
+                    it.copy(
+                        laps = activeRun.laps,
+                        totalDistanceMeters = activeRun.totalDistance,
+                        remainingMeters = activeRun.totalDistance,
+                    )
+                }
+                pushRenderSnapshotLocked(isPortrait = true)
+            }
+        }
+    }
+
+    fun openGarage() {
+        applyPlaylistForContext(EmberMusicContext.GARAGE)
+        _ui.update { it.copy(phase = EmberScreenPhase.GARAGE) }
+    }
     fun closeGarage() { _ui.update { it.copy(phase = EmberScreenPhase.MENU) } }
+
+    fun openTouchLayoutEditor() { _ui.update { it.copy(phase = EmberScreenPhase.TOUCH_EDITOR) } }
+    fun closeTouchLayoutEditor() { _ui.update { it.copy(phase = EmberScreenPhase.CONTROLS) } }
+
+    fun openRallyServicePark() { _ui.update { it.copy(phase = EmberScreenPhase.RALLY_SERVICE) } }
+    fun closeRallyServicePark() { _ui.update { it.copy(phase = EmberScreenPhase.MENU) } }
+
+    fun confirmRallyServiceStart() {
+        usedServiceParkForRun = true
+        val st = _ui.value
+        startFreshRun(st.trackIndex, EmberMode.RALLY, st.level, duelTurn = 1, p1Millis = 0L, carCount = 1)
+    }
+
+    fun applyRallyRepair(part: String) {
+        val dmg = latestSettings.rallyDamage
+        if (dmg.serviceMinutesLeft < 5) return
+        val costMin = 10.coerceAtMost(dmg.serviceMinutesLeft)
+        val fixed = when (part) {
+            "engine" -> dmg.copy(enginePct = (dmg.enginePct + 28).coerceAtMost(100), serviceMinutesLeft = dmg.serviceMinutesLeft - costMin)
+            "gearbox" -> dmg.copy(gearboxPct = (dmg.gearboxPct + 30).coerceAtMost(100), serviceMinutesLeft = dmg.serviceMinutesLeft - costMin)
+            "suspension" -> dmg.copy(suspensionPct = (dmg.suspensionPct + 32).coerceAtMost(100), serviceMinutesLeft = dmg.serviceMinutesLeft - costMin)
+            "brakes" -> dmg.copy(brakesPct = (dmg.brakesPct + 35).coerceAtMost(100), serviceMinutesLeft = dmg.serviceMinutesLeft - costMin)
+            "tyres" -> dmg.copy(tyresPct = 100, serviceMinutesLeft = dmg.serviceMinutesLeft - costMin)
+            "body" -> dmg.copy(bodyPct = (dmg.bodyPct + 35).coerceAtMost(100), serviceMinutesLeft = dmg.serviceMinutesLeft - costMin)
+            else -> return
+        }
+        updateSetting { it.copy(rallyDamage = fixed) }
+    }
+
+    fun resetRallyDamageForNewChampionship() {
+        updateSetting { it.copy(rallyDamage = EmberRallyDamageState()) }
+    }
+
+    fun markCustomTuneSaved() {
+        customTuneSavedFlag = true
+        updateSetting { s ->
+            if ("ach_first_tune" in s.achievementIds) s else {
+                val spec = EmberAchievements.all.firstOrNull { it.id == "ach_first_tune" }
+                s.copy(
+                    achievementIds = s.achievementIds + "ach_first_tune",
+                    achievementProgress = s.achievementProgress + ("ach_first_tune" to 1),
+                    xp = s.xp + (spec?.rewardXp ?: 100),
+                    credits = s.credits + (spec?.rewardCredits ?: 150),
+                )
+            }
+        }
+    }
+
+    fun adjustLookYaw(deltaDeg: Float) {
+        if (!latestSettings.lookAroundEnabled || _ui.value.phase != EmberScreenPhase.RACING) return
+        _ui.update { it.copy(lookYawOffsetDeg = (it.lookYawOffsetDeg + deltaDeg).coerceIn(-85f, 85f)) }
+        synchronized(stateLock) { pushRenderSnapshotLocked(isPortrait = false) }
+    }
+
+    fun releaseLookYaw() {
+        if (!latestSettings.lookAroundAutoRecenter) return
+        if (kotlin.math.abs(_ui.value.lookYawOffsetDeg) > 0.1f) {
+            _ui.update { it.copy(lookYawOffsetDeg = 0f) }
+            synchronized(stateLock) { pushRenderSnapshotLocked(isPortrait = false) }
+        }
+    }
+
+    fun toggleReplayPause() {
+        _ui.update { it.copy(replayPaused = !it.replayPaused) }
+    }
+
+    fun cycleReplaySpeed() {
+        val speeds = floatArrayOf(0.25f, 0.5f, 1.0f, 2.0f)
+        val cur = _ui.value.replaySpeed
+        val idx = speeds.indexOfFirst { kotlin.math.abs(it - cur) < 0.05f }.coerceAtLeast(2)
+        _ui.update { it.copy(replaySpeed = speeds[(idx + 1) % speeds.size]) }
+    }
+
+    fun seekReplay(frac: Float) {
+        val clamped = frac.coerceIn(0f, 0.999f)
+        synchronized(stateLock) {
+            replayCursorFrac = clamped.toDouble()
+            if (activeFullReplayTimeline && fullReplayFrames.isNotEmpty()) {
+                val idx = (clamped * (fullReplayFrames.size - 1)).toInt().coerceIn(0, fullReplayFrames.lastIndex)
+                val (tSec, poses) = fullReplayFrames[idx]
+                submitReplayPosesLocked(tSec, poses)
+            }
+        }
+        _ui.update { it.copy(replayProgressFrac = clamped) }
+    }
+
+    fun cycleReplayCam() {
+        val modes = EmberReplayCamMode.entries
+        val cur = _ui.value.replayCamMode
+        val next = modes[(modes.indexOf(cur) + 1) % modes.size]
+        _ui.update { it.copy(replayCamMode = next) }
+        synchronized(stateLock) { pushRenderSnapshotLocked(isPortrait = false) }
+    }
+
+    fun updatePhotoFlyCamera(
+        orbitDeg: Float = _ui.value.photoOrbitDeg,
+        zoom: Float = _ui.value.photoZoom,
+        heightOffsetM: Float = _ui.value.photoHeightOffsetM,
+        tiltDeg: Float = _ui.value.photoTiltDeg,
+        fovDeg: Float = _ui.value.photoFovDeg,
+        exposureEv: Float = _ui.value.photoExposureEv,
+    ) {
+        _ui.update {
+            it.copy(
+                photoOrbitDeg = orbitDeg.coerceIn(-180f, 180f),
+                photoZoom = zoom.coerceIn(0.55f, 2.2f),
+                photoHeightOffsetM = heightOffsetM.coerceIn(-0.6f, 4.0f),
+                photoTiltDeg = tiltDeg.coerceIn(-20f, 20f),
+                photoFovDeg = fovDeg.coerceIn(22f, 75f),
+                photoExposureEv = exposureEv.coerceIn(-0.8f, 0.9f),
+            )
+        }
+        synchronized(stateLock) { pushRenderSnapshotLocked(isPortrait = false) }
+    }
+
+    fun saveCleanPhotoFromView(surfaceView: SurfaceView) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || surfaceView.width <= 0 || surfaceView.height <= 0) {
+            _ui.update { it.copy(photoSaveNote = "Photo capture requires active 3D surface") }
+            return
+        }
+        val bmp = Bitmap.createBitmap(surfaceView.width, surfaceView.height, Bitmap.Config.ARGB_8888)
+        PixelCopy.request(
+            surfaceView,
+            bmp,
+            { result ->
+                if (result == PixelCopy.SUCCESS) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val savedPath = persistBitmapToGalleryOrApp(bmp)
+                        bmp.recycle()
+                        _ui.update { it.copy(photoSaveNote = savedPath ?: "Failed writing PNG") }
+                    }
+                } else {
+                    bmp.recycle()
+                    _ui.update { it.copy(photoSaveNote = "PixelCopy capture failed ($result)") }
+                }
+            },
+            Handler(Looper.getMainLooper()),
+        )
+    }
+
+    private fun persistBitmapToGalleryOrApp(bmp: Bitmap): String? = runCatching {
+        val filename = "EmberPass_${System.currentTimeMillis()}.png"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/EmberPass")
+            }
+            val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            if (uri != null) {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                return@runCatching "Saved to Pictures/EmberPass/$filename"
+            }
+        }
+        val dir = java.io.File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "EmberPass").apply { mkdirs() }
+        val file = java.io.File(dir, filename)
+        file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        "Saved photo: ${file.name}"
+    }.getOrNull()
+
+    fun saveNamedPlaylist(name: String, assignCtx: EmberMusicContext?) {
+        val clean = name.trim().ifEmpty { "My Mix" }.take(24)
+        val uris = latestSettings.localMusicTracks.map { it.uri }
+        if (uris.isEmpty()) return
+        val newPl = EmberMusicPlaylist(id = "pl_${UUID.randomUUID().toString().take(8)}", name = clean, trackUris = uris)
+        updateSetting { s ->
+            val updated = (s.musicPlaylists.filter { it.name != clean } + newPl).take(10)
+            when (assignCtx) {
+                EmberMusicContext.GARAGE -> s.copy(musicPlaylists = updated, garagePlaylistId = newPl.id)
+                EmberMusicContext.RACE -> s.copy(musicPlaylists = updated, racePlaylistId = newPl.id)
+                EmberMusicContext.RESULTS -> s.copy(musicPlaylists = updated, resultsPlaylistId = newPl.id)
+                null -> s.copy(musicPlaylists = updated)
+            }
+        }
+        _ui.update { it.copy(musicStatusNote = "Saved playlist '$clean'") }
+    }
+
+    fun applyPlaylistForContext(ctx: EmberMusicContext) {
+        val s = latestSettings
+        val targetId = when (ctx) {
+            EmberMusicContext.GARAGE -> s.garagePlaylistId
+            EmberMusicContext.RACE -> s.racePlaylistId
+            EmberMusicContext.RESULTS -> s.resultsPlaylistId
+        }
+        val prevCtx = lastContextApplied
+        lastContextApplied = ctx
+        if (targetId.isEmpty() || !s.useCustomMusic) return
+        val pl = s.musicPlaylists.firstOrNull { it.id == targetId } ?: return
+        val filtered = s.localMusicTracks.filter { it.uri in pl.trackUris }
+        if (filtered.isEmpty()) return
+        // Preserve song position cleanly if playlist matches unchanged across transitions
+        val curUri = playlistQueue.currentTrack?.uri
+        if (prevCtx != null && curUri != null && filtered.any { it.uri == curUri }) return
+        synchronized(stateLock) {
+            playlistQueue.restore(filtered, 0, s.musicShuffle, EmberRepeatMode.fromName(s.musicRepeatMode))
+        }
+        playlistQueue.currentTrack?.let { localMusicPlayer.playTrack(it.uri, crossfadeMs = 950L, forceRestart = false) }
+    }
 
     fun openCareerHub() { _ui.update { it.copy(phase = EmberScreenPhase.CAREER_HUB) } }
     fun closeCareerHub() { _ui.update { it.copy(phase = EmberScreenPhase.MENU) } }
@@ -406,6 +986,9 @@ class EmberRaceViewModel(
             overrideCustomCfg = spec.config,
             overrideReversed = spec.reversed,
             overrideMirrored = spec.mirrored,
+            overrideWeather = spec.weather,
+            overrideTimeOfDay = spec.timeOfDay,
+            overrideLaps = 1,
         )
         return true
     }
@@ -652,6 +1235,7 @@ class EmberRaceViewModel(
         val ev = EmberWorldCatalog.careerEvents.firstOrNull { it.id == eventId } ?: return
         val mode = EmberMode.entries.firstOrNull { it.name == ev.modeName } ?: EmberMode.RACE
         activeCareerId = ev.id
+        activeNightCupStageIdx = null
         onOnlineFinishCallback = null
         updateSetting {
             it.copy(
@@ -661,7 +1245,16 @@ class EmberRaceViewModel(
             )
         }
         _ui.update { it.copy(trackIndex = ev.trackIndex, mode = mode, activeCareerEventId = ev.id) }
-        startFreshRun(ev.trackIndex, mode, level = 1, duelTurn = 1, p1Millis = 0L, carCount = latestSettings.raceCarCount)
+        startFreshRun(
+            ev.trackIndex,
+            mode,
+            level = 1,
+            duelTurn = 1,
+            p1Millis = 0L,
+            carCount = latestSettings.raceCarCount,
+            overrideWeather = ev.weather,
+            overrideTimeOfDay = ev.timeOfDay,
+        )
     }
 
     fun cycleCameraMode() {
@@ -674,13 +1267,25 @@ class EmberRaceViewModel(
     fun cycleControlPreset() {
         val curIdx = com.duelarena.core.EmberControlPreset.entries.indexOfFirst { it.name == latestSettings.controlPreset }.coerceAtLeast(0)
         val next = com.duelarena.core.EmberControlPreset.entries[(curIdx + 1) % com.duelarena.core.EmberControlPreset.entries.size]
-        updateSetting {
-            when (next) {
-                com.duelarena.core.EmberControlPreset.CLASSIC -> it.copy(controlPreset = next.name, mirroredControls = false, autoThrottle = true, tiltEnabled = false)
-                com.duelarena.core.EmberControlPreset.MIRRORED -> it.copy(controlPreset = next.name, mirroredControls = true, autoThrottle = true, tiltEnabled = false)
-                com.duelarena.core.EmberControlPreset.THUMB_AUTO -> it.copy(controlPreset = next.name, mirroredControls = false, autoThrottle = true, tiltEnabled = false)
-                com.duelarena.core.EmberControlPreset.TILT_PRO -> it.copy(controlPreset = next.name, mirroredControls = false, autoThrottle = false, tiltEnabled = true)
+        val savedRuleForNext = latestSettings.perPresetRules[next.name]
+        updateSetting { cur ->
+            val rulesMap = cur.perPresetRules.toMutableMap()
+            rulesMap[cur.controlPreset] = EmberPresetRules(_ui.value.level, cur.trafficDensity, cur.patrolAggression)
+            val baseUpdated = when (next) {
+                com.duelarena.core.EmberControlPreset.CLASSIC -> cur.copy(controlPreset = next.name, mirroredControls = false, autoThrottle = true, tiltEnabled = false)
+                com.duelarena.core.EmberControlPreset.MIRRORED -> cur.copy(controlPreset = next.name, mirroredControls = true, autoThrottle = true, tiltEnabled = false)
+                com.duelarena.core.EmberControlPreset.THUMB_AUTO -> cur.copy(controlPreset = next.name, mirroredControls = false, autoThrottle = true, tiltEnabled = false)
+                com.duelarena.core.EmberControlPreset.TILT_PRO -> cur.copy(controlPreset = next.name, mirroredControls = false, autoThrottle = false, tiltEnabled = true)
+                com.duelarena.core.EmberControlPreset.ANALOGUE_STICK -> cur.copy(controlPreset = next.name, mirroredControls = false, autoThrottle = true, tiltEnabled = false)
             }
+            baseUpdated.copy(
+                perPresetRules = rulesMap,
+                trafficDensity = savedRuleForNext?.trafficDensity ?: cur.trafficDensity,
+                patrolAggression = savedRuleForNext?.patrolAggression ?: cur.patrolAggression,
+            )
+        }
+        if (savedRuleForNext != null) {
+            _ui.update { it.copy(level = savedRuleForNext.rivalSkill.coerceIn(0, 2)) }
         }
     }
 
@@ -701,7 +1306,23 @@ class EmberRaceViewModel(
 
     fun openPhotoMode() {
         controlState.clearAll()
-        _ui.update { it.copy(phase = EmberScreenPhase.PHOTO_MODE, photoOrbitDeg = 28f, photoZoom = 1.0f) }
+        val ret = if (_ui.value.phase == EmberScreenPhase.REPLAY) EmberScreenPhase.REPLAY else EmberScreenPhase.PAUSED
+        _ui.update {
+            it.copy(
+                phase = EmberScreenPhase.PHOTO_MODE,
+                photoReturnPhase = ret,
+                photoOrbitDeg = 28f,
+                photoZoom = 1.0f,
+                photoHeightOffsetM = 0f,
+                photoTiltDeg = 0f,
+                photoFovDeg = 42f,
+                photoExposureEv = 0f,
+                photoSaveNote = null,
+                hudHidden = false,
+                isStudioInspect = false,
+                autoOrbitInspect = false,
+            )
+        }
         synchronized(stateLock) { pushRenderSnapshotLocked(isPortrait = false) }
     }
 
@@ -710,15 +1331,216 @@ class EmberRaceViewModel(
         synchronized(stateLock) { pushRenderSnapshotLocked(isPortrait = false) }
     }
 
+    fun toggleHudHidden() {
+        _ui.update { it.copy(hudHidden = !it.hudHidden) }
+        synchronized(stateLock) { pushRenderSnapshotLocked(isPortrait = false) }
+    }
+
+    fun toggleStudioInspect() {
+        _ui.update { cur ->
+            val enable = !cur.isStudioInspect
+            cur.copy(
+                isStudioInspect = enable,
+                photoOrbitDeg = if (enable && kotlin.math.abs(cur.photoOrbitDeg) < 5f) 46f else cur.photoOrbitDeg,
+                photoZoom = if (enable) 1.12f else 1.0f,
+            )
+        }
+        synchronized(stateLock) { pushRenderSnapshotLocked(isPortrait = false) }
+    }
+
+    fun toggleAutoOrbitInspect() {
+        _ui.update { it.copy(autoOrbitInspect = !it.autoOrbitInspect) }
+        synchronized(stateLock) { pushRenderSnapshotLocked(isPortrait = false) }
+    }
+
+    fun toggleEffectsDisabled() {
+        _ui.update { it.copy(effectsDisabled = !it.effectsDisabled) }
+        synchronized(stateLock) { pushRenderSnapshotLocked(isPortrait = false) }
+    }
+
+    fun jumpToBreakwaterBendPoint(targetS: Double) {
+        updateSetting {
+            it.copy(
+                selectedCarId = "gt_ember",
+                paintIndex = 0,
+                decalId = "none",
+                weather = EmberWeather.CLEAR.name,
+                timeOfDay = EmberTimeOfDay.SUNSET.name,
+                reversedTrack = false,
+                mirroredTrack = false,
+            )
+        }
+        synchronized(stateLock) {
+            val targetIdx = EmberEngine.BREAKWATER_TRACK_ID
+            val road = roadForTrack(targetIdx, 1, classicHandling = false)
+            if (activeRun.track != targetIdx || activeRun.t.reversed || activeRun.t.mirrored || activeRun.cars.firstOrNull()?.spec?.id != "gt_ember") {
+                activeRun = EmberEngine.newRun(
+                    track = targetIdx,
+                    mode = EmberMode.TIME,
+                    level = 1,
+                    roadCache = road,
+                    carCount = 1,
+                    playerCarId = "gt_ember",
+                    weather = EmberWeather.CLEAR,
+                    timeOfDay = EmberTimeOfDay.SUNSET,
+                    laps = 1,
+                )
+            }
+            val p = activeRun.cars.firstOrNull() ?: return
+            p.s = targetS.coerceIn(10.0, activeRun.t.len - 20.0)
+            p.x = if (targetS in 150.0..210.0) -1.6 else -0.4
+            p.v = 48.0
+            p.steer = if (targetS in 115.0..280.0) -0.52 else 0.0
+            p.yaw = if (targetS in 150.0..210.0) -0.06 else 0.0
+            p.roll = if (targetS in 140.0..220.0) 0.14 else 0.0
+            p.brake = targetS in 118.0..130.0
+            p.jumpY = 0.0
+            activePaceCalls = emptyList()
+            lastSpokenPaceId = -1
+            subtitleUntilSec = -1.0
+            _ui.update {
+                it.copy(
+                    trackIndex = targetIdx,
+                    selectedCarId = "gt_ember",
+                    customTrackName = null,
+                    reversedTrack = false,
+                    mirroredTrack = false,
+                    isStudioInspect = false,
+                    photoOrbitDeg = 0f,
+                    photoZoom = 1.0f,
+                    activePaceCall = null,
+                    subtitleText = null,
+                    remainingMeters = (activeRun.t.len - p.s).toInt().coerceAtLeast(0),
+                    speedKmh = (p.v * 3.6).toInt(),
+                )
+            }
+            pushRenderSnapshotLocked(isPortrait = false)
+        }
+    }
+
+    fun startFirstBendShowcase(hideHudOnStart: Boolean = false) {
+        updateSetting {
+            it.copy(
+                selectedCarId = "gt_ember",
+                paintIndex = 0,
+                decalId = "none",
+                weather = EmberWeather.CLEAR.name,
+                timeOfDay = EmberTimeOfDay.SUNSET.name,
+                reversedTrack = false,
+                mirroredTrack = false,
+            )
+        }
+        synchronized(stateLock) {
+            val targetIdx = EmberEngine.BREAKWATER_TRACK_ID
+            val road = roadForTrack(targetIdx, 1, classicHandling = false)
+            activeRun = EmberEngine.newRun(
+                track = targetIdx,
+                mode = EmberMode.TIME,
+                level = 1,
+                roadCache = road,
+                carCount = 1,
+                playerCarId = "gt_ember",
+                weather = EmberWeather.CLEAR,
+                timeOfDay = EmberTimeOfDay.SUNSET,
+                laps = 1,
+            )
+            activeRun.cars.firstOrNull()?.let { p ->
+                p.s = 82.0
+                p.x = 1.4
+                p.v = 46.0
+                p.nitro = 0.50
+            }
+            activeBendShowcase = true
+            activePaceCalls = emptyList()
+            lastSpokenPaceId = -1
+            subtitleUntilSec = -1.0
+            countdownRemainingSec = 0.0
+            introSweepSec = 0.0
+            accumulatorSec = 0.0
+            lastFrameTickNs = 0L
+            controlState.clearAll()
+            _ui.update {
+                it.copy(
+                    phase = EmberScreenPhase.RACING,
+                    trackIndex = targetIdx,
+                    selectedCarId = "gt_ember",
+                    mode = EmberMode.TIME,
+                    customTrackName = null,
+                    reversedTrack = false,
+                    mirroredTrack = false,
+                    hudHidden = hideHudOnStart,
+                    isStudioInspect = false,
+                    autoOrbitInspect = false,
+                    activePaceCall = null,
+                    subtitleText = null,
+                    countdownSec = 0f,
+                )
+            }
+            pushRenderSnapshotLocked(isPortrait = false)
+        }
+    }
+
     fun closePhotoMode() {
-        _ui.update { it.copy(phase = EmberScreenPhase.PAUSED) }
+        val ret = _ui.value.photoReturnPhase
+        _ui.update { it.copy(phase = ret, isStudioInspect = false, autoOrbitInspect = false, hudHidden = false, photoSaveNote = null) }
+        synchronized(stateLock) {
+            if (ret == EmberScreenPhase.REPLAY && activeFullReplayTimeline && fullReplayFrames.isNotEmpty()) {
+                val idx = (replayCursorFrac * (fullReplayFrames.size - 1)).toInt().coerceIn(0, fullReplayFrames.lastIndex)
+                submitReplayPosesLocked(fullReplayFrames[idx].first, fullReplayFrames[idx].second)
+            } else {
+                pushRenderSnapshotLocked(isPortrait = false)
+            }
+        }
+    }
+
+    fun skipFinishReplay() {
+        synchronized(stateLock) {
+            activeFinishReplayMode = false
+            activeFullReplayTimeline = false
+            replayPlayer = null
+            _ui.update { it.copy(phase = EmberScreenPhase.RESULT, isFinishReplay = false) }
+            pushRenderSnapshotLocked(isPortrait = false)
+        }
     }
 
     fun startReplayPlayback() {
+        synchronized(stateLock) {
+            if (fullReplayFrames.size >= 4) {
+                activeFinishReplayMode = false
+                activeFullReplayTimeline = true
+                replayCursorFrac = 0.0
+                replayPlayer = null
+                val (tSec, poses) = fullReplayFrames.first()
+                _ui.update {
+                    it.copy(
+                        phase = EmberScreenPhase.REPLAY,
+                        isFinishReplay = false,
+                        replayPaused = false,
+                        replaySpeed = 1f,
+                        replayProgressFrac = 0f,
+                        hudHidden = false,
+                        countdownSec = 0f,
+                    )
+                }
+                submitReplayPosesLocked(tSec, poses)
+                return
+            }
+            if (finishReplayFrames.size >= 8) {
+                activeFinishReplayMode = true
+                activeFullReplayTimeline = false
+                finishReplayCursor = 0
+                finishReplayStartNs = SystemClock.elapsedRealtimeNanos()
+                replayPlayer = null
+                _ui.update { it.copy(phase = EmberScreenPhase.REPLAY, isFinishReplay = true, countdownSec = 0f) }
+                pushRenderSnapshotLocked(isPortrait = false)
+                return
+            }
+        }
         viewModelScope.launch {
             val rec = storage.loadLastReplay() ?: return@launch
-            val road = roadForTrack(rec.track)
+            val road = roadForTrack(rec.track, rec.laps, rec.classicHandling)
             synchronized(stateLock) {
+                activeFinishReplayMode = false
                 activeRun = EmberEngine.newRun(
                     track = rec.track,
                     mode = EmberMode.TIME,
@@ -729,12 +1551,14 @@ class EmberRaceViewModel(
                     hazardsEnabled = true,
                     weather = resolvedWeather(),
                     timeOfDay = resolvedTimeOfDay(),
+                    laps = rec.laps,
+                    classicHandling = rec.classicHandling,
                 )
                 replayPlayer = EmberGhostPlayer(rec)
                 wheelAngles.fill(0f)
                 accumulatorSec = 0.0
                 lastFrameTickNs = SystemClock.elapsedRealtimeNanos()
-                _ui.update { it.copy(phase = EmberScreenPhase.REPLAY, countdownSec = 0f) }
+                _ui.update { it.copy(phase = EmberScreenPhase.REPLAY, isFinishReplay = false, countdownSec = 0f) }
                 pushRenderSnapshotLocked(isPortrait = false)
             }
         }
@@ -758,9 +1582,16 @@ class EmberRaceViewModel(
     fun startRaceFromMenu() {
         onOnlineFinishCallback = null
         activeTotdRun = false
+        activeCareerId = null
+        activeNightCupStageIdx = null
         val st = _ui.value
         if (st.mode == EmberMode.SPECTATE_SABOTAGE) {
             startSpectateMode()
+            return
+        }
+        if (st.mode == EmberMode.RALLY) {
+            usedServiceParkForRun = false
+            _ui.update { it.copy(phase = EmberScreenPhase.RALLY_SERVICE) }
             return
         }
         val nextMode = if (st.mode == EmberMode.CAREER) EmberMode.RACE else st.mode
@@ -774,12 +1605,49 @@ class EmberRaceViewModel(
     }
 
     fun restartCurrentRun() {
+        val ncIdx = activeNightCupStageIdx
+        if (ncIdx != null) {
+            startNightCupStage(ncIdx)
+            return
+        }
         val st = _ui.value
         if (st.isTotdRun) {
             startTotdAttempt()
             return
         }
-        startFreshRun(st.trackIndex, st.mode, st.level, duelTurn = st.duelPlayer, p1Millis = st.player1FinishMillis, carCount = latestSettings.raceCarCount)
+        startFreshRun(
+            track = st.trackIndex,
+            mode = st.mode,
+            level = st.level,
+            duelTurn = st.duelPlayer,
+            p1Millis = st.player1FinishMillis,
+            carCount = latestSettings.raceCarCount,
+            instantRetry = true,
+        )
+    }
+
+    private fun sampleNormalizedRoute(road: List<RoadNode>, trackLen: Int): List<Pair<Float, Float>> {
+        if (road.size <= 82 || trackLen <= 0) return emptyList()
+        val pts = ArrayList<Pair<Double, Double>>(44)
+        val step = (trackLen / 36).coerceAtLeast(20)
+        var s = 0
+        while (s <= trackLen) {
+            val node = EmberEngine.at(road, s.toDouble())
+            pts += node.x to node.z
+            s += step
+        }
+        if (pts.size < 2) return emptyList()
+        val minX = pts.minOf { it.first }
+        val maxX = pts.maxOf { it.first }
+        val minZ = pts.minOf { it.second }
+        val maxZ = pts.maxOf { it.second }
+        val span = max(10.0, max(maxX - minX, maxZ - minZ))
+        val padX = (span - (maxX - minX)) * 0.5
+        val padZ = (span - (maxZ - minZ)) * 0.5
+        return pts.map { (x, z) ->
+            ((x - minX + padX) / span).toFloat().coerceIn(0f, 1f) to
+                ((z - minZ + padZ) / span).toFloat().coerceIn(0f, 1f)
+        }
     }
 
     private fun startFreshRun(
@@ -793,22 +1661,53 @@ class EmberRaceViewModel(
         overrideCustomCfg: EmberCustomTrackConfig? = null,
         overrideReversed: Boolean? = null,
         overrideMirrored: Boolean? = null,
+        overrideWeather: EmberWeather? = null,
+        overrideTimeOfDay: EmberTimeOfDay? = null,
+        overrideLaps: Int? = null,
+        instantRetry: Boolean = false,
     ) {
         controlState.clearAll()
-        val revFlag = overrideReversed ?: (if (isOnline) false else latestSettings.reversedTrack)
-        val mirFlag = overrideMirrored ?: (if (isOnline) false else latestSettings.mirroredTrack)
+        val s = latestSettings
+        val effWeather = overrideWeather ?: resolvedWeather()
+        val effTimeOfDay = overrideTimeOfDay ?: resolvedTimeOfDay()
+        val resolvedLaps = when {
+            s.classicHandling || mode == EmberMode.DRAG || mode == EmberMode.OPEN_ROAM || mode == EmberMode.RALLY || mode == EmberMode.LONG_DRIVE || mode == EmberMode.ENDURANCE || track == EmberEngine.BREAKWATER_TRACK_ID -> 1
+            overrideLaps != null -> overrideLaps.coerceIn(1, 5)
+            s.selectedLaps > 0 -> s.selectedLaps.coerceIn(1, 5)
+            else -> EmberEngine.defaultLapsForMode(mode)
+        }
+        val revFlag = overrideReversed ?: (if (isOnline) false else s.reversedTrack)
+        val mirFlag = overrideMirrored ?: (if (isOnline) false else s.mirroredTrack)
         val customCfg = overrideCustomCfg ?: if (isOnline) null else activeCustomTrackConfig()
-        val customTrack = customCfg?.let { EmberEngine.makeTrackFromCustom(it) }
+        val customTrack = customCfg?.let { EmberEngine.makeTrackFromCustom(it).copy(classicV2 = s.classicHandling) }
         val baseTransformed = customTrack?.let { EmberEngine.transformTrack(it, revFlag, mirFlag) }
-        val road = when {
-            baseTransformed != null -> EmberEngine.makeRoad(baseTransformed)
-            mode == EmberMode.DRAG -> EmberEngine.makeRoad(EmberEngine.tracks[track].copy(len = 1050, a = 0.0, b = 0.0, rise = 0.0, extraTurnAmp = 0.0, hasTunnels = false))
-            revFlag || mirFlag -> EmberEngine.makeRoad(EmberEngine.transformTrack(EmberEngine.tracks[track], revFlag, mirFlag))
-            else -> roadForTrack(track)
+
+        val previewPts = sampleNormalizedRoute(activeRun.road, activeRun.t.len)
+        _ui.update {
+            it.copy(
+                phase = EmberScreenPhase.RACING,
+                isGridLoading = !instantRetry && !s.reducedMotion,
+                routeMapPoints = previewPts,
+            )
         }
 
         viewModelScope.launch {
-            val loadedGhost = if (mode == EmberMode.TIME && !isOnline && customTrack == null && !revFlag && !mirFlag) storage.loadPersonalGhost(track) else null
+            val road = when {
+                baseTransformed != null -> EmberEngine.makeRoad(baseTransformed, resolvedLaps)
+                mode == EmberMode.DRAG -> EmberEngine.makeRoad(
+                    EmberEngine.tracks[track].copy(len = 1050, a = 0.0, b = 0.0, rise = 0.0, extraTurnAmp = 0.0, hasTunnels = false, classicV2 = s.classicHandling),
+                    laps = 1,
+                )
+                revFlag || mirFlag -> EmberEngine.makeRoad(
+                    EmberEngine.transformTrack(EmberEngine.tracks[track].copy(classicV2 = s.classicHandling), revFlag, mirFlag),
+                    resolvedLaps,
+                )
+                else -> roadForTrack(track, resolvedLaps, s.classicHandling)
+            }
+            val loadedGhost = if (mode == EmberMode.TIME && !isOnline && customTrack == null) {
+                storage.loadPersonalGhost(track, resolvedLaps, revFlag, mirFlag, s.classicHandling)
+            } else null
+            val routePts = sampleNormalizedRoute(road, (baseTransformed ?: EmberEngine.tracks[track]).len)
             synchronized(stateLock) {
                 activeRun = EmberEngine.newRun(
                     track = track,
@@ -816,29 +1715,60 @@ class EmberRaceViewModel(
                     level = level,
                     roadCache = road,
                     carCount = carCount,
-                    playerCarId = latestSettings.selectedCarId,
+                    playerCarId = s.selectedCarId,
                     hazardsEnabled = true,
                     useVariedAi = true,
                     skillEffectsEnabled = true,
-                    simWearEnabled = latestSettings.simWearEnabled,
-                    weather = resolvedWeather(),
-                    timeOfDay = resolvedTimeOfDay(),
-                    tuning = latestSettings.tuning,
+                    simWearEnabled = s.simWearEnabled,
+                    weather = effWeather,
+                    timeOfDay = effTimeOfDay,
+                    tuning = s.tuning,
                     bodyKit = resolvedBodyKit(),
                     customTrack = baseTransformed,
                     reversed = revFlag,
                     mirrored = mirFlag,
-                    upgrades = if (isOnline) com.duelarena.core.EmberUpgradeLevels() else latestSettings.upgrades,
-                    mechanicIds = if (isOnline) emptySet() else latestSettings.hiredMechanicIds,
-                    rivalHeats = latestSettings.rivals.mapValues { it.value.heat },
+                    upgrades = if (isOnline) com.duelarena.core.EmberUpgradeLevels() else s.upgrades,
+                    mechanicIds = if (isOnline) emptySet() else s.hiredMechanicIds,
+                    rivalHeats = s.rivals.mapValues { it.value.heat },
+                    laps = resolvedLaps,
+                    classicHandling = s.classicHandling,
+                    manualShift = s.manualShift,
+                    rallySetup = s.rallySetup,
+                    rallyDamage = s.rallyDamage,
+                    trafficDensity = if (isOnline) EmberTrafficDensity.OFF else resolvedTrafficDensity(),
+                    patrolAggression = if (isOnline) EmberPatrolAggression.OFF else resolvedPatrolAggression(),
+                    enduranceSeed = s.enduranceSeed,
+                    customPins = customCfg?.customPins ?: emptyList(),
                 )
                 wheelAngles.fill(0f)
                 accumulatorSec = 0.0
+                viewpointHoldSec = 0.0
+                viewpointToastUntilSec = -1.0
+                activeViewpointMsg = null
                 rewindBuffer.clear()
+                finishReplayFrames.clear()
+                fullReplayFrames.clear()
+                activeFullReplayTimeline = false
+                activeFinishReplayMode = false
+                activePaceCalls = if (mode == EmberMode.RALLY || mode == EmberMode.TIME) {
+                    EmberPaceNotes.generateForTrack(activeRun.t, activeRun.weather, activeRun.features, activeRun.road)
+                } else emptyList()
+                lastSpokenPaceId = -1
+                subtitleUntilSec = -1.0
+                tookBreakwaterRampFlag = false
+                tookBreakwaterFlatFlag = false
                 rewindsRemaining = if (isOnline || mode == EmberMode.SPLIT_SCREEN || mode == EmberMode.DRAG || mode == EmberMode.SPECTATE_SABOTAGE) 0 else 4
                 lastSnapshotTick = -60
                 lastCalloutTickSeen = -1
-                countdownRemainingSec = if (latestSettings.reducedMotion || mode == EmberMode.SPECTATE_SABOTAGE) 0.0 else 3.0
+                lastExitEventSeen = -1
+                lastBridgeJointSeen = -1
+                lastGearShiftSeen = -1
+                lastLiftSeen = -1
+                lastLandingTickSeen = -1
+                prevCheckpointCount = 0
+                splitDisplayUntilSec = -1.0
+                countdownRemainingSec = if (s.reducedMotion || mode == EmberMode.SPECTATE_SABOTAGE) 0.0 else 3.0
+                introSweepSec = if (s.reducedMotion || instantRetry || mode == EmberMode.SPECTATE_SABOTAGE) 0.0 else 1.4
                 lastFrameTickNs = SystemClock.elapsedRealtimeNanos()
                 maxSpeedObservedKmh = 0
                 prevBoostState = false
@@ -846,11 +1776,16 @@ class EmberRaceViewModel(
                 lastImpactRemaining = 0.0
                 replayPlayer = null
                 spectateCarIdx = 0
-                ghostBuilder = if (!isOnline && customTrack == null && !revFlag && !mirFlag) EmberGhostBuilder(track) else null
+                ghostBuilder = if (!isOnline && customTrack == null) {
+                    EmberGhostBuilder(track, resolvedLaps, revFlag, mirFlag, s.classicHandling)
+                } else null
                 ghostPlayer = loadedGhost?.let { EmberGhostPlayer(it) }
                 _ui.update {
                     it.copy(
                         phase = EmberScreenPhase.RACING,
+                        isGridLoading = false,
+                        isFinishReplay = false,
+                        routeMapPoints = routePts,
                         mode = mode,
                         trackIndex = track,
                         customTrackName = customTrack?.name,
@@ -865,13 +1800,20 @@ class EmberRaceViewModel(
                         spectateFocusCarIndex = 0,
                         currentFinishMillis = 0L,
                         isNewBest = false,
+                        pbDeltaMillis = null,
+                        cleanCornerExits = 0,
+                        exitBoostFlare = 0f,
+                        splitDeltaText = null,
+                        laps = activeRun.laps,
+                        currentLap = 1,
+                        totalDistanceMeters = activeRun.totalDistance,
                         countdownSec = countdownRemainingSec.toFloat(),
                         place = activeRun.cars.size,
                         totalCars = activeRun.cars.size,
                         speedKmh = 0,
                         nitro = 1f,
                         clockMillis = 0L,
-                        remainingMeters = activeRun.t.len,
+                        remainingMeters = activeRun.totalDistance,
                         turnWarning = null,
                         topSpeedKmh = 0,
                         boostTotalSec = 0f,
@@ -892,8 +1834,13 @@ class EmberRaceViewModel(
                         lastEarnedCredits = 0,
                         sponsorBonusCredits = 0,
                         rivalBeatNote = null,
+                        newAchievements = emptyList(),
+                        activePaceCall = null,
+                        subtitleText = null,
+                        lookYawOffsetDeg = 0f,
                     )
                 }
+                applyPlaylistForContext(EmberMusicContext.RACE)
                 pushRenderSnapshotLocked(isPortrait = true)
             }
             audioEngine.speakCommentator("Engines ready! ${activeRun.t.name}, ${mode.label}!")
@@ -902,7 +1849,9 @@ class EmberRaceViewModel(
 
     fun openControls(fromPhase: EmberScreenPhase = _ui.value.phase) {
         controlState.clearAll()
-        audioEngine.updateTelemetry(false, 0.0, 0.0, 0.0, 0.0, latestSettings.reducedMotion, hapticsGlobalEnabled, latestSettings.musicEnabled, latestSettings.commentatorEnabled)
+        synchronized(stateLock) {
+            syncAudioAndMusicLocked(activeRun, sfxActive = false, boostActive = false)
+        }
         _ui.update {
             it.copy(
                 phase = EmberScreenPhase.CONTROLS,
@@ -921,7 +1870,15 @@ class EmberRaceViewModel(
         val st = _ui.value
         if (st.phase == EmberScreenPhase.RACING || st.phase == EmberScreenPhase.REPLAY) {
             controlState.clearAll()
-            audioEngine.updateTelemetry(false, 0.0, 0.0, 0.0, 0.0, latestSettings.reducedMotion, hapticsGlobalEnabled, latestSettings.musicEnabled, latestSettings.commentatorEnabled)
+            localMusicPlayer.pauseSmoothly()
+            synchronized(stateLock) {
+                audioEngine.updateTelemetry(
+                    activeAndSoundOn = false, speedMs = 0.0, slide = 0.0, surge = 0.0, throttle = 0.0,
+                    reducedMotionEnabled = latestSettings.reducedMotion, hapticsEnabled = hapticsGlobalEnabled,
+                    musicEnabled = latestSettings.musicEnabled, commentatorEnabled = latestSettings.commentatorEnabled,
+                    mix = currentAudioMix(latestSettings), musicAudibleOverride = false,
+                )
+            }
             _ui.update { it.copy(phase = EmberScreenPhase.PAUSED) }
         }
     }
@@ -929,11 +1886,16 @@ class EmberRaceViewModel(
     fun resumeRun() {
         if (_ui.value.phase == EmberScreenPhase.PAUSED) {
             controlState.clearAll()
+            val targetPhase = if (replayPlayer != null) EmberScreenPhase.REPLAY else EmberScreenPhase.RACING
+            _ui.update { it.copy(phase = targetPhase) }
             synchronized(stateLock) {
                 lastFrameTickNs = SystemClock.elapsedRealtimeNanos()
                 accumulatorSec = 0.0
+                if (latestSettings.useCustomMusic && latestSettings.musicEnabled && latestSettings.sound) {
+                    playlistQueue.currentTrack?.let { localMusicPlayer.playTrack(it.uri, crossfadeMs = 400L) }
+                }
+                syncAudioAndMusicLocked(activeRun, sfxActive = countdownRemainingSec <= 0.0, boostActive = false)
             }
-            _ui.update { it.copy(phase = if (replayPlayer != null) EmberScreenPhase.REPLAY else EmberScreenPhase.RACING) }
         }
     }
 
@@ -942,7 +1904,6 @@ class EmberRaceViewModel(
         onOnlineFinishCallback = null
         activeCareerId = null
         replayPlayer = null
-        audioEngine.updateTelemetry(false, 0.0, 0.0, 0.0, 0.0, latestSettings.reducedMotion, hapticsGlobalEnabled, latestSettings.musicEnabled, latestSettings.commentatorEnabled)
         synchronized(stateLock) {
             val st = _ui.value
             activeRun = buildMenuPreviewRun(st.trackIndex, st.mode, st.level, latestSettings.raceCarCount)
@@ -955,8 +1916,10 @@ class EmberRaceViewModel(
                     player2FinishMillis = 0L,
                     isOnlineSprint = false,
                     activeCareerEventId = null,
+                    currentMusicTitle = resolvedCurrentMusicTitle(latestSettings),
                 )
             }
+            syncAudioAndMusicLocked(activeRun, sfxActive = false, boostActive = false)
             pushRenderSnapshotLocked(isPortrait = true)
         }
     }
@@ -966,16 +1929,203 @@ class EmberRaceViewModel(
         windowHasFocus = hasFocus
         if (!resumed || !hasFocus) {
             controlState.clearAll()
-            audioEngine.updateTelemetry(false, 0.0, 0.0, 0.0, 0.0, latestSettings.reducedMotion, hapticsGlobalEnabled, latestSettings.musicEnabled, latestSettings.commentatorEnabled)
+            localMusicPlayer.pauseSmoothly()
+            audioEngine.updateTelemetry(
+                activeAndSoundOn = false, speedMs = 0.0, slide = 0.0, surge = 0.0, throttle = 0.0,
+                reducedMotionEnabled = latestSettings.reducedMotion, hapticsEnabled = hapticsGlobalEnabled,
+                musicEnabled = latestSettings.musicEnabled, commentatorEnabled = latestSettings.commentatorEnabled,
+                mix = currentAudioMix(latestSettings), musicAudibleOverride = false,
+            )
             if (_ui.value.phase == EmberScreenPhase.RACING) {
                 _ui.update { it.copy(phase = EmberScreenPhase.PAUSED) }
             }
         } else {
-            synchronized(stateLock) { lastFrameTickNs = SystemClock.elapsedRealtimeNanos() }
+            synchronized(stateLock) {
+                lastFrameTickNs = SystemClock.elapsedRealtimeNanos()
+                syncAudioAndMusicLocked(activeRun, sfxActive = false, boostActive = false)
+            }
         }
     }
 
+    fun onLocalAudioFilesPicked(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                        )
+                    }
+                    val title = EmberLocalMusicPlayer.resolveTrackDisplayName(context, uri)
+                    EmberLocalTrack(uri = uri.toString(), title = title)
+                }
+            }
+            if (resolved.isEmpty()) return@launch
+            var trackToStart: EmberLocalTrack? = null
+            synchronized(stateLock) {
+                val added = playlistQueue.addTracks(resolved)
+                if (added > 0 && playlistQueue.currentTrack == null) {
+                    playlistQueue.selectIndex(0)
+                }
+                trackToStart = playlistQueue.currentTrack ?: resolved.firstOrNull()
+            }
+            localMusicAuditioning = true
+            storage.updateSettings { s ->
+                val merged = (s.localMusicTracks + resolved).distinctBy { it.uri }.take(48)
+                val targetIdx = merged.indexOfFirst { it.uri == trackToStart?.uri }.coerceAtLeast(0)
+                s.copy(
+                    musicEnabled = true,
+                    useCustomMusic = true,
+                    localMusicTracks = merged,
+                    currentMusicTrackIndex = targetIdx,
+                )
+            }
+            _ui.update { it.copy(musicStatusNote = "Added ${resolved.size} local track(s)") }
+            trackToStart?.let {
+                localMusicPlayer.playTrack(it.uri, crossfadeMs = 950L, forceRestart = false)
+            }
+        }
+    }
+
+    fun toggleMusicSource(useLocal: Boolean) {
+        if (useLocal && playlistQueue.isEmpty) {
+            _ui.update { it.copy(musicStatusNote = "Pick local audio files first") }
+            return
+        }
+        viewModelScope.launch {
+            storage.updateSettings { it.copy(useCustomMusic = useLocal, musicEnabled = true) }
+        }
+        if (useLocal) {
+            localMusicAuditioning = true
+            playlistQueue.currentTrack?.let { localMusicPlayer.playTrack(it.uri, crossfadeMs = 1000L) }
+        } else {
+            localMusicAuditioning = false
+            localMusicPlayer.pauseSmoothly()
+        }
+    }
+
+    fun selectMusicTrack(index: Int) {
+        val chosen = synchronized(stateLock) { playlistQueue.selectIndex(index) } ?: return
+        localMusicAuditioning = true
+        persistQueueCursorLocked(useCustom = true)
+        localMusicPlayer.playTrack(chosen.uri, crossfadeMs = 1100L, forceRestart = true)
+    }
+
+    fun musicNextTrack() {
+        val chosen = synchronized(stateLock) { playlistQueue.next(autoAdvance = false) }
+        if (chosen == null) {
+            _ui.update { it.copy(musicStatusNote = "Pick local songs first to skip tracks") }
+            return
+        }
+        localMusicAuditioning = true
+        persistQueueCursorLocked(useCustom = true)
+        localMusicPlayer.playTrack(chosen.uri, crossfadeMs = 1100L, forceRestart = true)
+    }
+
+    fun musicPreviousTrack() {
+        val chosen = synchronized(stateLock) { playlistQueue.previous() }
+        if (chosen == null) {
+            _ui.update { it.copy(musicStatusNote = "Pick local songs first") }
+            return
+        }
+        localMusicAuditioning = true
+        persistQueueCursorLocked(useCustom = true)
+        localMusicPlayer.playTrack(chosen.uri, crossfadeMs = 1100L, forceRestart = true)
+    }
+
+    fun toggleMusicShuffle() {
+        val shuf = synchronized(stateLock) { playlistQueue.toggleShuffle() }
+        viewModelScope.launch { storage.updateSettings { it.copy(musicShuffle = shuf) } }
+    }
+
+    fun cycleMusicRepeatMode() {
+        val rep = synchronized(stateLock) { playlistQueue.cycleRepeatMode() }
+        viewModelScope.launch { storage.updateSettings { it.copy(musicRepeatMode = rep.name) } }
+    }
+
+    fun removeLocalTrack(uri: String) {
+        val remaining: List<EmberLocalTrack>
+        val newIdx: Int
+        val nextTrack: EmberLocalTrack?
+        synchronized(stateLock) {
+            playlistQueue.removeTrack(uri)
+            remaining = playlistQueue.tracks
+            newIdx = playlistQueue.currentIndex.coerceAtLeast(0)
+            nextTrack = playlistQueue.currentTrack
+        }
+        if (nextTrack == null) {
+            localMusicAuditioning = false
+            localMusicPlayer.stopAll()
+        } else if (latestSettings.useCustomMusic && localMusicPlayer.isLocalDeckAudible) {
+            localMusicPlayer.playTrack(nextTrack.uri, crossfadeMs = 700L)
+        }
+        viewModelScope.launch {
+            storage.updateSettings {
+                it.copy(
+                    localMusicTracks = remaining,
+                    currentMusicTrackIndex = newIdx,
+                    useCustomMusic = it.useCustomMusic && remaining.isNotEmpty(),
+                )
+            }
+        }
+    }
+
+    fun clearLocalTracks() {
+        synchronized(stateLock) { playlistQueue.clear() }
+        localMusicAuditioning = false
+        localMusicPlayer.stopAll()
+        viewModelScope.launch {
+            storage.updateSettings {
+                it.copy(
+                    localMusicTracks = emptyList(),
+                    currentMusicTrackIndex = 0,
+                    useCustomMusic = false,
+                )
+            }
+        }
+    }
+
+    private fun handleLocalTrackAutoAdvance() {
+        val next = synchronized(stateLock) { playlistQueue.next(autoAdvance = true) }
+        if (next == null) {
+            localMusicPlayer.stopAll()
+            return
+        }
+        val currentIdx = synchronized(stateLock) { playlistQueue.currentIndex.coerceAtLeast(0) }
+        if (playlistQueue.repeatMode == EmberRepeatMode.ONE && next.uri == latestSettings.localMusicTracks.getOrNull(currentIdx)?.uri) {
+            localMusicPlayer.seekToStartAndResume()
+        } else {
+            localMusicPlayer.playTrack(next.uri, crossfadeMs = 1200L, forceRestart = true)
+        }
+        persistQueueCursorLocked(useCustom = latestSettings.useCustomMusic)
+    }
+
+    private fun removeInvalidLocalTrack(uri: String) {
+        _ui.update { it.copy(musicStatusNote = "Skipped unavailable audio file") }
+        removeLocalTrack(uri)
+    }
+
+    private fun persistQueueCursorLocked(useCustom: Boolean) {
+        val tracksCopy = playlistQueue.tracks
+        val idx = playlistQueue.currentIndex.coerceAtLeast(0)
+        viewModelScope.launch {
+            storage.updateSettings {
+                it.copy(
+                    localMusicTracks = tracksCopy,
+                    currentMusicTrackIndex = idx,
+                    useCustomMusic = useCustom,
+                    musicEnabled = true,
+                )
+            }
+        }
+        _ui.update { it.copy(currentMusicTitle = resolvedCurrentMusicTitle(latestSettings.copy(useCustomMusic = useCustom, localMusicTracks = tracksCopy, currentMusicTrackIndex = idx))) }
+    }
+
     fun updateSetting(transform: (EmberSettings) -> EmberSettings) {
+        latestSettings = transform(latestSettings)
+        _ui.update { it.copy(settings = latestSettings, reversedTrack = latestSettings.reversedTrack, mirroredTrack = latestSettings.mirroredTrack) }
         viewModelScope.launch { storage.updateSettings(transform) }
     }
 
@@ -992,21 +2142,21 @@ class EmberRaceViewModel(
         val revFlag = latestSettings.reversedTrack
         val mirFlag = latestSettings.mirroredTrack
         val customTrack = customCfg?.let { EmberEngine.transformTrack(EmberEngine.makeTrackFromCustom(it), revFlag, mirFlag) }
-        val road = when {
-            customTrack != null -> EmberEngine.makeRoad(customTrack)
-            revFlag || mirFlag -> EmberEngine.makeRoad(EmberEngine.transformTrack(EmberEngine.tracks[track], revFlag, mirFlag))
-            else -> roadForTrack(track)
-        }
         val previewMode = when (mode) {
             EmberMode.TIME, EmberMode.DUEL -> mode
-            EmberMode.COOP_RELAY, EmberMode.SPECTATE_SABOTAGE, EmberMode.DRAG, EmberMode.SPLIT_SCREEN, EmberMode.ELIMINATION, EmberMode.POLICE_CHASE, EmberMode.OFFROAD, EmberMode.DRIFT, EmberMode.BATTLE, EmberMode.OPEN_ROAM -> mode
+            EmberMode.COOP_RELAY, EmberMode.SPECTATE_SABOTAGE, EmberMode.DRAG, EmberMode.SPLIT_SCREEN, EmberMode.ELIMINATION, EmberMode.POLICE_CHASE, EmberMode.OFFROAD, EmberMode.DRIFT, EmberMode.BATTLE, EmberMode.OPEN_ROAM, EmberMode.LONG_DRIVE, EmberMode.ENDURANCE, EmberMode.RALLY -> mode
             else -> EmberMode.RACE
+        }
+        val resolvedLaps = when {
+            latestSettings.classicHandling || previewMode == EmberMode.DRAG || previewMode == EmberMode.OPEN_ROAM || previewMode == EmberMode.RALLY || previewMode == EmberMode.LONG_DRIVE || previewMode == EmberMode.ENDURANCE || track == EmberEngine.BREAKWATER_TRACK_ID -> 1
+            latestSettings.selectedLaps > 0 -> latestSettings.selectedLaps.coerceIn(1, 5)
+            else -> EmberEngine.defaultLapsForMode(previewMode)
         }
         val run = EmberEngine.newRun(
             track = track,
             mode = previewMode,
             level = level,
-            roadCache = road,
+            roadCache = roadForTrack(track, resolvedLaps, latestSettings.classicHandling),
             carCount = carCount,
             playerCarId = carId,
             hazardsEnabled = true,
@@ -1021,6 +2171,8 @@ class EmberRaceViewModel(
             upgrades = latestSettings.upgrades,
             mechanicIds = latestSettings.hiredMechanicIds,
             rivalHeats = latestSettings.rivals.mapValues { it.value.heat },
+            laps = resolvedLaps,
+            classicHandling = latestSettings.classicHandling,
         )
         val sOffsets = doubleArrayOf(110.0, 126.0, 146.0, 158.0, 174.0, 188.0)
         for (i in run.cars.indices) {
@@ -1029,9 +2181,76 @@ class EmberRaceViewModel(
         return run
     }
 
-    private fun roadForTrack(track: Int): List<RoadNode> {
+    private fun roadForTrack(track: Int, laps: Int = 1, classicHandling: Boolean = false): List<RoadNode> {
         val safe = track.coerceIn(0, EmberEngine.tracks.lastIndex)
-        return roadCache[safe] ?: EmberEngine.makeRoad(EmberEngine.tracks[safe]).also { roadCache[safe] = it }
+        val key = "${safe}_${laps}_${if (classicHandling) 1 else 0}"
+        return roadCacheByKey[key] ?: EmberEngine.makeRoad(
+            EmberEngine.tracks[safe].copy(classicV2 = classicHandling),
+            laps = laps,
+        ).also { roadCacheByKey[key] = it }
+    }
+
+    private fun submitReplayPosesLocked(tSec: Double, poses: List<EmberRenderCarPose>) {
+        val r = activeRun
+        val st = _ui.value
+        val firstPose = poses.firstOrNull()
+        r.time = tSec
+        if (firstPose != null) {
+            r.cars.firstOrNull()?.apply {
+                s = firstPose.s; x = firstPose.x; v = firstPose.v; yaw = firstPose.yaw; roll = firstPose.roll
+                steer = firstPose.steer; brake = firstPose.brake; boost = firstPose.boost; surge = firstPose.surge
+                slide = firstPose.slide; jumpY = firstPose.jumpY
+            }
+        }
+        glRenderer.submitFrame(
+            EmberRenderFrame(
+                trackId = r.track,
+                track = r.t,
+                road = r.road,
+                features = r.features,
+                dynamicFeatures = r.dynamicFeatures.toList(),
+                trackLen = r.t.len,
+                laps = r.laps,
+                totalDistance = r.totalDistance,
+                lapSpanX = r.lapSpanX,
+                lapSpanZ = r.lapSpanZ,
+                timeSec = tSec,
+                cars = poses,
+                focusCarIndex = 0,
+                ghostCar = null,
+                isMenuPreview = false,
+                isPortrait = false,
+                isFinishReplay = false,
+                isReplaySession = true,
+                replayCamMode = st.replayCamMode,
+                farCamera = latestSettings.farCamera,
+                cameraMode = resolvedCameraMode(),
+                mirrorEnabled = latestSettings.mirrorEnabled,
+                cameraFovBiasDeg = latestSettings.cameraFovBiasDeg,
+                cameraHeightBiasM = latestSettings.cameraHeightBiasM,
+                cameraDistBiasM = latestSettings.cameraDistBiasM,
+                weather = r.weather,
+                sabotageRainActive = r.activeRainSabotageSec > 0.0,
+                timeOfDay = r.timeOfDay,
+                colorBlindMode = resolvedColorBlind(),
+                isSplitScreen = false,
+                isPhotoMode = st.phase == EmberScreenPhase.PHOTO_MODE,
+                photoOrbitDeg = st.photoOrbitDeg,
+                photoZoom = st.photoZoom,
+                photoHeightOffsetM = st.photoHeightOffsetM,
+                photoTiltDeg = st.photoTiltDeg,
+                photoFovDeg = st.photoFovDeg,
+                photoExposureEv = st.photoExposureEv,
+                reducedMotion = latestSettings.reducedMotion,
+                reducedFlashes = latestSettings.reducedFlashes,
+                lowDetail = latestSettings.fps30Cap || resolvedQualityTier() == EmberQualityTier.LOW,
+                qualityTier = resolvedQualityTier(),
+                hazardsEnabled = r.features.isNotEmpty() || r.t.hasTunnels,
+                reversed = r.reversed,
+                mirrored = r.mirrored,
+                classicHandling = r.classicHandling,
+            ),
+        )
     }
 
     private fun stepFrameSync(@Suppress("UNUSED_PARAMETER") dtRawSec: Double) {
@@ -1054,12 +2273,71 @@ class EmberRaceViewModel(
                     }
                     r.time += min(rawElapsedSec, 0.05)
                 }
-                audioEngine.updateTelemetry(false, 0.0, 0.0, 0.0, 0.0, settings.reducedMotion, hapticsGlobalEnabled, settings.musicEnabled, settings.commentatorEnabled)
+                syncAudioAndMusicLocked(r, sfxActive = false, boostActive = false)
                 pushRenderSnapshotLocked(isPortrait = false)
                 return
             }
 
             if (phase == EmberScreenPhase.REPLAY) {
+                val stRep = _ui.value
+                if (activeFullReplayTimeline && fullReplayFrames.isNotEmpty()) {
+                    if (!stRep.replayPaused) {
+                        val totalDurSec = fullReplayFrames.last().first.coerceAtLeast(1.0)
+                        replayCursorFrac = (replayCursorFrac + (min(rawElapsedSec, 0.05) * stRep.replaySpeed / totalDurSec)).coerceAtMost(1.0)
+                    }
+                    val idx = (replayCursorFrac * (fullReplayFrames.size - 1)).toInt().coerceIn(0, fullReplayFrames.lastIndex)
+                    val (tSec, poses) = fullReplayFrames[idx]
+                    submitReplayPosesLocked(tSec, poses)
+                    _ui.update { it.copy(replayProgressFrac = replayCursorFrac.toFloat(), clockMillis = (tSec * 1000.0).toLong()) }
+                    if (replayCursorFrac >= 0.999 && !stRep.replayPaused) {
+                        _ui.update { it.copy(replayPaused = true) }
+                    }
+                    return
+                }
+                if (activeFinishReplayMode && finishReplayFrames.isNotEmpty()) {
+                    val idx = ((nowNs - finishReplayStartNs) / 66_666_667L).toInt()
+                    if (idx >= finishReplayFrames.size) {
+                        skipFinishReplay()
+                    } else {
+                        val (tSec, snapPoses) = finishReplayFrames.elementAt(idx)
+                        glRenderer.submitFrame(
+                            EmberRenderFrame(
+                                trackId = r.track,
+                                track = r.t,
+                                road = r.road,
+                                features = r.features,
+                                dynamicFeatures = r.dynamicFeatures.toList(),
+                                trackLen = r.t.len,
+                                laps = r.laps,
+                                totalDistance = r.totalDistance,
+                                lapSpanX = r.lapSpanX,
+                                lapSpanZ = r.lapSpanZ,
+                                timeSec = tSec,
+                                cars = snapPoses,
+                                focusCarIndex = 0,
+                                ghostCar = null,
+                                isMenuPreview = false,
+                                isPortrait = false,
+                                isFinishReplay = true,
+                                farCamera = latestSettings.farCamera,
+                                cameraMode = resolvedCameraMode(),
+                                weather = r.weather,
+                                sabotageRainActive = r.activeRainSabotageSec > 0.0,
+                                timeOfDay = r.timeOfDay,
+                                colorBlindMode = resolvedColorBlind(),
+                                isSplitScreen = false,
+                                isPhotoMode = false,
+                                reducedMotion = latestSettings.reducedMotion,
+                                lowDetail = latestSettings.fps30Cap,
+                                hazardsEnabled = r.features.isNotEmpty() || r.t.hasTunnels,
+                                reversed = r.reversed,
+                                mirrored = r.mirrored,
+                                classicHandling = r.classicHandling,
+                            ),
+                        )
+                    }
+                    return
+                }
                 val rp = replayPlayer
                 if (rp != null && !rp.finished) {
                     accumulatorSec += min(max(0.0, rawElapsedSec), 0.05)
@@ -1077,7 +2355,7 @@ class EmberRaceViewModel(
                         accumulatorSec -= EmberEngine.DT
                     }
                     if (rp.finished) {
-                        _ui.update { it.copy(phase = EmberScreenPhase.RESULT) }
+                        _ui.update { it.copy(phase = EmberScreenPhase.RESULT, isFinishReplay = false) }
                     } else {
                         pushRenderSnapshotLocked(isPortrait = false)
                         publishHudLocked(nowNs, force = false)
@@ -1086,8 +2364,23 @@ class EmberRaceViewModel(
                 return
             }
 
-            if (phase != EmberScreenPhase.RACING) {
-                audioEngine.updateTelemetry(false, 0.0, 0.0, 0.0, 0.0, settings.reducedMotion, hapticsGlobalEnabled, settings.musicEnabled, settings.commentatorEnabled)
+            if (phase == EmberScreenPhase.PHOTO_MODE) {
+                val stPhoto = _ui.value
+                if (stPhoto.autoOrbitInspect) {
+                    val rawOrbit = stPhoto.photoOrbitDeg + (min(rawElapsedSec, 0.05) * 24.0).toFloat()
+                    val wrapped = if (rawOrbit > 180f) rawOrbit - 360f else rawOrbit
+                    _ui.update { it.copy(photoOrbitDeg = wrapped) }
+                    pushRenderSnapshotLocked(isPortrait = false)
+                } else if (stPhoto.photoReturnPhase == EmberScreenPhase.REPLAY && activeFullReplayTimeline && fullReplayFrames.isNotEmpty()) {
+                    val idx = (replayCursorFrac * (fullReplayFrames.size - 1)).toInt().coerceIn(0, fullReplayFrames.lastIndex)
+                    submitReplayPosesLocked(fullReplayFrames[idx].first, fullReplayFrames[idx].second)
+                }
+                syncAudioAndMusicLocked(r, sfxActive = false, boostActive = false)
+                return
+            }
+
+            if (phase != EmberScreenPhase.RACING || _ui.value.isGridLoading) {
+                syncAudioAndMusicLocked(r, sfxActive = false, boostActive = false)
                 return
             }
 
@@ -1098,16 +2391,42 @@ class EmberRaceViewModel(
 
             val dtClamped = min(max(0.0, rawElapsedSec), 0.05)
             accumulatorSec += dtClamped
-            val input1 = controlState.snapshot(settings)
+            val manualInput = controlState.snapshot(settings)
+            if (activeBendShowcase && (manualInput.turn != 0.0 || manualInput.brake || manualInput.boost)) {
+                activeBendShowcase = false
+            }
+            val input1 = if (activeBendShowcase) {
+                val pCar = r.cars.firstOrNull()
+                val ps = pCar?.s ?: 0.0
+                if (ps >= 305.0 || pCar == null) {
+                    activeBendShowcase = false
+                    manualInput
+                } else {
+                    val brakeZone = ps in 122.0..144.0
+                    val targetX = when {
+                        ps < 115.0 -> 0.55
+                        ps < 210.0 -> -1.10
+                        else -> 0.15
+                    }
+                    val lookBend = EmberEngine.bend(r.t, ps + 14.0) * 72.0
+                    val laneCorrection = (targetX - pCar.x) * 0.28 - pCar.yaw * 0.92
+                    val turnTarget = EmberEngine.clamp(lookBend + laneCorrection, -0.75, 0.75)
+                    EmberInput(gas = 1.0, turn = turnTarget, brake = brakeZone, boost = ps in 240.0..295.0, assist = 0.65)
+                }
+            } else {
+                manualInput
+            }
             val input2 = if (r.mode == EmberMode.SPLIT_SCREEN) controlState.snapshotPlayer2(settings) else null
 
             if (countdownRemainingSec > 0.0) {
                 countdownRemainingSec = max(0.0, countdownRemainingSec - dtClamped)
-                audioEngine.updateTelemetry(false, 0.0, 0.0, 0.0, 0.0, settings.reducedMotion, hapticsGlobalEnabled, settings.musicEnabled, settings.commentatorEnabled)
+                introSweepSec = max(0.0, introSweepSec - dtClamped)
+                syncAudioAndMusicLocked(r, sfxActive = false, boostActive = false)
                 pushRenderSnapshotLocked(isPortrait = false)
                 publishHudLocked(nowNs, force = true)
                 return
             }
+            introSweepSec = 0.0
 
             var justFinished = false
             while (accumulatorSec >= EmberEngine.DT && !r.done) {
@@ -1118,38 +2437,205 @@ class EmberRaceViewModel(
                 }
 
                 EmberEngine.step(r, input1, input2)
-                ghostBuilder?.recordTick(input1)
+                val player = r.cars[0]
+                ghostBuilder?.recordTick(input1, player)
                 ghostPlayer?.stepToTick(r.tick)
                 for (car in r.cars) {
                     wheelAngles[car.index] += (car.v * EmberEngine.DT / 0.365).toFloat()
                 }
-                val player = r.cars[0]
+                if (r.track == EmberEngine.BREAKWATER_TRACK_ID && r.cars.isNotEmpty()) {
+                    val p0 = r.cars[0]
+                    if (p0.s in 380.0..415.0 && p0.jumpY > 0.25) tookBreakwaterRampFlag = true
+                    if (p0.s > 410.0 && !tookBreakwaterRampFlag) tookBreakwaterFlatFlag = true
+                }
+                if (r.tick % 8 == 0 && r.mode != EmberMode.SPECTATE_SABOTAGE) {
+                    while (finishReplayFrames.isNotEmpty() && r.time - finishReplayFrames.first().first > 5.2) {
+                        finishReplayFrames.removeFirst()
+                    }
+                    finishReplayFrames.addLast(r.time to buildRenderPosesLocked(r))
+                }
+                if (r.tick % 12 == 0 && fullReplayFrames.size < 2400 && r.mode != EmberMode.SPECTATE_SABOTAGE) {
+                    fullReplayFrames += (r.time to buildRenderPosesLocked(r))
+                }
+                if (r.mode == EmberMode.RALLY && activePaceCalls.isNotEmpty()) {
+                    val leadSec = (EmberPaceLead.entries.firstOrNull { it.name == settings.paceNoteLead } ?: EmberPaceLead.NORMAL).leadSec
+                    val p0 = r.cars[0]
+                    val call = EmberPaceNotes.activeCallAt(activePaceCalls, p0.s, p0.v, leadSec)
+                    if (call != null && call.id != lastSpokenPaceId) {
+                        lastSpokenPaceId = call.id
+                        if (settings.paceNotesSpoken && settings.commentatorEnabled) {
+                            audioEngine.speakCommentator(call.spokenText)
+                        }
+                        if (settings.subtitlesEnabled) {
+                            subtitleUntilSec = r.time + 2.4
+                            _ui.update { it.copy(subtitleText = call.spokenText.uppercase(), activePaceCall = call) }
+                        } else {
+                            _ui.update { it.copy(activePaceCall = call) }
+                        }
+                    } else if (call == null && _ui.value.activePaceCall != null) {
+                        _ui.update { it.copy(activePaceCall = null) }
+                    }
+                }
+                if (subtitleUntilSec > 0.0 && r.time > subtitleUntilSec) {
+                    subtitleUntilSec = -1.0
+                    _ui.update { it.copy(subtitleText = null) }
+                }
+
                 val kmh = (player.v * 3.6).toInt()
                 if (kmh > maxSpeedObservedKmh) maxSpeedObservedKmh = kmh
 
                 if (player.impact > lastImpactRemaining + 0.1) audioEngine.triggerCollisionHaptic()
                 lastImpactRemaining = player.impact
+                val absXNow = abs(player.x)
+                if (absXNow > 4.45 && prevAbsXForKerb <= 4.45 && player.v > 14.0) audioEngine.triggerKerbHaptic()
+                prevAbsXForKerb = absXNow
                 if (player.boost && !prevBoostState) audioEngine.triggerBoostHaptic()
                 prevBoostState = player.boost
                 if (player.brake && !prevBrakeSoundHaptic && player.v > 22.0) audioEngine.triggerBrakeScrubHaptic()
                 prevBrakeSoundHaptic = player.brake
+
+                if (player.exitBoostEventTick > lastExitEventSeen) {
+                    lastExitEventSeen = player.exitBoostEventTick
+                    audioEngine.triggerExitBoostAward()
+                }
+                if (player.bridgeJointTick > lastBridgeJointSeen) {
+                    lastBridgeJointSeen = player.bridgeJointTick
+                    audioEngine.triggerBridgeJoint()
+                }
+                if (player.gearShiftTick > lastGearShiftSeen) {
+                    lastGearShiftSeen = player.gearShiftTick
+                    audioEngine.triggerGearShift()
+                }
+                if (player.throttleLiftTick > lastLiftSeen) {
+                    lastLiftSeen = player.throttleLiftTick
+                    audioEngine.triggerThrottleLift()
+                }
+                if (player.landingTick > lastLandingTickSeen) {
+                    lastLandingTickSeen = player.landingTick
+                    audioEngine.triggerLandingThump(player.landingWasClean)
+                }
+
+                if (player.checkpointTimesMs.size > prevCheckpointCount) {
+                    prevCheckpointCount = player.checkpointTimesMs.size
+                    val ghostSplits = ghostPlayer?.recording?.checkpointTimesMs
+                    val pSplit = player.checkpointTimesMs.getOrNull(prevCheckpointCount - 1)
+                    val gSplit = ghostSplits?.getOrNull(prevCheckpointCount - 1)
+                    if (pSplit != null && gSplit != null) {
+                        val deltaSec = (pSplit - gSplit) / 1000.0
+                        val ahead = deltaSec <= 0.0
+                        val formatted = (if (ahead) "" else "+") + "%.2fs".format(deltaSec)
+                        splitDisplayUntilSec = r.time + 3.5
+                        _ui.update { it.copy(splitDeltaText = formatted, splitDeltaAhead = ahead) }
+                    }
+                }
+                if (splitDisplayUntilSec > 0.0 && r.time > splitDisplayUntilSec) {
+                    splitDisplayUntilSec = -1.0
+                    _ui.update { it.copy(splitDeltaText = null) }
+                }
 
                 if (r.calloutTick > lastCalloutTickSeen && r.calloutText != null) {
                     lastCalloutTickSeen = r.calloutTick
                     audioEngine.speakCommentator(r.calloutText!!)
                 }
 
+                // Continuous Long Drive Fork Switch + Scenic Viewpoint Discovery + Street Duel Payout
+                if (r.mode == EmberMode.LONG_DRIVE) {
+                    val offer = r.longDriveActiveFork
+                    if (offer != null && player.s >= offer.triggerS + 8.0) {
+                        val chosen = if (player.x < 0.0) offer.leftBranch else offer.rightBranch
+                        val carriedV = player.v
+                        val carriedX = player.x
+                        val carriedNitro = player.nitro
+                        val carriedTotalS = player.totalRoadS
+                        val nextRoad = EmberEngine.makeRoad(EmberEngine.tracks[chosen.targetTrackId], laps = 1)
+                        val oldForkIdx = r.longDriveForkIndex
+                        val oldPursuit = r.pursuitState
+                        val nextRun = EmberEngine.newRun(
+                            track = chosen.targetTrackId,
+                            mode = EmberMode.LONG_DRIVE,
+                            level = r.level,
+                            roadCache = nextRoad,
+                            carCount = r.cars.size,
+                            playerCarId = player.spec.id,
+                            hazardsEnabled = true,
+                            useVariedAi = true,
+                            skillEffectsEnabled = true,
+                            simWearEnabled = r.simWearEnabled,
+                            weather = chosen.weather,
+                            timeOfDay = r.timeOfDay,
+                            tuning = r.tuning,
+                            bodyKit = r.bodyKit,
+                            upgrades = r.upgrades,
+                            mechanicIds = r.mechanicIds,
+                            trafficDensity = r.trafficDensity,
+                            patrolAggression = r.patrolAggression,
+                            enduranceSeed = latestSettings.enduranceSeed + oldForkIdx,
+                        )
+                        nextRun.cars[0].apply {
+                            s = 28.0
+                            totalRoadS = carriedTotalS
+                            x = carriedX
+                            v = carriedV
+                            nitro = carriedNitro
+                        }
+                        nextRun.time = r.time
+                        nextRun.tick = r.tick
+                        nextRun.longDriveForkIndex = oldForkIdx + 1
+                        nextRun.longDriveTotalDistM = carriedTotalS.toInt()
+                        nextRun.pursuitState.phase = oldPursuit.phase
+                        nextRun.pursuitState.heatLevel = oldPursuit.heatLevel
+                        nextRun.calloutText = "ENTERED ${chosen.label} · ${chosen.surfaceHint.uppercase()}"
+                        nextRun.calloutTick = nextRun.tick
+                        activeRun = nextRun
+                        accumulatorSec = 0.0
+                        break
+                    }
+                }
+                if (r.mode == EmberMode.LONG_DRIVE || r.mode == EmberMode.OPEN_ROAM) {
+                    val vp = EmberM3Systems.scenicViewpoints.firstOrNull { it.trackId == r.track && abs(player.s - it.s) <= 22.0 }
+                    if (vp != null && player.x > 2.0 && player.v < 6.0 && vp.id !in latestSettings.discoveredViewpoints) {
+                        viewpointHoldSec += EmberEngine.DT
+                        if (viewpointHoldSec >= 0.6) {
+                            viewpointHoldSec = 0.0
+                            viewpointToastUntilSec = r.time + 3.5
+                            activeViewpointMsg = "VIEWPOINT FOUND · ${vp.title.uppercase()} (+${vp.bonusCredits} CR)"
+                            audioEngine.speakCommentator("Scenic viewpoint discovered at ${vp.title}!")
+                            viewModelScope.launch {
+                                storage.updateSettings { s ->
+                                    if (vp.id in s.discoveredViewpoints) s else s.copy(
+                                        discoveredViewpoints = s.discoveredViewpoints + vp.id,
+                                        credits = s.credits + vp.bonusCredits,
+                                    )
+                                }
+                            }
+                        }
+                    } else if (vp != null && vp.id !in latestSettings.discoveredViewpoints) {
+                        viewpointToastUntilSec = r.time + 0.3
+                        activeViewpointMsg = "VIEWPOINT PULLOUT AHEAD · SLOW RIGHT FOR +${vp.bonusCredits} CR"
+                    } else if (viewpointToastUntilSec > 0.0 && r.time > viewpointToastUntilSec) {
+                        viewpointToastUntilSec = -1.0
+                        activeViewpointMsg = null
+                    }
+                    if (r.roamDuel.finishedWon == true && lastRoamDuelWinRewardTick != r.tick && r.roamDuel.rewardsGrantedCount == 0) {
+                        r.roamDuel.rewardsGrantedCount = 1
+                        lastRoamDuelWinRewardTick = r.tick
+                        viewModelScope.launch {
+                            storage.updateSettings { s -> s.copy(xp = s.xp + 90, credits = s.credits + 140) }
+                        }
+                    }
+                }
+
                 accumulatorSec -= EmberEngine.DT
                 if (r.mode == EmberMode.COOP_RELAY && r.relayHandoverPending) {
                     controlState.clearAll()
-                    audioEngine.updateTelemetry(false, 0.0, 0.0, 0.0, 0.0, settings.reducedMotion, hapticsGlobalEnabled, settings.musicEnabled, settings.commentatorEnabled)
+                    syncAudioAndMusicLocked(r, sfxActive = false, boostActive = false)
                     _ui.update {
                         it.copy(
                             phase = EmberScreenPhase.HANDOFF,
                             isRelayHandover = true,
                             relayLeg = 2,
                             clockMillis = (r.time * 1000.0).toLong(),
-                            remainingMeters = max(0, (r.t.len - player.s).toInt()),
+                            remainingMeters = max(0, (r.totalDistance - player.s).toInt()),
                             leftHeld = false, rightHeld = false, brakeHeld = false, boostHeld = false, gasHeld = false,
                         )
                     }
@@ -1163,16 +2649,11 @@ class EmberRaceViewModel(
             }
 
             val player = r.cars[0]
-            audioEngine.updateTelemetry(
-                activeAndSoundOn = !justFinished && settings.sound && activityResumed && windowHasFocus,
-                speedMs = player.v,
-                slide = player.slide,
-                surge = player.surge,
+            syncAudioAndMusicLocked(
+                r = r,
+                sfxActive = !justFinished,
+                boostActive = player.boost || player.surge > 0.35,
                 throttle = input1.gas,
-                reducedMotionEnabled = settings.reducedMotion,
-                hapticsEnabled = hapticsGlobalEnabled,
-                musicEnabled = settings.musicEnabled,
-                commentatorEnabled = settings.commentatorEnabled,
             )
 
             if (justFinished) {
@@ -1187,7 +2668,7 @@ class EmberRaceViewModel(
     private fun onRunFinishedLocked(r: EmberRun, player: EmberCar) {
         controlState.clearAll()
         audioEngine.triggerFinishHaptic()
-        audioEngine.updateTelemetry(false, 0.0, 0.0, 0.0, 0.0, latestSettings.reducedMotion, hapticsGlobalEnabled, latestSettings.musicEnabled, latestSettings.commentatorEnabled)
+        syncAudioAndMusicLocked(r, sfxActive = false, boostActive = false, finishedOverride = true)
         val finishMillis = (player.finish * 1000.0).roundToLong()
         val st = _ui.value
         val onlineCb = onOnlineFinishCallback
@@ -1243,13 +2724,49 @@ class EmberRaceViewModel(
         val sponsorPayout = if (sponsorMet) (sponsorSpec?.bonusCredits ?: 0) else 0
         val totalXp = baseXp + (player.driftScore / 40).toInt() + player.nearMisses * 15 + (evBonus?.xpReward ?: 0)
         val totalCredits = (if (won) 180 else 75) + player.collectibles * 25 + player.takedowns * 50 + rivalBonusCr + sponsorPayout + (if (won) (evBonus?.coinReward ?: 0) else 0)
-        val replayRec = if (r.mode == EmberMode.SPECTATE_SABOTAGE) null else ghostBuilder?.build(finishMillis)
+        val replayRec = if (r.mode == EmberMode.SPECTATE_SABOTAGE) null else ghostBuilder?.build(finishMillis, player.checkpointTimesMs)
 
         // Car Wear calculation (scratches + mileage + trophy stickers)
         val damageWear = ((1.0 - player.health) * 35.0).toInt()
         val scratchDelta = ((player.wallScrapes * 2) + damageWear).coerceIn(0, 35)
         val prevWear = latestSettings.carWear[player.spec.id] ?: EmberCarWearRecord(carId = player.spec.id)
         val updatedScratch = (prevWear.scratchPct + scratchDelta).coerceIn(0, 100)
+
+        val newlyUnlockedAchLiveries = mutableSetOf<String>()
+        if (won && r.track == 0 && player.cleanCornerExits >= 1) newlyUnlockedAchLiveries += "ach_asahi_gold"
+        if (!r.busted && !r.eliminated && r.place <= 3 && r.track == 1) newlyUnlockedAchLiveries += "ach_cedar_canopy"
+        if (!r.busted && !r.eliminated && r.track == 2) newlyUnlockedAchLiveries += "ach_summit_alpine"
+
+        val achEval = EmberAchievements.evaluateAfterRun(
+            alreadyUnlocked = latestSettings.achievementIds,
+            existingProgress = latestSettings.achievementProgress,
+            run = r,
+            place = r.place,
+            totalCars = r.cars.size,
+            maxCleanSpeedKmh = player.maxCleanSpeedKmh,
+            wallScrapes = player.wallScrapes,
+            rivalBumps = player.rivalBumps,
+            usedServicePark = usedServiceParkForRun,
+            customTuneSaved = customTuneSavedFlag,
+            tookBreakwaterRamp = tookBreakwaterRampFlag,
+            tookBreakwaterFlatOrMirrored = tookBreakwaterFlatFlag || r.mirrored,
+        )
+        val achXp = achEval.newlyUnlocked.sumOf { it.rewardXp }
+        val achCr = achEval.newlyUnlocked.sumOf { it.rewardCredits }
+        val rallyWearEnd = if (r.mode == EmberMode.RALLY) {
+            val prevD = latestSettings.rallyDamage
+            EmberRallyDamageState(
+                enginePct = (prevD.enginePct - (player.wallScrapes * 2)).coerceIn(35, 100),
+                gearboxPct = (prevD.gearboxPct - (player.rivalBumps * 3 + 3)).coerceIn(40, 100),
+                suspensionPct = (prevD.suspensionPct - (player.wallScrapes * 3 + 4)).coerceIn(35, 100),
+                brakesPct = (prevD.brakesPct - 5).coerceIn(40, 100),
+                tyresPct = (player.tyreHealth * 100.0).toInt().coerceIn(35, 100),
+                bodyPct = (player.health * 100.0).toInt().coerceIn(35, 100),
+                serviceMinutesLeft = 45,
+            )
+        } else null
+
+        applyPlaylistForContext(EmberMusicContext.RESULTS)
 
         viewModelScope.launch {
             if (replayRec != null) storage.saveLastReplay(replayRec)
@@ -1299,23 +2816,53 @@ class EmberRaceViewModel(
                     cur.totdRecord
                 }
 
-                val varKey = "${r.track}_${if (r.reversed) "R" else "F"}${if (r.mirrored) "M" else "S"}"
-                val newVarBests = if ((r.reversed || r.mirrored) && finishMillis > 0L && r.track in 0..4 && !st.isTotdRun) {
+                val varKey = "${r.track}_${r.laps}L_${if (r.reversed) "R" else "F"}${if (r.mirrored) "M" else "S"}${if (r.classicHandling) "_C" else ""}"
+                val newVarBests = if (finishMillis > 0L && r.track in 0 until EmberEngine.tracks.size && !st.isTotdRun) {
                     val prevV = cur.variantBestTimesMs[varKey] ?: 0L
                     if (prevV == 0L || finishMillis < prevV) cur.variantBestTimesMs + (varKey to finishMillis) else cur.variantBestTimesMs
                 } else {
                     cur.variantBestTimesMs
                 }
 
+                val endState = r.enduranceState
+                val nextEndDist = if (endState != null) max(cur.bestEnduranceDistM, endState.distanceMeters) else cur.bestEnduranceDistM
+                val nextEndClean = if (endState != null) max(cur.bestEnduranceCleanSectors, endState.cleanSectors) else cur.bestEnduranceCleanSectors
+                val nextLongDist = if (r.mode == EmberMode.LONG_DRIVE) max(cur.bestLongDriveDistM, r.longDriveTotalDistM) else cur.bestLongDriveDistM
+
+                var nextNightStage = cur.nightCupStage
+                var nextNightPts = cur.nightCupPoints
+                var nextNightWins = cur.nightCupWins
+                if (activeNightCupStageIdx != null && r.mode == EmberMode.RACE) {
+                    val stagePts = when (r.place) { 1 -> 25; 2 -> 18; 3 -> 15; 4 -> 12; else -> 8 }
+                    nextNightPts = cur.nightCupPoints + stagePts
+                    if (activeNightCupStageIdx!! >= 2) {
+                        nextNightStage = 0
+                        nextNightPts = 0
+                        nextNightWins = cur.nightCupWins + 1
+                    } else {
+                        nextNightStage = (activeNightCupStageIdx!! + 1).coerceIn(0, 2)
+                    }
+                }
+
                 cur.copy(
-                    xp = cur.xp + totalXp,
-                    credits = cur.credits + totalCredits,
+                    xp = cur.xp + totalXp + achXp,
+                    credits = cur.credits + totalCredits + achCr + (if (r.pursuitState.phase == EmberPursuitPhase.EVADED) 180 else 0) + (if (activeNightCupStageIdx == 2 && !r.busted) 650 else 0),
                     completedEventIds = newEvents,
                     completedChallengeIds = newChals,
+                    unlockedAchievementLiveries = cur.unlockedAchievementLiveries + newlyUnlockedAchLiveries,
                     carWear = newWearMap,
                     rivals = newRivals,
                     totdRecord = newTotd,
                     variantBestTimesMs = newVarBests,
+                    achievementIds = cur.achievementIds + achEval.newlyUnlocked.map { it.id },
+                    achievementProgress = achEval.updatedProgress,
+                    rallyDamage = rallyWearEnd ?: cur.rallyDamage,
+                    bestEnduranceDistM = nextEndDist,
+                    bestEnduranceCleanSectors = nextEndClean,
+                    bestLongDriveDistM = nextLongDist,
+                    nightCupStage = nextNightStage,
+                    nightCupPoints = nextNightPts,
+                    nightCupWins = nextNightWins,
                 )
             }
         }
@@ -1328,65 +2875,92 @@ class EmberRaceViewModel(
             audioEngine.speakCommentator("Eliminated from the grid!")
         }
 
+        val varKeyPrev = "${r.track}_${r.laps}L_${if (r.reversed) "R" else "F"}${if (r.mirrored) "M" else "S"}${if (r.classicHandling) "_C" else ""}"
+        val prevBestVariant = st.settings.variantBestTimesMs[varKeyPrev]
+            ?: if (r.track == EmberEngine.BREAKWATER_TRACK_ID && !r.reversed && !r.mirrored && !r.classicHandling) st.settings.breakwaterBestTimeMs
+            else if (!r.reversed && !r.mirrored && r.laps == 2 && !r.classicHandling) st.settings.bestTimesMs.getOrElse(r.track) { 0L }
+            else 0L
+        val pbDelta = if (prevBestVariant > 0L) (finishMillis - prevBestVariant) else null
+
         if (r.mode == EmberMode.DUEL && st.duelPlayer == 1) {
             _ui.update {
                 it.copy(
                     phase = EmberScreenPhase.HANDOFF,
                     player1FinishMillis = finishMillis,
                     currentFinishMillis = finishMillis,
+                    cleanCornerExits = player.cleanCornerExits,
                     speedKmh = (player.v * 3.6).toInt(),
                     remainingMeters = 0,
-                    leftHeld = false, rightHeld = false, brakeHeld = false, boostHeld = false, gasHeld = false,
-                )
-            }
-        } else if (r.mode == EmberMode.TIME && !st.isTotdRun && !r.reversed && !r.mirrored && replayRec != null) {
-            val prevBest = st.settings.bestTimesMs.getOrElse(r.track) { 0L }
-            val isPb = prevBest == 0L || finishMillis < prevBest
-            viewModelScope.launch {
-                storage.recordBestTimeAndGhost(r.track, finishMillis, if (isPb) replayRec else null)
-            }
-            _ui.update {
-                it.copy(
-                    phase = EmberScreenPhase.RESULT,
-                    currentFinishMillis = finishMillis,
-                    isNewBest = isPb,
-                    place = 1,
-                    speedKmh = (player.v * 3.6).toInt(),
-                    remainingMeters = 0,
-                    topSpeedKmh = maxSpeedObservedKmh,
-                    boostTotalSec = r.boostTime.toFloat(),
-                    lastEarnedXp = totalXp,
-                    lastEarnedCredits = totalCredits,
-                    sponsorBonusCredits = sponsorPayout,
-                    rivalBeatNote = defeatedHeatedRivalName?.let { n -> "Beat Rival $n (+$rivalBonusCr CR)" },
-                    carScratchAfter = updatedScratch,
-                    hasLastReplay = true,
-                    driftScore = player.driftScore.toInt(),
-                    collectiblesPicked = player.collectibles,
                     leftHeld = false, rightHeld = false, brakeHeld = false, boostHeld = false, gasHeld = false,
                 )
             }
         } else {
-            val isTotdPb = st.isTotdRun && (st.settings.totdRecord.dateKey != st.totdSpec.dateKey || st.settings.totdRecord.bestMillis == 0L || finishMillis < st.settings.totdRecord.bestMillis)
+            val isNightCondition = r.timeOfDay == EmberTimeOfDay.NIGHT
+            val isWetCondition = !isNightCondition && (r.weather == EmberWeather.RAIN || r.weather == EmberWeather.DYNAMIC || r.activeRainSabotageSec > 0.0)
+            val isPb = if ((r.mode == EmberMode.TIME || r.track == EmberEngine.BREAKWATER_TRACK_ID) && !st.isTotdRun && !r.reversed && !r.mirrored && replayRec != null) {
+                val prevBest = if (r.track == EmberEngine.BREAKWATER_TRACK_ID && !r.classicHandling) {
+                    when {
+                        isNightCondition -> st.settings.breakwaterNightBestTimeMs
+                        isWetCondition -> st.settings.breakwaterWetBestTimeMs
+                        else -> st.settings.breakwaterDryBestTimeMs
+                    }
+                } else if (r.laps == 2 && !r.classicHandling) {
+                    st.settings.bestTimesMs.getOrElse(r.track) { 0L }
+                } else {
+                    prevBestVariant
+                }
+                val beat = prevBest == 0L || finishMillis < prevBest
+                viewModelScope.launch {
+                    storage.recordBestTimeAndGhost(
+                        track = r.track,
+                        finishMillis = finishMillis,
+                        ghost = if (beat && r.mode == EmberMode.TIME) replayRec else null,
+                        laps = r.laps,
+                        classicHandling = r.classicHandling,
+                        wetCondition = isWetCondition,
+                        nightCondition = isNightCondition,
+                    )
+                }
+                beat
+            } else {
+                st.isTotdRun && (st.settings.totdRecord.dateKey != st.totdSpec.dateKey || st.settings.totdRecord.bestMillis == 0L || finishMillis < st.settings.totdRecord.bestMillis)
+            }
+
+            // Lock result first; keep Breakwater Sprint finish 1-tap instant-retry while optional replay stays on card
+            val autoFinishReplay = r.track != EmberEngine.BREAKWATER_TRACK_ID &&
+                !st.settings.reducedMotion && finishReplayFrames.size >= 10 && r.mode != EmberMode.OPEN_ROAM && r.mode != EmberMode.SPECTATE_SABOTAGE && !r.busted && !r.eliminated
+            if (autoFinishReplay) {
+                activeFinishReplayMode = true
+                finishReplayCursor = 0
+                finishReplayStartNs = SystemClock.elapsedRealtimeNanos()
+            } else {
+                activeFinishReplayMode = false
+            }
+
             _ui.update {
                 it.copy(
-                    phase = EmberScreenPhase.RESULT,
+                    phase = if (autoFinishReplay) EmberScreenPhase.REPLAY else EmberScreenPhase.RESULT,
+                    isFinishReplay = autoFinishReplay,
                     player2FinishMillis = if (r.mode == EmberMode.DUEL) finishMillis else it.player2FinishMillis,
                     currentFinishMillis = finishMillis,
-                    isNewBest = isTotdPb,
-                    place = r.place,
+                    isNewBest = isPb,
+                    sectorSplitsMs = player.sectorSplitsMs.toList(),
+                    pbDeltaMillis = pbDelta,
+                    cleanCornerExits = player.cleanCornerExits,
+                    place = if (r.mode == EmberMode.TIME) 1 else r.place,
                     speedKmh = (player.v * 3.6).toInt(),
                     remainingMeters = 0,
                     topSpeedKmh = maxSpeedObservedKmh,
                     boostTotalSec = r.boostTime.toFloat(),
                     isEliminated = r.eliminated,
                     isBusted = r.busted,
-                    lastEarnedXp = totalXp,
-                    lastEarnedCredits = totalCredits,
+                    lastEarnedXp = totalXp + achXp,
+                    lastEarnedCredits = totalCredits + achCr,
+                    newAchievements = achEval.newlyUnlocked,
                     sponsorBonusCredits = sponsorPayout,
                     rivalBeatNote = defeatedHeatedRivalName?.let { n -> "Beat Rival $n (+$rivalBonusCr CR)" },
                     carScratchAfter = updatedScratch,
-                    hasLastReplay = replayRec != null,
+                    hasLastReplay = replayRec != null || finishReplayFrames.isNotEmpty(),
                     driftScore = player.driftScore.toInt(),
                     collectiblesPicked = player.collectibles,
                     takedowns = player.takedowns,
@@ -1398,10 +2972,8 @@ class EmberRaceViewModel(
         pushRenderSnapshotLocked(isPortrait = false)
     }
 
-    private fun pushRenderSnapshotLocked(isPortrait: Boolean) {
-        val r = activeRun
-        val st = _ui.value
-        val poses = r.cars.map { c ->
+    private fun buildRenderPosesLocked(r: EmberRun): List<EmberRenderCarPose> =
+        r.cars.map { c ->
             val isP1 = c.index == 0
             val pScratch = if (isP1) (latestSettings.carWear[c.spec.id]?.scratchPct ?: 0) else 0
             EmberRenderCarPose(
@@ -1410,6 +2982,8 @@ class EmberRaceViewModel(
                 s = c.s,
                 x = c.x,
                 jumpY = c.jumpY,
+                jumpVz = c.jumpVz,
+                landingComp = c.landingCompSec,
                 v = c.v,
                 yaw = c.yaw,
                 roll = c.roll,
@@ -1418,6 +2992,9 @@ class EmberRaceViewModel(
                 boost = c.boost,
                 surge = c.surge,
                 slide = c.slide,
+                effect = c.effect,
+                exitBoostFlare = c.exitBoostFlareSec,
+                inTunnel = c.inTunnel,
                 wheelAngleRad = wheelAngles[c.index],
                 isGhost = false,
                 isPolice = c.isPolice,
@@ -1426,10 +3003,19 @@ class EmberRaceViewModel(
                 decalId = if (isP1) latestSettings.decalId else "none",
                 bodyKitId = if (isP1) latestSettings.bodyKitId else "stock",
                 wheelId = if (isP1) latestSettings.wheelId else "stock",
+                wheelWetL = c.wheelWetL,
+                wheelWetR = c.wheelWetR,
+                wheelWaterDepth = c.wheelWaterDepth,
+                surfaceMat = c.surfaceMat,
                 scratchPct = pScratch,
                 rivalHeat = c.rivalHeat,
             )
         }
+
+    private fun pushRenderSnapshotLocked(isPortrait: Boolean) {
+        val r = activeRun
+        val st = _ui.value
+        val poses = buildRenderPosesLocked(r)
         val ghostCar = ghostPlayer?.car?.let { gc ->
             EmberRenderCarPose(
                 index = 1,
@@ -1450,6 +3036,25 @@ class EmberRaceViewModel(
             )
         }
         val ph = st.phase
+        val trafficPoses = r.trafficCars.map { tc ->
+            val spec = if (tc.isSuv) EmberEngine.carSpecById("scorpio_n") else EmberEngine.carSpecById("skyline_r34")
+            EmberRenderCarPose(
+                index = 40 + tc.id,
+                specId = spec.id,
+                s = tc.s,
+                x = tc.x,
+                v = tc.v,
+                yaw = if (tc.oncoming) Math.PI else 0.0,
+                roll = 0.0,
+                steer = 0.0,
+                brake = false,
+                boost = false,
+                surge = 0.0,
+                slide = 0.0,
+                wheelAngleRad = (r.time * tc.v / 0.365).toFloat(),
+                paintIndex = (tc.colorIndex + 3) % EmberWorldCatalog.paintSwatches.size,
+            )
+        }
         glRenderer.submitFrame(
             EmberRenderFrame(
                 trackId = r.track,
@@ -1458,14 +3063,25 @@ class EmberRaceViewModel(
                 features = r.features,
                 dynamicFeatures = r.dynamicFeatures.toList(),
                 trackLen = r.t.len,
+                laps = r.laps,
+                totalDistance = r.totalDistance,
+                lapSpanX = r.lapSpanX,
+                lapSpanZ = r.lapSpanZ,
                 timeSec = r.time,
                 cars = poses,
                 focusCarIndex = if (r.mode == EmberMode.SPECTATE_SABOTAGE) spectateCarIdx.coerceIn(0, poses.lastIndex.coerceAtLeast(0)) else 0,
                 ghostCar = ghostCar,
                 isMenuPreview = ph == EmberScreenPhase.MENU || ph == EmberScreenPhase.GARAGE || ph == EmberScreenPhase.CAREER_HUB || ph == EmberScreenPhase.TRACK_EDITOR || ph == EmberScreenPhase.TOTD_HUB,
                 isPortrait = isPortrait,
+                isFinishReplay = activeFinishReplayMode && ph == EmberScreenPhase.REPLAY,
                 farCamera = latestSettings.farCamera,
                 cameraMode = resolvedCameraMode(),
+                lookBack = controlState.uiLookBackHeld,
+                lookYawOffsetDeg = st.lookYawOffsetDeg,
+                mirrorEnabled = latestSettings.mirrorEnabled,
+                cameraFovBiasDeg = latestSettings.cameraFovBiasDeg,
+                cameraHeightBiasM = latestSettings.cameraHeightBiasM,
+                cameraDistBiasM = latestSettings.cameraDistBiasM,
                 weather = r.weather,
                 sabotageRainActive = r.activeRainSabotageSec > 0.0,
                 timeOfDay = r.timeOfDay,
@@ -1474,11 +3090,24 @@ class EmberRaceViewModel(
                 isPhotoMode = ph == EmberScreenPhase.PHOTO_MODE,
                 photoOrbitDeg = st.photoOrbitDeg,
                 photoZoom = st.photoZoom,
+                photoHeightOffsetM = st.photoHeightOffsetM,
+                photoTiltDeg = st.photoTiltDeg,
+                photoFovDeg = st.photoFovDeg,
+                photoExposureEv = st.photoExposureEv,
+                isStudioInspect = st.isStudioInspect,
+                effectsDisabled = st.effectsDisabled,
                 reducedMotion = latestSettings.reducedMotion,
-                lowDetail = latestSettings.fps30Cap,
+                reducedFlashes = latestSettings.reducedFlashes,
+                lowDetail = latestSettings.fps30Cap || resolvedQualityTier() == EmberQualityTier.LOW,
+                qualityTier = resolvedQualityTier(),
+                introSweepFrac = (introSweepSec / 1.4).toFloat().coerceIn(0f, 1f),
                 hazardsEnabled = r.features.isNotEmpty() || r.t.hasTunnels,
                 reversed = r.reversed,
                 mirrored = r.mirrored,
+                classicHandling = r.classicHandling,
+                trafficCars = trafficPoses,
+                roadblock = r.pursuitState.roadblock,
+                forkOffer = r.longDriveActiveFork,
             ),
         )
     }
@@ -1500,10 +3129,12 @@ class EmberRaceViewModel(
         val player = r.cars[0]
         val p2 = r.cars.getOrNull(1)
         val warning = computeTurnWarning(r, player)
+        val totalDist = max(1, r.totalDistance)
         val markers = r.cars.reversed().map { c ->
-            EmberCarProgressUi(index = c.index, fraction = EmberEngine.sat(c.s / r.t.len).toFloat(), isPlayer = c.index == 0)
+            EmberCarProgressUi(index = c.index, fraction = EmberEngine.sat(c.s / totalDist).toFloat(), isPlayer = c.index == 0)
         }
-        val ghostFrac = ghostPlayer?.car?.let { EmberEngine.sat(it.s / r.t.len).toFloat() }
+        val ghostFrac = ghostPlayer?.car?.let { EmberEngine.sat(it.s / totalDist).toFloat() }
+        val curLap = if (r.laps <= 1 || r.t.len <= 0) 1 else (kotlin.math.floor(player.s / r.t.len).toInt() + 1).coerceIn(1, r.laps)
         val featureAlert = when (player.activeFeature) {
             EmberFeatureKind.BOOST_PAD -> "NITRO PAD BOOST!"
             EmberFeatureKind.WET_SLICK -> "WET SLICK SECTOR"
@@ -1537,7 +3168,12 @@ class EmberRaceViewModel(
                 p2Nitro = p2?.nitro?.toFloat() ?: 1f,
                 isBoosting = player.boost,
                 clockMillis = (r.time * 1000.0).toLong(),
-                remainingMeters = max(0, (r.t.len - player.s).toInt()),
+                remainingMeters = max(0, (r.totalDistance - player.s).toInt()),
+                currentLap = curLap,
+                laps = r.laps,
+                totalDistanceMeters = r.totalDistance,
+                cleanCornerExits = player.cleanCornerExits,
+                exitBoostFlare = (player.exitBoostFlareSec / 0.65).toFloat().coerceIn(0f, 1f),
                 progressMarkers = markers,
                 ghostProgress = ghostFrac,
                 countdownSec = countdownRemainingSec.toFloat(),
@@ -1570,28 +3206,153 @@ class EmberRaceViewModel(
                 spectateFocusCarIndex = spectateCarIdx,
                 sabotageCooldownSec = ((5_000_000_000L - (nowNs - sabotageLastTriggerNs)) / 1_000_000_000L).toInt().coerceIn(0, 5),
                 activeSabotageRain = r.activeRainSabotageSec > 0.0,
+                musicState = lastMusicUiState,
+                currentMusicTitle = resolvedCurrentMusicTitle(latestSettings),
+                manualShiftActive = r.manualShift,
+                gear = player.gear,
+                rpmNorm = player.rpmNorm,
+                pursuitPhase = r.pursuitState.phase,
+                pursuitHeat = r.pursuitState.heatLevel,
+                pursuitCooldownSec = max(0.0, 8.0 - r.pursuitState.cooldownSec).toFloat(),
+                roadblockAhead = r.pursuitState.roadblock != null,
+                enduranceClockSec = r.enduranceState?.clockSec?.toFloat() ?: 0f,
+                enduranceDistM = r.enduranceState?.distanceMeters ?: 0,
+                enduranceCleanSectors = r.enduranceState?.cleanSectors ?: 0,
+                enduranceGatesCleared = r.enduranceState?.gatesCleared ?: 0,
+                longDriveDistM = r.longDriveTotalDistM,
+                longDriveFork = r.longDriveActiveFork,
+                activeViewpointNote = activeViewpointMsg,
+                roamDuelActive = r.roamDuel.active,
+                roamDuelRivalName = r.roamDuel.rivalName.ifEmpty { null },
+                roamDuelLeadM = r.roamDuel.leadMeters.toFloat(),
+                roamDuelHoldSec = r.roamDuel.holdSec.toFloat(),
+                roamDuelSuspended = r.roamDuel.suspended,
+                nearbyRoamDuelRival = if ((r.mode == EmberMode.OPEN_ROAM || r.mode == EmberMode.LONG_DRIVE) && !r.roamDuel.active) {
+                    r.cars.drop(1).firstOrNull { !it.isPolice && !it.eliminated && it.index !in r.roamDuel.challengedCarIndices && abs(it.s - player.s) <= 105.0 }
+                        ?.let { it.rivalName ?: it.spec.name }
+                } else null,
+                activeNightCupStage = activeNightCupStageIdx,
             )
         }
     }
 
+    private fun currentAudioMix(s: EmberSettings): EmberAudioMix =
+        EmberAudioMix(
+            musicVolume = s.musicVolume,
+            engineVolume = s.engineVolume,
+            tyreVolume = s.tyreVolume,
+            collisionVolume = s.collisionVolume,
+            environmentVolume = s.environmentVolume,
+        ).clamped()
+
+    private fun resolvedCurrentMusicTitle(s: EmberSettings): String {
+        return if (s.useCustomMusic && s.localMusicTracks.isNotEmpty()) {
+            playlistQueue.currentTrack?.title
+                ?: s.localMusicTracks.getOrNull(s.currentMusicTrackIndex.coerceIn(0, s.localMusicTracks.lastIndex))?.title
+                ?: "Local Track"
+        } else {
+            "Adaptive Synth · ${lastMusicUiState.label}"
+        }
+    }
+
+    private fun syncAudioAndMusicLocked(
+        r: EmberRun,
+        sfxActive: Boolean,
+        boostActive: Boolean,
+        throttle: Double = 0.0,
+        finishedOverride: Boolean = false,
+    ) {
+        val s = latestSettings
+        val phase = _ui.value.phase
+        val activeFocus = activityResumed && windowHasFocus
+        val isPausedOrBlocked = phase == EmberScreenPhase.PAUSED || phase == EmberScreenPhase.HANDOFF || !activeFocus
+        val isRacingOrGrid = (phase == EmberScreenPhase.RACING || phase == EmberScreenPhase.REPLAY) && !_ui.value.isGridLoading
+        val isResultVictory = phase == EmberScreenPhase.RESULT || finishedOverride
+        val allowMusic = s.sound && s.musicEnabled && !isPausedOrBlocked &&
+            (!s.musicBetweenRacesOnly || !isRacingOrGrid) &&
+            (isRacingOrGrid || isResultVictory || s.musicBetweenRacesOnly || (s.useCustomMusic && localMusicAuditioning))
+
+        val player = r.cars.firstOrNull()
+        val progressFrac = if (player != null && r.totalDistance > 0) (player.s / r.totalDistance).coerceIn(0.0, 1.0) else 0.0
+        val mus = EmberMusicDirector.resolve(
+            isRacingPhase = isRacingOrGrid,
+            isCountingDown = countdownRemainingSec > 0.0,
+            isFinished = isResultVictory,
+            place = r.place,
+            speedMs = player?.v ?: 0.0,
+            referenceTopMs = if (r.track == EmberEngine.BREAKWATER_TRACK_ID) 59.0 else 68.0,
+            boostActive = boostActive,
+            driftIntensity = player?.slide ?: 0.0,
+            progressFrac = progressFrac,
+        )
+        lastMusicUiState = mus.state
+
+        val wantCustomPlay = allowMusic && s.useCustomMusic && !playlistQueue.isEmpty && !playlistQueue.stoppedAtEnd
+        if (wantCustomPlay && !localMusicPlayer.isLocalDeckAudible) {
+            playlistQueue.currentTrack?.let { localMusicPlayer.playTrack(it.uri, crossfadeMs = 900L) }
+        } else if (!wantCustomPlay && localMusicPlayer.isLocalDeckAudible) {
+            localMusicPlayer.pauseSmoothly()
+        }
+
+        val mix = currentAudioMix(s)
+        localMusicPlayer.updateMixAndEvent(
+            audible = wantCustomPlay,
+            musicVolume = mix.musicVolume,
+            musicState = mus.state,
+            musicIntensity = mus.intensityGain,
+        )
+
+        val rainLevel = if (r.activeRainSabotageSec > 0.0 || r.weather == EmberWeather.RAIN) 1f else if (r.weather == EmberWeather.DYNAMIC && player != null && ((player.s / 550.0).toInt() and 1) == 1) 0.7f else 0f
+        audioEngine.updateTelemetry(
+            activeAndSoundOn = sfxActive && s.sound && activeFocus && !isPausedOrBlocked,
+            speedMs = player?.v ?: 0.0,
+            slide = player?.slide ?: 0.0,
+            surge = player?.surge ?: 0.0,
+            throttle = throttle,
+            reducedMotionEnabled = s.reducedMotion,
+            hapticsEnabled = hapticsGlobalEnabled && s.vibrationStrength > 0.05f,
+            musicEnabled = s.musicEnabled,
+            commentatorEnabled = s.commentatorEnabled,
+            rpmNorm = player?.rpmNorm ?: 0.35f,
+            gear = player?.gear ?: 1,
+            inTunnel = player?.inTunnel ?: false,
+            onBridge = player?.onBridge ?: false,
+            rainLevel = rainLevel,
+            wheelWaterDepth = (player?.wheelWaterDepth ?: 0.0).toFloat(),
+            musicState = mus.state,
+            musicTempoBpm = mus.tempoBpm,
+            musicIntensity = mus.intensityGain,
+            musicHarmonicDrive = mus.harmonicDrive,
+            mix = mix,
+            externalLocalMusicActive = localMusicPlayer.isLocalDeckAudible,
+            musicAudibleOverride = allowMusic,
+        )
+    }
+
     private fun computeTurnWarning(r: EmberRun, p: EmberCar): EmberTurnWarningUi? {
         if (p.v <= 9.0) return null
-        var d = 10
-        while (d <= 128 && abs(EmberEngine.bend(r.t, p.s + d)) < 0.0065) {
+        val curThresh = if (r.track == EmberEngine.BREAKWATER_TRACK_ID) 0.0024 else 0.0042
+        val lookThresh = if (r.track == EmberEngine.BREAKWATER_TRACK_ID) 0.0030 else 0.0048
+        val curBend = abs(EmberEngine.bend(r.t, p.s))
+        var d = if (curBend >= curThresh) 0 else 10
+        while (d <= 128 && abs(EmberEngine.bend(r.t, p.s + d)) < lookThresh) {
             d += 3
         }
-        if (d > 128 || p.s + d >= r.t.len) return null
+        if (d > 128 || p.s + d >= r.totalDistance) return null
         val k = EmberEngine.bend(r.t, p.s + d)
+        val canStartDrift = p.v >= (r.config.driftMinSpeedKmh / 3.6 - 0.5) && !p.driftActive && (d <= 55 || curBend >= curThresh)
         return EmberTurnWarningUi(
             turnRight = sign(k) > 0,
             isNow = d < 22,
             distanceMeters = ((d + 2) / 5) * 5,
-            urgent = abs(k) > 0.012,
+            urgent = abs(k) > 0.0075,
+            driftPrompt = canStartDrift,
         )
     }
 
     override fun onCleared() {
         audioEngine.stop()
+        localMusicPlayer.release()
         super.onCleared()
     }
 
