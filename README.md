@@ -6,16 +6,21 @@
 
 **DuelArena** is a native Android game collection built with **Kotlin, Jetpack Compose, Material 3, OpenGL ES 3.0, Room, DataStore, OkHttp**, and an optional **Cloudflare Workers Free + SQLite Durable Object** online backend, engineered for a **strict ₹0/month operating budget**.
 
-It pairs **six offline-ready & online two-player strategy board games** with **Ember Pass**, a 3D mountain arcade racing game, across **portrait & responsive landscape layouts** (with an in-app `Auto / Landscape / Portrait` toggle).
+It brings together **six offline-ready & online two-player strategy board games**, **Iron Circuit** (a 60 Hz industrial robot boxing game), and **Ember Pass** (a 3D mountain & coastal OpenGL ES 3.0 arcade racing game), across **portrait & responsive landscape layouts** (with an in-app `Auto / Landscape / Portrait` toggle).
 
 ---
 
-## Seven Playable Games
+## Eight Playable Games
 
-### Racing (Offline Native OpenGL ES 3.0 + Low-Bandwidth Online Sprint)
+### Arcade Racing (Offline Native OpenGL ES 3.0 PBR + Low-Bandwidth Online Sprint)
 | ID | Game | Courses & Modes | Highlights |
 | --- | --- | --- | --- |
-| `ember` | **Ember Pass** | **5 Tracks** (**Lake Asahi**, **Cedar Crest**, **Summit Run**, **Monsoon Ghats**, **Khardung Ridge**) × **Reverse & Mirrored** toggles + **Track of the Day** (shared UTC seed, 3 attempts/day) + **Track Editor** & **Free Roam** — **14 Modes**: **Quick Race** (2–6 cars), **Career** (6 events), **Time Trial**, **Co-op Relay** (pit-lane handovers), **2P Turns**, **Split-Screen**, **Elimination**, **Drift**, **Drag 1km**, **Off-Road**, **Police Chase**, **Battle**, **Spectate & Sabotage**, & **Online Sprint** | **14 Garage Cars** with persistent odometer/scratches/trophy stickers & restoration, **Team Management** (mechanics, sponsors, stage 1–3 upgrades), **AI Rivalry memory**, **Livery Marketplace** (share paint designs & earn virtual Credits), deterministic `1/120s` physics, drifting, slipstream drafting, jump ramps, hazards, shortcuts, collectibles, sim wear & pit stops, 4s Rewind, weather/day-night lighting, Photo Mode, Replays, TTS commentator, synthwave BGM, colour-blind & landscape HUD presets |
+| `ember` | **Ember Pass** | **7 Courses** (**Lake Asahi**, **Cedar Crest**, **Summit Run**, **Monsoon Ghats**, **Khardung Ridge**, **Breakwater Sprint** 1.12 km, **Foundry Quay** 3.40 km harbour circuit) × **Reverse & Mirrored** toggles + **Track of the Day** (shared UTC seed, 3 attempts/day) + Road-Snapped **Track Editor** (with validation & headless CPU Dry Run) + **Night Cup** (3-stage series) — **17 Modes**: **Quick Race** (2–6 cars), **Career** (6 stages), **Time Trial** (w/ Personal Best Ghost & split delta), **Rally Stage** (loose surfaces, spoken/HUD Pace Notes & Service Park), **Long Drive** (connected route forks & Scenic Viewpoints), **Endurance** (60s clock / 90s cap, seeded escalating traffic & sector gates), **Free Roam** (with one-tap Impromptu Street Duels), **Police Chase** (Patrol/Detection/Intercept/Roadblock/Cooldown pursuit state machine), **Co-op Relay**, **2P Turns**, **Split-Screen**, **Elimination**, **Drift**, **Drag 1km**, **Off-Road**, **Battle**, & **Spectate** | **14 Garage Cars** (custom bevelled PBR meshes w/ wheel wells, twin-bracket wing, 3 inset taillights, 4 hollow exhausts, scratches & wear restoration), deterministic `1/120 s` fixed-step physics, brake-to-drift + **Exit Boost**, **Live Rear-View Mirror**, Cockpit/Chase/Hood/Bumper cams, **Replay Theatre** (5 cameras), **Free-Fly Photo Mode** (clean `PixelCopy` PNG gallery export), **Dynamic Music** (adaptive 6-state synth or user local songs with crossfade, playlists & 5-stem mixer), Virtual Analogue Stick + Touch Layout Editor, per-preset **Traffic / Patrol / Rival Skill** rules, cold-air exhaust vapour, & offline **Achievement Log** |
+
+### Arcade Fighting (60 Hz Deterministic Simulation + Foundry Artwork)
+| ID | Game | Fighters & Modes | Highlights |
+| --- | --- | --- | --- |
+| `iron` | **Iron Circuit** | **3 Robots** (**Rivet 07** vermilion boxer w/ Pile Driver, **Anvil 12** heavy tank w/ guard-breaking Fault Line, **Kestrel 03** fast striker w/ 3-hit Flywheel) — **VS Computer** (`Rookie` / `Fighter` / `Elite`), **2 Players** (independent multi-touch on 1 phone), & **Practice** | Fixed `60 ticks/sec` deterministic combat engine isolated in `:grid-duel-core` ([IronEngine.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/IronEngine.kt)), timed Guard & 23-tick stun Parry, 11-tick input buffer, 100% `SPECIAL READY` super meter, keyboard (`WASD`/`FGH` & Arrows/`JKL`) + multi-touch controls, procedural foundry foley & haptic impact feedback |
 
 ### Six Board Games (Print Identity: Paper `#F8EAD6`, Ink `#1D1A16`, Vermilion `#C53119`)
 | ID | Game | Core Mechanics | Offline Modes | Online Turn Clock / Elo |
@@ -43,14 +48,18 @@ It pairs **six offline-ready & online two-player strategy board games** with **E
 ## Architecture & Repository Layout
 
 - **[android/](android/)** — Runnable Android Studio Gradle 8.11.1 project (Kotlin DSL):
-  - **`grid-duel-core/`** — Pure Kotlin rules engine ([ArenaEngine.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/ArenaEngine.kt), [GridDuelEngine.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/GridDuelEngine.kt), [GridDuelAi.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/GridDuelAi.kt)), Ember physics + RLE ghost engine ([EmberEngine.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberEngine.kt)), Elo, wire DTOs ([Protocol.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/Protocol.kt)).
-  - **`app/`** — Native Compose UI ([HomeScreen.kt](android/app/src/main/kotlin/com/duelarena/app/ui/screens/HomeScreen.kt), [ArenaBoards.kt](android/app/src/main/kotlin/com/duelarena/app/ui/components/ArenaBoards.kt), [DuelIntroOverlay.kt](android/app/src/main/kotlin/com/duelarena/app/ui/components/DuelIntroOverlay.kt)), OpenGL ES 3.0 racing renderer ([ember/](android/app/src/main/kotlin/com/duelarena/app/ember)), Room DB v2 per-game saves (`duelarena.db`), DataStore preferences, AES-256-GCM Keystore token vault, LAN Wi-Fi/Hotspot session manager, and OkHttp HTTPS/WSS client.
-- **[backend/](backend/)** — TypeScript Cloudflare Worker + single SQLite-backed Durable Object (`new_sqlite_classes = ["DuelArenaCoordinator"]` in [wrangler.toml](backend/wrangler.toml)) using the WebSocket Hibernation API, CSPRNG dice, per-game queues/rooms/ratings with expanding Ranked Elo tolerance, live per-game waiting counts (`GET /api/lobby` + WS `lobby_status`), seasonal metadata & crossplay readiness (`Season 1 · Monsoon Sprint`), Clubs (`GET /api/clubs`, `POST /api/clubs/:id/join`), **Track of the Day** (`GET /api/totd`, `POST /api/totd/submit` with 3-attempt daily cap), **Livery Marketplace** (`GET /api/liveries`, `POST /api/liveries`, `POST /api/liveries/:id/use` with idempotent virtual creator rewards), low-bandwidth **Ember Pass Online Sprint / Co-op Relay** (`0..4`), **Friend Spectator Sabotage** (`room_spectate` + `sabotage_vote` triggering live rain/wind/oil/barriers), 30s reconnect grace, 90s outage voiding, and `MAX_CONCURRENT_MATCHES = 50`.
+  - **`grid-duel-core/`** — Pure Kotlin simulation & rules engine:
+    - Board games: [ArenaEngine.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/ArenaEngine.kt), [GridDuelEngine.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/GridDuelEngine.kt), [GridDuelAi.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/GridDuelAi.kt), [Protocol.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/Protocol.kt)
+    - Iron Circuit: [IronEngine.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/IronEngine.kt)
+    - Ember Pass: [EmberEngine.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberEngine.kt), [EmberM3Systems.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberM3Systems.kt), [EmberPaceNotes.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberPaceNotes.kt), [EmberMusicModels.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberMusicModels.kt), [EmberCameraFraming.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberCameraFraming.kt), [EmberAchievements.kt](android/grid-duel-core/src/main/kotlin/com/duelarena/core/EmberAchievements.kt)
+  - **`app/`** — Native Compose UI ([HomeScreen.kt](android/app/src/main/kotlin/com/duelarena/app/ui/screens/HomeScreen.kt), [ArenaBoards.kt](android/app/src/main/kotlin/com/duelarena/app/ui/components/ArenaBoards.kt), [DuelIntroOverlay.kt](android/app/src/main/kotlin/com/duelarena/app/ui/components/DuelIntroOverlay.kt)), **Ember Pass** OpenGL ES 3.0 PBR renderer & audio/UI ([ember/](android/app/src/main/kotlin/com/duelarena/app/ember)), **Iron Circuit** arena & rig renderer ([iron/](android/app/src/main/kotlin/com/duelarena/app/iron)), Room DB v2 (`duelarena.db`), DataStore preferences, AES-256-GCM Keystore vault, LAN Wi-Fi/Hotspot session manager, and OkHttp HTTPS/WSS client.
+- **[backend/](backend/)** — TypeScript Cloudflare Worker + single SQLite-backed Durable Object (`new_sqlite_classes = ["DuelArenaCoordinator"]` in [wrangler.toml](backend/wrangler.toml)) using the WebSocket Hibernation API, CSPRNG dice, per-game queues/rooms/ratings with expanding Ranked Elo tolerance, live lobby status (`GET /api/lobby`), Clubs, Track of the Day (`GET /api/totd`, `POST /api/totd/submit`), Livery Marketplace (`GET /api/liveries`, `POST /api/liveries`), Ember Pass Online Sprint / Co-op Relay & Friend Spectator Sabotage, 30s reconnect grace, 90s outage voiding, and `MAX_CONCURRENT_MATCHES = 50`.
 - **[shared-tests/](shared-tests/)** — Deterministic JSON test vectors shared across Kotlin and TypeScript/Node:
   - [`replays.json`](shared-tests/replays.json) (6 full deterministic board matches / 567 moves)
-  - [`ember-fixtures.json`](shared-tests/ember-fixtures.json) (15 racing runs across all 3 tracks & modes)
+  - [`ember-fixtures.json`](shared-tests/ember-fixtures.json) (racing fixture runs across tracks & modes)
   - [`grid-duel-cases.json`](shared-tests/grid-duel-cases.json)
-- **[play-store/](play-store/)** — Release checklist, store listing draft, Data safety worksheet, data inventory, load-estimate report, OFL font licenses, 512×512 icon, 1024×500 feature graphic, and free static HTML pages under [`public-web/`](play-store/public-web).
+  - [`iron-replays.json`](shared-tests/iron-replays.json) (Iron Circuit deterministic robot combat replay vectors)
+- **[play-store/](play-store/)** — Release checklist, store listing draft, Data safety worksheet, data inventory, load-estimate report, OFL font licenses, 512×512 icon, 1024×500 feature graphic, and static HTML pages under [`public-web/`](play-store/public-web).
 - **[README_ANDROID.md](README_ANDROID.md)** — Detailed setup, keystore/signing notes, LAN play instructions, Cloudflare quota usage, and outage vs disconnect handling.
 - *(Preserved earlier full-stack reference scaffold in [database/](database/), [docs/](docs/), [infrastructure/](infrastructure/), [docker-compose.yml](docker-compose.yml), and [package.json](package.json).)*
 
@@ -66,6 +75,7 @@ cd android
 
 .\gradlew.bat :grid-duel-core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:bundleRelease --no-daemon
 ```
+- **Verified Unit Test Suite:** `64` tests (`grid-duel-core` + `app` debug unit tests), `0` lint errors.
 - **Debug APK:** `android/app/build/outputs/apk/debug/app-debug.apk` (`applicationIdSuffix = ".debug"`)
 - **Unsigned Release AAB:** `android/app/build/outputs/bundle/release/app-release.aab` *(requires external upload keystore and upgrading SDK targets to API 36 before Play Console upload)*
 
@@ -88,6 +98,6 @@ To test multiplayer locally across two phones with no cloud account, run `npx wr
 
 ## Strict ₹0 Budget & Free Tier Guardrails
 
-- **No ads, no in-app purchases, no UPI/payment SDKs, no real-money stakes, no analytics SDKs.** Arena Coins are earned solely from online results for cosmetic board unlocks.
-- **Offline independence:** All seven games launch and play on first run in airplane mode with zero backend configuration.
+- **No ads, no in-app purchases, no UPI/payment SDKs, no real-money stakes, no analytics SDKs.** Virtual Arena Coins / Ember Credits are non-redeemable in-game rewards only.
+- **Offline independence:** All eight games launch and play on first run in airplane mode with zero backend credentials.
 - **Free online ceiling:** Runs within Cloudflare Workers Free (`100,000 req/day`, 5M SQL rows read/day, 100k SQL rows written/day, 5 GB storage) with admission caps (`MAX_CONCURRENT_MATCHES = 50`) and emergency kill switch (`ONLINE_ENABLED = "false"`). See [LOAD_TEST_REPORT.md](play-store/LOAD_TEST_REPORT.md) and [RELEASE_CHECKLIST.md](play-store/RELEASE_CHECKLIST.md).
