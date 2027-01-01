@@ -158,6 +158,11 @@ class MainActivity : ComponentActivity() {
                                             onSubmitTotdOnline = onlineVm::submitTotdOnline,
                                             onPublishOnlineLivery = onlineVm::publishLiveryOnline,
                                             onUseOnlineLivery = onlineVm::useLiveryOnline,
+                                            onOpenPlayOnline = {
+                                                onlineVm.selectOnlineGame("ember")
+                                                onlineVm.initializeIfConfigured()
+                                                navController.navigate("online") { launchSingleTop = true }
+                                            },
                                             onExitToArena = { navController.popBackStack() },
                                         )
                                     }

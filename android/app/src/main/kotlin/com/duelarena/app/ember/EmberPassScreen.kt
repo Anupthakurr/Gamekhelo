@@ -142,6 +142,7 @@ fun EmberPassHost(
     onSubmitTotdOnline: (Long, String) -> Unit = { _, _ -> },
     onPublishOnlineLivery: (LiveryDto) -> Unit = {},
     onUseOnlineLivery: (String) -> Unit = {},
+    onOpenPlayOnline: () -> Unit = {},
     onExitToArena: () -> Unit,
 ) {
     val ui by vm.ui.collectAsState()
@@ -323,6 +324,7 @@ fun EmberPassHost(
                 onSelectLaps = vm::selectLaps,
                 onOpenGarage = vm::openGarage,
                 onOpenTotd = vm::openTotdHub,
+                onOpenPlayOnline = onOpenPlayOnline,
                 onOpenLanHub = vm::openLanHub,
                 onOpenCareerHub = vm::openCareerHub,
                 onOpenTrackEditor = vm::openTrackEditor,
@@ -688,6 +690,7 @@ private fun EmberMenuOverlay(
     onSelectLaps: (Int) -> Unit,
     onOpenGarage: () -> Unit,
     onOpenTotd: () -> Unit,
+    onOpenPlayOnline: () -> Unit = {},
     onOpenLanHub: () -> Unit,
     onOpenCareerHub: () -> Unit,
     onOpenTrackEditor: () -> Unit,
@@ -922,10 +925,24 @@ private fun EmberMenuOverlay(
                 val totdRec = ui.settings.totdRecord
                 val totdLeft = (ui.totdSpec.maxAttempts - if (totdRec.dateKey == ui.totdSpec.dateKey) totdRec.attemptsUsed else 0).coerceAtLeast(0)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    EmberSlantedTab("DAILY", selected = totdLeft > 0, onClick = onOpenTotd, modifier = Modifier.weight(0.95f).height(34.dp))
+                    EmberSlantedTab("DAILY", selected = totdLeft > 0, onClick = onOpenTotd, modifier = Modifier.weight(1f).height(34.dp))
                     EmberSlantedTab("CAREER", selected = false, onClick = onOpenCareerHub, modifier = Modifier.weight(1f).height(34.dp))
-                    EmberSlantedTab("EDITOR", selected = ui.customTrackName != null, onClick = onOpenTrackEditor, modifier = Modifier.weight(0.95f).height(34.dp))
-                    EmberSlantedTab("WI-FI PLAY", selected = ui.isLanSession, onClick = onOpenLanHub, modifier = Modifier.weight(1.1f).height(34.dp))
+                    EmberSlantedTab("EDITOR", selected = ui.customTrackName != null, onClick = onOpenTrackEditor, modifier = Modifier.weight(1f).height(34.dp))
+                }
+                Spacer(Modifier.height(5.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EmberSlantedTab(
+                        label = "PLAY ONLINE",
+                        selected = true,
+                        onClick = onOpenPlayOnline,
+                        modifier = Modifier.weight(1f).height(36.dp),
+                    )
+                    EmberSlantedTab(
+                        label = "WI-FI PLAY",
+                        selected = ui.isLanSession,
+                        onClick = onOpenLanHub,
+                        modifier = Modifier.weight(1f).height(36.dp),
+                    )
                 }
                 Spacer(Modifier.height(5.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
