@@ -69,6 +69,7 @@ import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -82,6 +83,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -439,9 +441,11 @@ fun EmberPassHost(
                         reducedMotion = ui.settings.reducedMotion,
                     )
                 } else {
+                    val nameTags by vm.nameTags.collectAsState()
                     EmberHudOverlay(
                         ui = ui,
                         isReplay = ui.phase == EmberScreenPhase.REPLAY,
+                        nameTags = nameTags,
                         controlState = vm.controlState,
                         onToggleSound = { vm.updateSetting { s -> s.copy(sound = !s.sound) } },
                         onNextTrack = vm::musicNextTrack,
@@ -1334,9 +1338,61 @@ private fun EmberGridLoadingOverlay(
 }
 
 @Composable
+private fun EmberCarNameTagsOverlay(nameTags: List<EmberProjectedTag>) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val wPx = with(density) { maxWidth.toPx() }
+        val hPx = with(density) { maxHeight.toPx() }
+        nameTags.forEach { tag ->
+            val accent = if (tag.isFriend) Color(0xFF66D19E) else EmberPalette.Amber
+            val bg = if (tag.isFriend) Color(0xEB0E1E2B) else Color(0xC80C1520)
+            val text = if (tag.behind) {
+                "▼ ${tag.label.uppercase()} · ${tag.distanceM}M BEHIND"
+            } else if (tag.isFriend) {
+                "${tag.label.uppercase()} · ${tag.distanceM}M"
+            } else {
+                tag.label.uppercase()
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.offset {
+                    val estHalfW = with(density) { (if (tag.isFriend) 48.dp else 28.dp).roundToPx() }
+                    val estH = with(density) { 26.dp.roundToPx() }
+                    val px = (tag.xNorm * wPx).toInt() - estHalfW
+                    val py = (tag.yNorm * hPx).toInt() - estH
+                    IntOffset(
+                        px.coerceIn(8, (wPx.toInt() - estHalfW * 2 - 8).coerceAtLeast(8)),
+                        py.coerceIn(8, (hPx.toInt() - estH - 8).coerceAtLeast(8)),
+                    )
+                },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .background(bg)
+                        .border(if (tag.isFriend) 1.5.dp else 1.dp, accent)
+                        .padding(horizontal = if (tag.isFriend) 7.dp else 5.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = text,
+                        fontFamily = BarlowCondensed,
+                        fontSize = if (tag.isFriend) 13.sp else 10.sp,
+                        color = if (tag.isFriend) Color(0xFFEFFFF6) else EmberPalette.Cream,
+                        maxLines = 1,
+                    )
+                }
+                if (!tag.behind) {
+                    Box(modifier = Modifier.size(width = 2.dp, height = 8.dp).background(accent))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmberHudOverlay(
     ui: EmberHudUiState,
     isReplay: Boolean,
+    nameTags: List<EmberProjectedTag> = emptyList(),
     controlState: EmberControlState,
     onToggleSound: () -> Unit,
     onNextTrack: () -> Unit,
@@ -1409,6 +1465,11 @@ private fun EmberHudOverlay(
                         )
                     },
             )
+        }
+
+        // Crisp floating 3D-projected player & rival name tags (never intercepts touch)
+        if (nameTags.isNotEmpty() && !isSplit) {
+            EmberCarNameTagsOverlay(nameTags = nameTags)
         }
 
         // Light top & bottom gradient scrims keeping road & ground shadows unobstructed

@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import android.os.SystemClock
 import android.util.Log
 import com.duelarena.app.BuildConfig
 import com.duelarena.app.R
@@ -76,6 +77,8 @@ data class EmberRenderCarPose(
     val wheelWaterDepth: Double = 0.0,
     val surfaceMat: com.duelarena.core.EmberSurfaceMaterial = com.duelarena.core.EmberSurfaceMaterial.DRY_ASPHALT,
     val scratchPct: Int = 0,
+    val displayName: String = "",
+    val isRemotePlayer: Boolean = false,
     val rivalHeat: Int = 0,
 )
 
@@ -142,6 +145,16 @@ data class EmberPerfSnapshot(
     val glError: String? = null,
 )
 
+data class EmberProjectedTag(
+    val id: Int,
+    val label: String,
+    val xNorm: Float,
+    val yNorm: Float,
+    val distanceM: Int,
+    val isFriend: Boolean,
+    val behind: Boolean = false,
+)
+
 /**
  * Native OpenGL ES 3.0 Linear-to-ACES Filmic PBR Renderer for Ember Pass.
  * Features:
@@ -159,6 +172,12 @@ class EmberGlRenderer(
 
     @Volatile
     var onBeforeFrameDraw: ((dtRawSec: Double) -> Unit)? = null
+
+    @Volatile
+    var onNameTagsUpdated: ((List<EmberProjectedTag>) -> Unit)? = null
+    private var lastTagEmitMs = 0L
+    private val tagWorldVec = FloatArray(4)
+    private val tagClipVec = FloatArray(4)
 
     private val frameRef = AtomicReference<EmberRenderFrame?>(null)
     private val desiredTrackId = AtomicInteger(-1)
@@ -1027,6 +1046,82 @@ class EmberGlRenderer(
                     isNightScene = isNightScene, isStormRain = isStormRain,
                     visAtten = visAtten, sunX = nSunX, sunY = nSunY, sunZ = nSunZ,
                 )
+            }
+        }
+
+        // Lightweight 3D-projected car nameplates (~25 Hz, zero GL text texture overhead)
+        val tagCb = onNameTagsUpdated
+        if (tagCb != null && !isMirrorPass) {
+            val nowMs = SystemClock.uptimeMillis()
+            if (nowMs - lastTagEmitMs >= 40L) {
+                lastTagEmitMs = nowMs
+                if (frame.isStudioInspect || frame.isPhotoMode || frame.isMenuPreview || frame.isSplitScreen) {
+                    tagCb(emptyList())
+                } else {
+                    val out = ArrayList<EmberProjectedTag>(4)
+                    val aiCandidates = ArrayList<EmberProjectedTag>(6)
+                    for (car in frame.cars) {
+                        if (car.index == focusCar.index || car.displayName.isBlank() || car.eliminated) continue
+                        val ds = car.s - focusCar.s
+                        val isFriend = car.isRemotePlayer
+                        val maxAhead = if (isFriend) 260.0 else 65.0
+                        val shortLabel = if (isFriend) {
+                            car.displayName.trim().take(14)
+                        } else {
+                            car.displayName.trim().substringBefore(' ').substringBefore('"').take(8)
+                        }
+                        if (shortLabel.isBlank()) continue
+                        if (isFriend && ds < -2.0 && ds >= -260.0) {
+                            out += EmberProjectedTag(
+                                id = car.index,
+                                label = shortLabel,
+                                xNorm = 0.5f,
+                                yNorm = 0.23f,
+                                distanceM = (-ds).toInt().coerceAtLeast(1),
+                                isFriend = true,
+                                behind = true,
+                            )
+                            continue
+                        }
+                        if (ds !in -6.0..maxAhead) continue
+                        val sample = EmberEngine.at(frame.road, car.s)
+                        tagWorldVec[0] = (sample.x + car.x * cos(sample.a)).toFloat()
+                        tagWorldVec[1] = (sample.y + car.jumpY + 2.35).toFloat()
+                        tagWorldVec[2] = -(sample.z - car.x * sin(sample.a)).toFloat()
+                        tagWorldVec[3] = 1f
+                        Matrix.multiplyMV(tagClipVec, 0, vpMatrix, 0, tagWorldVec, 0)
+                        val w = tagClipVec[3]
+                        if (w <= 0.25f) continue
+                        val nx = (tagClipVec[0] / w) * 0.5f + 0.5f
+                        val ny = 1f - ((tagClipVec[1] / w) * 0.5f + 0.5f)
+                        if (nx in 0.05f..0.95f && ny in 0.08f..0.82f) {
+                            val tag = EmberProjectedTag(
+                                id = car.index,
+                                label = shortLabel,
+                                xNorm = nx,
+                                yNorm = ny,
+                                distanceM = abs(ds).toInt().coerceAtLeast(1),
+                                isFriend = isFriend,
+                                behind = false,
+                            )
+                            if (isFriend) out += tag else aiCandidates += tag
+                        }
+                    }
+                    // Keep closest 2 non-overlapping AI tags so packs stay readable
+                    aiCandidates.sortBy { it.distanceM }
+                    var aiAdded = 0
+                    for (cand in aiCandidates) {
+                        if (aiAdded >= 2) break
+                        val overlaps = out.any { prev ->
+                            !prev.behind && abs(prev.xNorm - cand.xNorm) < 0.22f && abs(prev.yNorm - cand.yNorm) < 0.055f
+                        }
+                        if (!overlaps) {
+                            out += cand
+                            aiAdded++
+                        }
+                    }
+                    tagCb(out)
+                }
             }
         }
 

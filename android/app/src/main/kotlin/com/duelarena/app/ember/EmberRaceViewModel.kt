@@ -298,6 +298,9 @@ class EmberRaceViewModel(
     private val _ui = MutableStateFlow(EmberHudUiState())
     val ui: StateFlow<EmberHudUiState> = _ui.asStateFlow()
 
+    private val _nameTags = MutableStateFlow<List<EmberProjectedTag>>(emptyList())
+    val nameTags: StateFlow<List<EmberProjectedTag>> = _nameTags.asStateFlow()
+
     private val stateLock = Any()
 
     private var latestSettings = EmberSettings()
@@ -377,6 +380,7 @@ class EmberRaceViewModel(
             _ui.update { it.copy(perf = perf) }
         }
         glRenderer.onBeforeFrameDraw = ::stepFrameSync
+        glRenderer.onNameTagsUpdated = { _nameTags.value = it }
 
         viewModelScope.launch {
             storage.settingsFlow.collect { s ->
@@ -3276,6 +3280,8 @@ class EmberRaceViewModel(
                 surfaceMat = c.surfaceMat,
                 scratchPct = pScratch,
                 rivalHeat = c.rivalHeat,
+                displayName = if (isP1) "" else (c.rivalName ?: ""),
+                isRemotePlayer = false,
             )
         }
 
@@ -3293,6 +3299,7 @@ class EmberRaceViewModel(
                             v = g.v, yaw = g.yaw, roll = g.roll, steer = g.steer, brake = g.brake,
                             boost = g.boost, surge = if (g.boost) 0.5 else 0.0, slide = 0.0,
                             wheelAngleRad = (r.time * g.v / 0.365).toFloat(), paintIndex = 4,
+                            displayName = g.name.ifBlank { "Friend" }, isRemotePlayer = true,
                         ),
                     )
                 } else {
@@ -3304,9 +3311,20 @@ class EmberRaceViewModel(
                                 v = h.v, yaw = h.yaw, roll = h.roll, steer = h.steer, brake = h.brake,
                                 boost = h.boost, surge = if (h.boost) 0.5 else 0.0, slide = 0.0,
                                 wheelAngleRad = (r.time * h.v / 0.365).toFloat(), paintIndex = 1,
+                                displayName = h.name.ifBlank { "Host" }, isRemotePlayer = true,
                             ),
                         )
                     } else {
+                        val h = lActive.remoteHost
+                        add(
+                            EmberRenderCarPose(
+                                index = 77, specId = h.carId, s = h.s, x = h.x, jumpY = h.jumpY,
+                                v = h.v, yaw = h.yaw, roll = h.roll, steer = h.steer, brake = h.brake,
+                                boost = h.boost, surge = if (h.boost) 0.5 else 0.0, slide = 0.0,
+                                wheelAngleRad = (r.time * h.v / 0.365).toFloat(), paintIndex = 1,
+                                displayName = h.name.ifBlank { "Host" }, isRemotePlayer = true,
+                            ),
+                        )
                         val g = lActive.remoteGuest
                         add(
                             EmberRenderCarPose(
@@ -3314,6 +3332,7 @@ class EmberRaceViewModel(
                                 v = g.v, yaw = g.yaw, roll = g.roll, steer = g.steer, brake = g.brake,
                                 boost = g.boost, surge = if (g.boost) 0.5 else 0.0, slide = 0.0,
                                 wheelAngleRad = (r.time * g.v / 0.365).toFloat(), paintIndex = 4,
+                                displayName = g.name.ifBlank { "Guest" }, isRemotePlayer = true,
                             ),
                         )
                     }
