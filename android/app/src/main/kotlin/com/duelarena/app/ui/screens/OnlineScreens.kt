@@ -498,9 +498,9 @@ fun OnlineHubScreen(
                 )
                 Text(
                     if (!ui.isConfigured) {
-                        "No cloud backend URL is configured in this build. Play offline modes right now — zero network or account needed."
+                        "Online play isn't available right now. Jump into an offline game below!"
                     } else {
-                        "Cloud limits or connectivity interrupted online play. Choose an offline mode below."
+                        "Couldn't connect right now. Check your internet or play offline below."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = PrintColors.Muted,
@@ -524,7 +524,7 @@ fun OnlineHubScreen(
             Text(ui.infoBanner, style = MaterialTheme.typography.bodySmall, color = PrintColors.Vermilion)
         }
 
-        if (BuildConfig.DEBUG) {
+        if (BuildConfig.DEBUG && !ui.isConfigured) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -533,16 +533,16 @@ fun OnlineHubScreen(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text("DEBUG LAN SERVER OVERRIDE", style = MaterialTheme.typography.labelLarge, color = PrintColors.Ink)
+                Text("LOCAL TEST SERVER", style = MaterialTheme.typography.labelLarge, color = PrintColors.Ink)
                 OutlinedTextField(
                     value = debugUrlInput,
                     onValueChange = { debugUrlInput = it },
-                    label = { Text("Local Wrangler URL (e.g. http://192.168.1.5:8787)") },
+                    label = { Text("Server address (e.g. http://192.168.1.5:8787)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlineActionButton("Connect URL", accent = true, onClick = { onApplyDebugServerUrl(debugUrlInput) })
+                    OutlineActionButton("Connect", accent = true, onClick = { onApplyDebugServerUrl(debugUrlInput) })
                     if (debugUrlInput.isNotEmpty()) {
                         OutlineActionButton("Clear", onClick = { debugUrlInput = ""; onApplyDebugServerUrl("") })
                     }
@@ -568,7 +568,7 @@ fun OnlineHubScreen(
                         color = PrintColors.Ink,
                     )
                     Text(
-                        "Waiting for another human player playing ${selectedTitle}. Bots are never silently substituted.",
+                        "Finding an opponent for $selectedTitle…",
                         style = MaterialTheme.typography.bodySmall,
                         color = PrintColors.Muted,
                     )
@@ -613,16 +613,23 @@ fun OnlineHubScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
-                        Text("SELECT ONLINE GAME (MATCH SAME GAME)", style = MaterialTheme.typography.labelLarge, color = PrintColors.Muted)
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("CHOOSE A GAME", style = MaterialTheme.typography.labelLarge, color = PrintColors.Muted)
                         Text(
-                            "${ui.seasonName} · ${if (ui.crossplayEnabled) "Crossplay HTTPS/WSS Ready" else "Mobile Only"}",
+                            ui.seasonName,
                             style = MaterialTheme.typography.bodySmall,
                             color = PrintColors.Ink,
+                            maxLines = 1,
                         )
                     }
                     if (ui.onlinePlayers > 0) {
-                        Text("${ui.onlinePlayers} ONLINE", style = MaterialTheme.typography.labelSmall, color = PrintColors.Vermilion)
+                        Text(
+                            text = "${ui.onlinePlayers} ONLINE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PrintColors.Vermilion,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -687,7 +694,7 @@ fun OnlineHubScreen(
                     }
                 } else {
                     Text(
-                        "${ui.selectedGame.title} · ${ui.selectedGame.onlineTurnSeconds}s clock${if (!ui.selectedGame.rankedEligible) " · Dice game (Unranked)" else " · Elo Ranked eligible"}",
+                        "${ui.selectedGame.title} · ${ui.selectedGame.onlineTurnSeconds}s per turn · ${if (!ui.selectedGame.rankedEligible) "Casual" else "Ranked"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = PrintColors.Muted,
                     )
@@ -700,7 +707,7 @@ fun OnlineHubScreen(
                 )
                 if (!isEmber && ui.selectedGame.rankedEligible) {
                     OutlineActionButton(
-                        label = "Ranked Match (Elo)",
+                        label = "Ranked Match",
                         onClick = onQueueRanked,
                         accent = true,
                         modifier = Modifier.fillMaxWidth().height(46.dp),
@@ -713,18 +720,18 @@ fun OnlineHubScreen(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("PRIVATE FRIEND ROOM (${selectedTitle.uppercase()})", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
-                    OutlineActionButton("Create 6-Char Room", onClick = onCreateRoom, modifier = Modifier.fillMaxWidth().height(44.dp))
+                    Text("PLAY WITH A FRIEND", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
+                    OutlineActionButton("Create Private Room", onClick = onCreateRoom, modifier = Modifier.fillMaxWidth().height(44.dp))
                     OutlinedTextField(
                         value = roomCodeInput,
                         onValueChange = { roomCodeInput = it.uppercase().take(6) },
-                        label = { Text("Enter 6-char room code") },
+                        label = { Text("Enter room code") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlineActionButton("Join Room", onClick = { onJoinRoom(roomCodeInput) }, accent = true, modifier = Modifier.weight(1f).height(44.dp))
-                        OutlineActionButton("Spectate & Sabotage", onClick = { onSpectateRoom(roomCodeInput) }, modifier = Modifier.weight(1f).height(44.dp))
+                        OutlineActionButton("Spectate", onClick = { onSpectateRoom(roomCodeInput) }, modifier = Modifier.weight(1f).height(44.dp))
                     }
                 }
             }

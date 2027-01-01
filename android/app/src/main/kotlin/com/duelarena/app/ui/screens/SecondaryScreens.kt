@@ -99,7 +99,7 @@ fun FriendHubScreen(
         )
         PrintQuietActionRow(
             title = "Online Room Code",
-            subtitle = if (onlineConfigured) "Create or join a 6-character private room over HTTPS/WSS." else "Requires configured cloud backend — currently offline.",
+            subtitle = if (onlineConfigured) "Create or join a private room with a code." else "Currently offline — try again later.",
             leading = { FriendsLineIcon(PrintColors.Ink, 22.dp) },
             trailing = if (onlineConfigured) "ONLINE" else "OFFLINE",
             onClick = onOnlinePrivateRoom,
@@ -459,16 +459,11 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxWidth().background(PrintColors.PaperRecessed).border(1.dp, PrintColors.RuleDecorative).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("PRIVACY & LOCAL DATA", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
+            Text("PRIVACY & DATA", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
             Text(
-                "No ads, no payments, no third-party trackers. Debug builds (.debug) store separate private data from release installs.",
+                "No ads, no purchases, and no tracking.",
                 style = MaterialTheme.typography.bodySmall,
                 color = PrintColors.Muted,
-            )
-            Text(
-                if (serverUrl.isEmpty()) "Online endpoint: Not configured (strictly offline ₹0 mode)." else "Online endpoint: $serverUrl",
-                style = MaterialTheme.typography.bodySmall,
-                color = PrintColors.Ink,
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlineActionButton("Privacy Policy", accent = true, onClick = {
@@ -486,7 +481,7 @@ fun ProfileScreen(
             }
             if (showPrivacyNote) {
                 Text(
-                    "Offline games stay strictly on device (auto-backup disabled). Online play stores a device-bound guest alias, Elo rating, bounded match history, and a SHA-256 session verifier. Unhosted HTML policy draft is in play-store/public-web/privacy-policy.html.",
+                    "Offline games stay on your phone. Online play saves only your player name, rating, and recent matches.",
                     style = MaterialTheme.typography.bodySmall,
                     color = PrintColors.Ink,
                 )

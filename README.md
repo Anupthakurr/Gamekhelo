@@ -82,8 +82,8 @@ cd android
 - **Verified Unit Test Suite:** `66` Android/core tests (`grid-duel-core` + `app` debug unit tests, `0` lint errors / `26` warnings) + `30` Cloudflare backend tests (`backend/tests/`).
 - **Latest Verified Device Runs (`22111317I`, Android 14):**
   - **Ember Pass M4 (`Skyline Stunt Bowl`):** `COLD TotalTime: 2490 ms`; `56.7–94.2 fps` (`avgMs = 10.62–17.64 ms`, `p95Ms = 14.76–19.02 ms`, `lowDetail = false`, `0 AndroidRuntime errors`).
-  - **Live Cloudflare Online Check:** Connected APK cold-launched in `2486 ms` (`0 AndroidRuntime errors`), created a guest session automatically, showed `Season 1 · Monsoon Sprint · Crossplay HTTPS/WSS Ready`, and verified `onlinePlayers: 1` on both the phone screen and `GET /api/lobby`. *(Two minor UI wrapping issues remain on `Play Online`: `1 ONLINE` wraps beside the subtitle and `SPECTATE & SABOTAGE` clips at `SPECTATE &`; live 2-device LAN pairing/spectator/roam-duel and 15-minute thermal soak remain pending two-phone testing.)*
-- **Debug APK (offline default / connected):** `android/app/build/outputs/apk/debug/app-debug.apk` (`applicationIdSuffix = ".debug"`, `21,654,584` bytes with live Cloudflare URL baked in)
+  - **Live Cloudflare Online Check:** Connected APK cold-launched in `2056 ms` (`0 AndroidRuntime errors`), created a guest session automatically, verified the cleaned-up player-facing `Play Online` UI (no server/debug jargon, single-line `1 ONLINE`, balanced `JOIN ROOM` / `SPECTATE` row), and confirmed `onlinePlayers: 1` on both the phone screen and `GET /api/lobby`. *(Live 2-device LAN pairing/spectator/roam-duel and 15-minute thermal soak remain pending two-phone testing.)*
+- **Debug APK (offline default / connected):** `android/app/build/outputs/apk/debug/app-debug.apk` (`applicationIdSuffix = ".debug"`, `21,653,497` bytes with live Cloudflare URL baked in)
 - **Unsigned Release AAB:** `android/app/build/outputs/bundle/release/app-release.aab` (`11,900,275` bytes — *requires external upload keystore and upgrading SDK targets to API 36 before Play Console upload*)
 
 ### Install Debug APK on a Connected Android Phone

@@ -925,7 +925,7 @@ private fun EmberMenuOverlay(
                     EmberSlantedTab("DAILY", selected = totdLeft > 0, onClick = onOpenTotd, modifier = Modifier.weight(0.95f).height(34.dp))
                     EmberSlantedTab("CAREER", selected = false, onClick = onOpenCareerHub, modifier = Modifier.weight(1f).height(34.dp))
                     EmberSlantedTab("EDITOR", selected = ui.customTrackName != null, onClick = onOpenTrackEditor, modifier = Modifier.weight(0.95f).height(34.dp))
-                    EmberSlantedTab("LAN WI-FI", selected = ui.isLanSession, onClick = onOpenLanHub, modifier = Modifier.weight(1.1f).height(34.dp))
+                    EmberSlantedTab("WI-FI PLAY", selected = ui.isLanSession, onClick = onOpenLanHub, modifier = Modifier.weight(1.1f).height(34.dp))
                 }
                 Spacer(Modifier.height(5.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1089,7 +1089,7 @@ private fun EmberMenuOverlay(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("SKYLINE STUNT BOWL · LOW GRAVITY", fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFF66D19E))
-                            Text("Unranked · Physics, ghosts, XP & achievements isolated", fontFamily = DmSans, fontSize = 11.sp, color = EmberPalette.CreamSoft)
+                            Text("Just for fun · Big jumps & separate best time", fontFamily = DmSans, fontSize = 11.sp, color = EmberPalette.CreamSoft)
                         }
                         val stPb = if (ui.settings.stuntBestTimeMs > 0L) EmberEngine.formatLapMillis(ui.settings.stuntBestTimeMs) else "--"
                         Text("PB $stPb", fontFamily = BarlowCondensed, fontSize = 14.sp, color = EmberPalette.Amber)
@@ -1475,7 +1475,7 @@ private fun EmberHudOverlay(
                     ) {
                         Text(
                             text = when {
-                                ui.isLanSession && ui.lanRole == EmberLanRole.SPECTATOR -> "LAN WATCH"
+                                ui.isLanSession && ui.lanRole == EmberLanRole.SPECTATOR -> "WATCHING"
                                 ui.mode == EmberMode.STUNT_TRIAL -> "STUNT"
                                 ui.mode == EmberMode.DUEL -> "P${ui.duelPlayer}"
                                 ui.mode == EmberMode.COOP_RELAY -> "LEG ${ui.relayLeg}/2"
@@ -1658,7 +1658,7 @@ private fun EmberHudOverlay(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("SPECTATOR · READ-ONLY (NO INPUT / NO REWARDS)", fontFamily = BarlowCondensed, fontSize = 14.sp, color = Color(0xFF9CE8FF))
+                    Text("WATCHING LIVE", fontFamily = BarlowCondensed, fontSize = 14.sp, color = Color(0xFF9CE8FF))
                     EmberSlantedTab("EXIT", selected = false, onClick = onExitLan, modifier = Modifier.height(28.dp))
                 }
             } else if (ui.isLanSession && ui.lanMatchMode == EmberLanMatchMode.LAN_ROAM_DUEL) {
@@ -1674,9 +1674,9 @@ private fun EmberHudOverlay(
                         EmberSlantedTab("DECLINE", selected = false, onClick = { onRespondLanDuel(false) }, modifier = Modifier.height(30.dp))
                     }
                 } else if (!ui.lanPrivateDuelAccepted) {
-                    EmberSlantedTab("⚔ SEND LAN DUEL TO ${(ui.lanPeerName ?: "FRIEND").uppercase()} >>", selected = true, onClick = onSendLanDuel, modifier = Modifier.height(32.dp))
+                    EmberSlantedTab("⚔ CHALLENGE ${(ui.lanPeerName ?: "FRIEND").uppercase()} >>", selected = true, onClick = onSendLanDuel, modifier = Modifier.height(32.dp))
                 } else {
-                    Text("PRIVATE LAN DUEL LIVE VS ${(ui.lanPeerName ?: "FRIEND").uppercase()}!", fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFF66D19E), modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.88f)).padding(horizontal = 8.dp, vertical = 3.dp))
+                    Text("DUEL LIVE VS ${(ui.lanPeerName ?: "FRIEND").uppercase()}!", fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFF66D19E), modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.88f)).padding(horizontal = 8.dp, vertical = 3.dp))
                 }
             }
 
@@ -2766,7 +2766,7 @@ private fun EmberResultOrHandoffDialog(
     val diffMs = p2Ms - p1Ms
 
     val headline = when {
-        ui.isLanSession -> ui.lanOutcome?.headline ?: if (ui.lanRole == EmberLanRole.SPECTATOR) "LAN WATCH ENDED" else "LAN FINISH"
+        ui.isLanSession -> ui.lanOutcome?.headline ?: if (ui.lanRole == EmberLanRole.SPECTATOR) "RACE ENDED" else "FINISH"
         ui.isStuntTrial -> if (ui.isNewBest) "STUNT PB!" else "STUNT COMPLETE"
         ui.isOnlineSprint -> "TIME SUBMITTED"
         ui.isBusted -> "BUSTED!"
@@ -2799,8 +2799,8 @@ private fun EmberResultOrHandoffDialog(
 
     val subNote = when {
         ui.isLanSession -> ui.lanOutcome?.detail ?: "Waiting for friend to cross finish line…"
-        ui.isStuntTrial -> "UNRANKED · LOW-GRAVITY ISOLATED PHYSICS · NO XP / ACHIEVEMENTS"
-        ui.isOnlineSprint -> "Uploaded to server · TOP ${ui.topSpeedKmh} KM/H"
+        ui.isStuntTrial -> "Just for fun · Separate best time"
+        ui.isOnlineSprint -> "Result saved · TOP ${ui.topSpeedKmh} KM/H"
         isHandoff && ui.isRelayHandover -> "Teammate B step to the wheel! Tyres & fuel restored in Pit Bay."
         isHandoff -> "Give the device to Player 2. All held controls have been cleared."
         ui.mode == EmberMode.DUEL -> "SAME TRACK  /  SAME CAR"
@@ -2906,7 +2906,7 @@ private fun EmberResultOrHandoffDialog(
                 ui.isLanSession && ui.lanRole == EmberLanRole.SPECTATOR -> "EXIT SPECTATE"
                 ui.isLanSession && ui.lanRematchRequestedByLocal -> "WAITING FOR PEER…"
                 ui.isLanSession && ui.lanRematchRequestedByRemote -> "ACCEPT REMATCH >>"
-                ui.isLanSession -> "REMATCH ON LAN"
+                ui.isLanSession -> "REMATCH"
                 isHandoff && ui.isRelayHandover -> "START LEG 2 >>"
                 isHandoff -> "START PLAYER 2"
                 ui.mode == EmberMode.DUEL -> "REMATCH"
@@ -2923,7 +2923,7 @@ private fun EmberResultOrHandoffDialog(
             }
             if (!ui.isOnlineSprint) {
                 Spacer(Modifier.height(10.dp))
-                EmberActionButton(if (ui.isLanSession) "EXIT LAN" else "CHANGE TRACK", accent = false, onClick = onSecondary, modifier = Modifier.fillMaxWidth().height(50.dp))
+                EmberActionButton(if (ui.isLanSession) "LEAVE ROOM" else "CHANGE TRACK", accent = false, onClick = onSecondary, modifier = Modifier.fillMaxWidth().height(50.dp))
             }
         }
     }

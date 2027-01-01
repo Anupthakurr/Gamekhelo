@@ -131,7 +131,7 @@ object EmberEngine {
             id = STUNT_TRACK_ID,
             name = "Skyline Stunt Bowl",
             len = 1680,
-            desc = "Unranked low-gravity proving ground · isolated physics",
+            desc = "Big jumps, low gravity & wide boost pads",
             a = 0.16,
             b = 0.08,
             l = 96.0,
@@ -2307,7 +2307,7 @@ enum class EmberMode(val wireName: String, val label: String, val description: S
     OPEN_ROAM("roam", "FREE ROAM", "Endless looping highway with impromptu street duels & stars."),
     LONG_DRIVE("long_drive", "LONG DRIVE", "Connected region cruise with road forks & scenic viewpoints."),
     ENDURANCE("endurance", "ENDURANCE", "60s seeded clock · hit sector gates before time runs out."),
-    STUNT_TRIAL("stunt", "STUNT TRIAL", "Unranked low-gravity closed proving bowl · physics, ghosts & scores isolated."),
+    STUNT_TRIAL("stunt", "STUNT TRIAL", "Just for fun — huge jumps and a separate best time."),
     SPECTATE_SABOTAGE("spectate", "SPECTATE", "Watch AI drivers race & vote to trigger rain or obstacles."),
 }
 

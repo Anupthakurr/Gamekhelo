@@ -1039,7 +1039,7 @@ internal fun EmberTrackEditorOverlay(
                         EmberSlantedTab(lbl, selected = pinKind == id, onClick = { pinKind = id }, modifier = Modifier.height(30.dp))
                     }
                 }
-                Text("SNAP POS: S=${snappedPreview.sMeters}M · LANE ${"%.1f".format(snappedPreview.laneX)}M", fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFF9CE8FF))
+                Text("SPOT: ${snappedPreview.sMeters}M", fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFF9CE8FF))
                 Slider(value = pinStation, onValueChange = { pinStation = it }, valueRange = 140f..((lengthKm * 1000f) - 140f).coerceAtLeast(220f))
                 Slider(value = pinLane, onValueChange = { pinLane = it }, valueRange = -2.8f..2.8f)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1047,7 +1047,7 @@ internal fun EmberTrackEditorOverlay(
                         pins = (pins + snappedPreview).take(16)
                         dryRunResult = null
                     }, modifier = Modifier.weight(1f).height(34.dp))
-                    EmberSlantedTab("TEST CPU DRY RUN", selected = dryRunResult?.passed == true, onClick = {
+                    EmberSlantedTab("TEST TRACK", selected = dryRunResult?.passed == true, onClick = {
                         dryRunResult = EmberM3Systems.runCustomTrackDryRun(draftConfig.copy(customPins = validation.snappedPins))
                     }, modifier = Modifier.weight(1f).height(34.dp))
                 }
@@ -1538,7 +1538,7 @@ internal fun EmberLanHubOverlay(
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 EmberSlantedTab("<  MENU", selected = false, onClick = onBack, modifier = Modifier.width(88.dp).height(36.dp))
-                Text("LAN WI-FI MULTIPLAYER", fontFamily = BarlowCondensed, fontSize = 24.sp, color = Color(0xFFFFD06F))
+                Text("LOCAL WI-FI PLAY", fontFamily = BarlowCondensed, fontSize = 24.sp, color = Color(0xFFFFD06F))
                 Text("₹0 OFFLINE", fontFamily = BarlowCondensed, fontSize = 12.sp, color = Color(0xFF66D19E))
             }
 
@@ -1580,17 +1580,17 @@ internal fun EmberLanHubOverlay(
                         modifier = Modifier.fillMaxWidth().background(Color(0xFF0E1A26)).border(1.dp, Color(0xFF66D19E)).padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text("ROOM OPEN · BROADCASTING ON LAN", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFF66D19E))
+                        Text("ROOM OPEN · READY TO JOIN", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFF66D19E))
                         Text("IP: ${lanSt.hostIp}  ·  PORT: ${lanSt.port}", fontFamily = BarlowCondensed, fontSize = 18.sp, color = Color(0xFFFFF1D4))
-                        Text("ONE-TIME CODE: ${lanSt.inviteCode}", fontFamily = BarlowCondensed, fontSize = 24.sp, color = Color(0xFFFFD06F))
+                        Text("ROOM CODE: ${lanSt.inviteCode}", fontFamily = BarlowCondensed, fontSize = 24.sp, color = Color(0xFFFFD06F))
                         Text("TRACK: ${EmberEngine.tracks[lanSt.trackId].name.uppercase()} · ${lanSt.matchMode.label}", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFEBC294))
                         Text(
-                            "RACER: ${lanSt.guestName ?: "Waiting for friend…"}  ·  SPECTATORS: ${lanSt.spectatorCount}/2 (Read-only)",
+                            "RACER: ${lanSt.guestName ?: "Waiting for friend…"}  ·  WATCHING: ${lanSt.spectatorCount}/2",
                             fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFF9CE8FF),
                         )
                         Spacer(Modifier.height(4.dp))
                         EmberActionButton(
-                            label = if (lanSt.guestName != null) "START LAN MATCH >>" else "WAITING FOR RACER…",
+                            label = if (lanSt.guestName != null) "START RACE >>" else "WAITING FOR RACER…",
                             accent = lanSt.guestName != null,
                             onClick = { if (lanSt.guestName != null) onLaunchHostedMatch() },
                             modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -1604,7 +1604,7 @@ internal fun EmberLanHubOverlay(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text("JOINED ${lanSt.hostName.uppercase()}'S ROOM", fontFamily = BarlowCondensed, fontSize = 20.sp, color = Color(0xFFFFD06F))
-                        Text("ROLE: ${lanSt.role.label} ${if (lanSt.role == EmberLanRole.SPECTATOR) "(Read-only · No rewards)" else "(Racer)"}", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFF9CE8FF))
+                        Text("ROLE: ${lanSt.role.label} ${if (lanSt.role == EmberLanRole.SPECTATOR) "(Spectating)" else "(Racer)"}", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFF9CE8FF))
                         Text("TRACK: ${EmberEngine.tracks[lanSt.trackId].name.uppercase()} · ${lanSt.matchMode.label}", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFEBC294))
                         Text("Waiting for host to launch countdown…", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFFFF1D4))
                         EmberSlantedTab("LEAVE ROOM", selected = false, onClick = onCloseSession, modifier = Modifier.fillMaxWidth().height(34.dp))
@@ -1630,7 +1630,7 @@ internal fun EmberLanHubOverlay(
                     }
                     Spacer(Modifier.height(4.dp))
                     EmberActionButton(
-                        label = "OPEN LAN ROOM >>",
+                        label = "HOST ROOM >>",
                         accent = true,
                         onClick = { onStartHost(driverName, hostTrackId, hostMode) },
                         modifier = Modifier.fillMaxWidth().height(50.dp),
@@ -1639,7 +1639,7 @@ internal fun EmberLanHubOverlay(
                 else -> {
                     Text("DISCOVERED ON THIS WI-FI", fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFFFFD06F))
                     if (ui.discoveredLanHosts.isEmpty()) {
-                        Text("Scanning UDP port 41975… Or enter Host IP / Port / Code below.", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFEBC294))
+                        Text("Looking for nearby rooms on this Wi-Fi… or enter the room details below.", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFEBC294))
                     } else {
                         ui.discoveredLanHosts.forEach { b: EmberLanBeacon ->
                             Row(
@@ -1687,7 +1687,7 @@ internal fun EmberLanHubOverlay(
                             modifier = Modifier.weight(1f).height(48.dp),
                         )
                         EmberSlantedTab(
-                            label = "SPECTATE\n(READ-ONLY)",
+                            label = "WATCH LIVE",
                             selected = false,
                             onClick = { onJoinHost(joinIp, joinPort.toIntOrNull() ?: 0, joinCode, driverName, true) },
                             modifier = Modifier.weight(0.9f).height(48.dp),

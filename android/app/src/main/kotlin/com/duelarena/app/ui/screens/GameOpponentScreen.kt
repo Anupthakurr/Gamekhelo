@@ -197,14 +197,14 @@ fun GameOpponentScreen(
             Spacer(Modifier.height(4.dp))
             PrintQuietActionRow(
                 title = "Play a Friend",
-                subtitle = if (game == ArenaGameId.GRID) "Private code, Local Wi-Fi / Hotspot, or Pass & Play" else "Online private room (when server configured)",
+                subtitle = if (game == ArenaGameId.GRID) "Room code, Local Wi-Fi / Hotspot, or Pass & Play" else "Play with a friend using a room code",
                 leading = { FriendsLineIcon(PrintColors.Ink, 20.dp) },
                 onClick = onPlayFriend,
                 reducedMotion = reducedMotion,
             )
             PrintQuietActionRow(
                 title = if (game.rankedEligible) "Play Online · Ranked or Casual" else "Play Online · Casual Match",
-                subtitle = if (onlineConfigured) "${game.onlineTurnSeconds}s turn clock · free pilot server" else "Offline right now — tap to see options",
+                subtitle = if (onlineConfigured) "${game.onlineTurnSeconds}s per turn · Match players online" else "Currently offline — tap for options",
                 leading = {
                     androidx.compose.material3.Icon(
                         painter = painterResource(R.drawable.duel_ic_swords),

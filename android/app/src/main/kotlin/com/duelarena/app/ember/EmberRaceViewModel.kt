@@ -899,7 +899,7 @@ class EmberRaceViewModel(
                     }
                 } else {
                     bmp.recycle()
-                    _ui.update { it.copy(photoSaveNote = "PixelCopy capture failed ($result)") }
+                    _ui.update { it.copy(photoSaveNote = "Couldn't save photo") }
                 }
             },
             Handler(Looper.getMainLooper()),

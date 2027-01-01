@@ -198,7 +198,7 @@ class OnlineViewModel(
                                 draws = 0,
                                 unlockedCosmetics = auth.unlockedCosmetics,
                             ),
-                            infoBanner = "Guest profile ready. Uninstalling may lose access to this guest profile.",
+                            infoBanner = "Signed in as Guest — ready to play!",
                         )
                     }
                     api.connectWebSocket(auth.token)
