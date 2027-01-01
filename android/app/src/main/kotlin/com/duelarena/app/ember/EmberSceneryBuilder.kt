@@ -133,7 +133,7 @@ object EmberSceneryBuilder {
             // ------------------------------------------------------------------
             for (dir in intArrayOf(-1, 1)) {
                 val df = dir.toFloat()
-                if (!bridge && lakeDir != dir && trackId != EmberEngine.FOUNDRY_TRACK_ID) {
+                if (!bridge && lakeDir != dir && trackId != EmberEngine.FOUNDRY_TRACK_ID && trackId != EmberEngine.STUNT_TRACK_ID) {
                     // Forested moss/loam mountain slope on left (smoothly tapered after Breakwater bridge exit 526..546m)
                     val slopeScaleQ = if (trackId == EmberEngine.BREAKWATER_TRACK_ID && sVal in 526..546) ((sVal - 526) / 20f).coerceIn(0f, 1f) else 1f
                     val slopeScaleP = if (trackId == EmberEngine.BREAKWATER_TRACK_ID && (sVal + 2) in 526..546) ((sVal + 2 - 526) / 20f).coerceIn(0f, 1f) else 1f
@@ -323,8 +323,21 @@ object EmberSceneryBuilder {
                     }
                 }
 
+                // Skyline Stunt Bowl closed proving-ground concrete apron & kicker aerial launch arches
+                if (trackId == EmberEngine.STUNT_TRACK_ID && sVal >= 0 && sVal <= trackLen) {
+                    val apronCol = if (even) 0xFF33434E.toInt() else 0xFF2B3942.toInt()
+                    roadVerts.quad(pQ(df * 6.45f, 0f), pQ(df * 14.5f, 0.04f), pP(df * 14.5f, 0.04f), pP(df * 6.45f, 0f), apronCol, PbrMeshBuilder.MAT_MATTE, 0.86f)
+                    if (dir == -1 && (sVal == 260 || sVal == 640 || sVal == 1060 || sVal == 1430)) {
+                        val lP = pQ(-6.45f, 0f)
+                        val rP = pQ(6.45f, 0f)
+                        roadVerts.addBox(lP[0] - 0.25f, lP[0] + 0.25f, lP[1], lP[1] + 9.2f, lP[2] - 0.25f, lP[2] + 0.25f, 0xFF1F6E7A.toInt(), PbrMeshBuilder.MAT_METAL, 0.40f)
+                        roadVerts.addBox(rP[0] - 0.25f, rP[0] + 0.25f, rP[1], rP[1] + 9.2f, rP[2] - 0.25f, rP[2] + 0.25f, 0xFF1F6E7A.toInt(), PbrMeshBuilder.MAT_METAL, 0.40f)
+                        roadVerts.quad(pQ(-6.7f, 8.6f), pQ(6.7f, 8.6f), pQ(6.7f, 9.4f), pQ(-6.7f, 9.4f), 0xFFE6A432.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.25f)
+                    }
+                }
+
                 // 3D Clustered Cedars + Sparse Yellow Maples + Left-Turn Chevron Signs + Overhanging Sunlight Breakup Boughs
-                val treeSide = !bridge && !inTunnel && lakeDir != dir && trackId != EmberEngine.FOUNDRY_TRACK_ID
+                val treeSide = !bridge && !inTunnel && lakeDir != dir && trackId != EmberEngine.FOUNDRY_TRACK_ID && trackId != EmberEngine.STUNT_TRACK_ID
                 val isOpeningBend = (trackId == EmberEngine.BREAKWATER_TRACK_ID || trackId == 0) && sVal in -30..310
                 val treeStep = if (isOpeningBend || trackId == 1) (sVal % 4 == 0) else (sVal % 6 == 0)
                 if (sVal < trackLen + 140) {

@@ -96,6 +96,8 @@ import com.duelarena.core.EmberCarSpec
 import com.duelarena.core.EmberColorBlindMode
 import com.duelarena.core.EmberControlPreset
 import com.duelarena.core.EmberEngine
+import com.duelarena.core.EmberLanMatchMode
+import com.duelarena.core.EmberLanRole
 import com.duelarena.core.EmberM3Systems
 import com.duelarena.core.EmberMode
 import com.duelarena.core.EmberMusicContext
@@ -133,6 +135,7 @@ fun EmberPassHost(
     globalHapticsEnabled: Boolean,
     globalReducedMotion: Boolean,
     orientationMode: String = "AUTO",
+    onlineConfigured: Boolean = false,
     onCycleOrientation: () -> Unit = {},
     onlineTotdStatus: TotdStatusDto? = null,
     onlineLiveries: List<LiveryDto> = emptyList(),
@@ -258,11 +261,16 @@ fun EmberPassHost(
             EmberScreenPhase.CAREER_HUB -> vm.closeCareerHub()
             EmberScreenPhase.TRACK_EDITOR -> vm.closeTrackEditor()
             EmberScreenPhase.TOTD_HUB -> vm.closeTotdHub()
+            EmberScreenPhase.LAN_HUB -> vm.closeLanHub()
             EmberScreenPhase.RALLY_SERVICE -> vm.closeRallyServicePark()
             EmberScreenPhase.TOUCH_EDITOR -> vm.closeTouchLayoutEditor()
             EmberScreenPhase.PAUSED -> vm.resumeRun()
             EmberScreenPhase.HANDOFF, EmberScreenPhase.RESULT -> {
-                if (ui.isOnlineSprint) onExitToArena() else vm.returnToMenu()
+                when {
+                    ui.isOnlineSprint -> onExitToArena()
+                    ui.isLanSession -> vm.exitLanSession()
+                    else -> vm.returnToMenu()
+                }
             }
             EmberScreenPhase.MENU -> onExitToArena()
         }
@@ -315,8 +323,10 @@ fun EmberPassHost(
                 onSelectLaps = vm::selectLaps,
                 onOpenGarage = vm::openGarage,
                 onOpenTotd = vm::openTotdHub,
+                onOpenLanHub = vm::openLanHub,
                 onOpenCareerHub = vm::openCareerHub,
                 onOpenTrackEditor = vm::openTrackEditor,
+                onlineConfigured = onlineConfigured,
                 onCycleWeather = {
                     val entries = EmberWeather.entries
                     val cur = entries.indexOfFirst { it.name == ui.settings.weather }.coerceAtLeast(0)
@@ -381,9 +391,17 @@ fun EmberPassHost(
             )
             EmberScreenPhase.TOTD_HUB -> EmberTotdHubOverlay(
                 ui = ui,
-                onlineStatus = onlineTotdStatus,
+                onlineStatus = if (onlineConfigured) onlineTotdStatus else null,
                 onStartAttempt = vm::startTotdAttempt,
                 onBack = vm::closeTotdHub,
+            )
+            EmberScreenPhase.LAN_HUB -> EmberLanHubOverlay(
+                ui = ui,
+                onStartHost = vm::startLanHost,
+                onLaunchHostedMatch = vm::launchHostedLanMatch,
+                onJoinHost = vm::joinLanHost,
+                onCloseSession = { vm.lanManager.closeSession(notify = true) },
+                onBack = vm::closeLanHub,
             )
             EmberScreenPhase.CAREER_HUB -> EmberCareerHubOverlay(
                 ui = ui,
@@ -441,6 +459,9 @@ fun EmberPassHost(
                         onRecentreTilt = vm::recentreTilt,
                         onSkipIntro = vm::skipIntroSweep,
                         onTriggerRoamDuel = vm::triggerImpromptuDuel,
+                        onSendLanDuel = vm::sendLanPrivateDuelInvite,
+                        onRespondLanDuel = vm::respondLanPrivateDuelInvite,
+                        onExitLan = vm::exitLanSession,
                     )
                 }
             }
@@ -495,12 +516,20 @@ fun EmberPassHost(
                 ui = ui,
                 isHandoff = false,
                 onPrimary = {
-                    if (ui.isOnlineSprint) onExitToArena() else vm.restartCurrentRun()
+                    when {
+                        ui.isOnlineSprint -> onExitToArena()
+                        ui.isLanSession -> vm.requestLanRematch()
+                        else -> vm.restartCurrentRun()
+                    }
                 },
                 onWatchReplay = vm::startReplayPlayback,
                 onNextNightCupStage = { stageIdx -> vm.startNightCupStage(stageIdx) },
                 onSecondary = {
-                    if (ui.isOnlineSprint) onExitToArena() else vm.returnToMenu()
+                    when {
+                        ui.isOnlineSprint -> onExitToArena()
+                        ui.isLanSession -> vm.exitLanSession()
+                        else -> vm.returnToMenu()
+                    }
                 },
             )
         }
@@ -659,8 +688,10 @@ private fun EmberMenuOverlay(
     onSelectLaps: (Int) -> Unit,
     onOpenGarage: () -> Unit,
     onOpenTotd: () -> Unit,
+    onOpenLanHub: () -> Unit,
     onOpenCareerHub: () -> Unit,
     onOpenTrackEditor: () -> Unit,
+    onlineConfigured: Boolean = false,
     onCycleWeather: () -> Unit,
     onCycleTimeOfDay: () -> Unit,
     onStart: () -> Unit,
@@ -891,9 +922,10 @@ private fun EmberMenuOverlay(
                 val totdRec = ui.settings.totdRecord
                 val totdLeft = (ui.totdSpec.maxAttempts - if (totdRec.dateKey == ui.totdSpec.dateKey) totdRec.attemptsUsed else 0).coerceAtLeast(0)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    EmberSlantedTab("DAILY ($totdLeft/3)", selected = totdLeft > 0, onClick = onOpenTotd, modifier = Modifier.weight(1f).height(34.dp))
-                    EmberSlantedTab("CAREER (${ui.settings.completedEventIds.size}/6)", selected = false, onClick = onOpenCareerHub, modifier = Modifier.weight(1f).height(34.dp))
-                    EmberSlantedTab("EDITOR", selected = ui.customTrackName != null, onClick = onOpenTrackEditor, modifier = Modifier.weight(0.85f).height(34.dp))
+                    EmberSlantedTab("DAILY", selected = totdLeft > 0, onClick = onOpenTotd, modifier = Modifier.weight(0.95f).height(34.dp))
+                    EmberSlantedTab("CAREER", selected = false, onClick = onOpenCareerHub, modifier = Modifier.weight(1f).height(34.dp))
+                    EmberSlantedTab("EDITOR", selected = ui.customTrackName != null, onClick = onOpenTrackEditor, modifier = Modifier.weight(0.95f).height(34.dp))
+                    EmberSlantedTab("LAN WI-FI", selected = ui.isLanSession, onClick = onOpenLanHub, modifier = Modifier.weight(1.1f).height(34.dp))
                 }
                 Spacer(Modifier.height(5.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1048,7 +1080,22 @@ private fun EmberMenuOverlay(
                         EmberSlantedTab("PATROL: $pLabel", selected = pLabel != "OFF", onClick = onCyclePatrolAggression, modifier = Modifier.weight(1f).height(30.dp))
                     }
                 }
-                if (!ui.settings.classicHandling && ui.mode != EmberMode.DRAG && ui.mode != EmberMode.OPEN_ROAM && ui.mode != EmberMode.LONG_DRIVE && ui.mode != EmberMode.ENDURANCE) {
+                if (ui.mode == EmberMode.STUNT_TRIAL) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().background(Color(0xFF172736)).border(1.dp, Color(0xFF66D19E)).padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("SKYLINE STUNT BOWL · LOW GRAVITY", fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFF66D19E))
+                            Text("Unranked · Physics, ghosts, XP & achievements isolated", fontFamily = DmSans, fontSize = 11.sp, color = EmberPalette.CreamSoft)
+                        }
+                        val stPb = if (ui.settings.stuntBestTimeMs > 0L) EmberEngine.formatLapMillis(ui.settings.stuntBestTimeMs) else "--"
+                        Text("PB $stPb", fontFamily = BarlowCondensed, fontSize = 14.sp, color = EmberPalette.Amber)
+                    }
+                }
+                if (!ui.settings.classicHandling && ui.mode != EmberMode.DRAG && ui.mode != EmberMode.OPEN_ROAM && ui.mode != EmberMode.LONG_DRIVE && ui.mode != EmberMode.ENDURANCE && ui.mode != EmberMode.STUNT_TRIAL) {
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1292,6 +1339,9 @@ private fun EmberHudOverlay(
     onRecentreTilt: () -> Unit,
     onSkipIntro: () -> Unit = {},
     onTriggerRoamDuel: () -> Unit = {},
+    onSendLanDuel: () -> Unit = {},
+    onRespondLanDuel: (Boolean) -> Unit = {},
+    onExitLan: () -> Unit = {},
 ) {
     val track = EmberEngine.tracks[ui.trackIndex]
     val tl = ui.settings.touchLayout
@@ -1424,18 +1474,20 @@ private fun EmberHudOverlay(
                             .padding(horizontal = if (isLandscape) 10.dp else 12.dp, vertical = if (isLandscape) 4.dp else 6.dp),
                     ) {
                         Text(
-                            text = when (ui.mode) {
-                                EmberMode.DUEL -> "P${ui.duelPlayer}"
-                                EmberMode.COOP_RELAY -> "LEG ${ui.relayLeg}/2"
-                                EmberMode.SPECTATE_SABOTAGE -> "SPECTATE · CAR ${ui.spectateFocusCarIndex + 1}"
-                                EmberMode.TIME -> if (ui.isTotdRun) "DAILY" else "TIME"
-                                EmberMode.DRIFT -> "${ui.driftScore} PTS"
-                                EmberMode.ELIMINATION -> "${ui.place}/${ui.totalCars} · ${ui.elimCountdownSec ?: 15}s"
-                                EmberMode.POLICE_CHASE -> "${ui.pursuitPhase.label} H${ui.pursuitHeat}"
-                                EmberMode.BATTLE -> "${ui.place}/${ui.totalCars} · KO ${ui.takedowns}"
-                                EmberMode.OPEN_ROAM -> "ROAM"
-                                EmberMode.LONG_DRIVE -> "CRUISE"
-                                EmberMode.ENDURANCE -> "⏳ ${"%.1f".format(ui.enduranceClockSec)}s"
+                            text = when {
+                                ui.isLanSession && ui.lanRole == EmberLanRole.SPECTATOR -> "LAN WATCH"
+                                ui.mode == EmberMode.STUNT_TRIAL -> "STUNT"
+                                ui.mode == EmberMode.DUEL -> "P${ui.duelPlayer}"
+                                ui.mode == EmberMode.COOP_RELAY -> "LEG ${ui.relayLeg}/2"
+                                ui.mode == EmberMode.SPECTATE_SABOTAGE -> "SPECTATE · CAR ${ui.spectateFocusCarIndex + 1}"
+                                ui.mode == EmberMode.TIME -> if (ui.isTotdRun) "DAILY" else "TIME"
+                                ui.mode == EmberMode.DRIFT -> "${ui.driftScore} PTS"
+                                ui.mode == EmberMode.ELIMINATION -> "${ui.place}/${ui.totalCars} · ${ui.elimCountdownSec ?: 15}s"
+                                ui.mode == EmberMode.POLICE_CHASE -> "${ui.pursuitPhase.label} H${ui.pursuitHeat}"
+                                ui.mode == EmberMode.BATTLE -> "${ui.place}/${ui.totalCars} · KO ${ui.takedowns}"
+                                ui.mode == EmberMode.OPEN_ROAM -> "ROAM"
+                                ui.mode == EmberMode.LONG_DRIVE -> "CRUISE"
+                                ui.mode == EmberMode.ENDURANCE -> "⏳ ${"%.1f".format(ui.enduranceClockSec)}s"
                                 else -> "${ui.place} / ${ui.totalCars}"
                             },
                             fontFamily = BarlowCondensed,
@@ -1598,6 +1650,34 @@ private fun EmberHudOverlay(
             } else if (!isReplay && ui.nearbyRoamDuelRival != null) {
                 Spacer(Modifier.height(4.dp))
                 EmberSlantedTab("⚔ CHALLENGE ${ui.nearbyRoamDuelRival.uppercase()} TO STREET DUEL >>", selected = true, onClick = onTriggerRoamDuel, modifier = Modifier.height(34.dp))
+            }
+            if (ui.isLanSession && ui.lanRole == EmberLanRole.SPECTATOR) {
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.90f)).border(1.dp, Color(0xFF9CE8FF)).padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("SPECTATOR · READ-ONLY (NO INPUT / NO REWARDS)", fontFamily = BarlowCondensed, fontSize = 14.sp, color = Color(0xFF9CE8FF))
+                    EmberSlantedTab("EXIT", selected = false, onClick = onExitLan, modifier = Modifier.height(28.dp))
+                }
+            } else if (ui.isLanSession && ui.lanMatchMode == EmberLanMatchMode.LAN_ROAM_DUEL) {
+                Spacer(Modifier.height(4.dp))
+                if (ui.lanIncomingDuelFrom != null) {
+                    Row(
+                        modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.92f)).border(1.dp, EmberPalette.Amber).padding(horizontal = 10.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("${ui.lanIncomingDuelFrom.uppercase()} CHALLENGED YOU!", fontFamily = BarlowCondensed, fontSize = 14.sp, color = EmberPalette.Amber)
+                        EmberSlantedTab("ACCEPT", selected = true, onClick = { onRespondLanDuel(true) }, modifier = Modifier.height(30.dp))
+                        EmberSlantedTab("DECLINE", selected = false, onClick = { onRespondLanDuel(false) }, modifier = Modifier.height(30.dp))
+                    }
+                } else if (!ui.lanPrivateDuelAccepted) {
+                    EmberSlantedTab("⚔ SEND LAN DUEL TO ${(ui.lanPeerName ?: "FRIEND").uppercase()} >>", selected = true, onClick = onSendLanDuel, modifier = Modifier.height(32.dp))
+                } else {
+                    Text("PRIVATE LAN DUEL LIVE VS ${(ui.lanPeerName ?: "FRIEND").uppercase()}!", fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFF66D19E), modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.88f)).padding(horizontal = 8.dp, vertical = 3.dp))
+                }
             }
 
             // Rally Pace Notes Card + Upcoming Curve Warning Banner + Road Feature Callout
@@ -1954,7 +2034,7 @@ private fun EmberHudOverlay(
                     }
                 }
             }
-        } else if (!isReplay) {
+        } else if (!isReplay && !(ui.isLanSession && ui.lanRole == EmberLanRole.SPECTATOR)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2686,6 +2766,8 @@ private fun EmberResultOrHandoffDialog(
     val diffMs = p2Ms - p1Ms
 
     val headline = when {
+        ui.isLanSession -> ui.lanOutcome?.headline ?: if (ui.lanRole == EmberLanRole.SPECTATOR) "LAN WATCH ENDED" else "LAN FINISH"
+        ui.isStuntTrial -> if (ui.isNewBest) "STUNT PB!" else "STUNT COMPLETE"
         ui.isOnlineSprint -> "TIME SUBMITTED"
         ui.isBusted -> "BUSTED!"
         ui.isEliminated -> "ELIMINATED!"
@@ -2716,6 +2798,8 @@ private fun EmberResultOrHandoffDialog(
     }
 
     val subNote = when {
+        ui.isLanSession -> ui.lanOutcome?.detail ?: "Waiting for friend to cross finish line…"
+        ui.isStuntTrial -> "UNRANKED · LOW-GRAVITY ISOLATED PHYSICS · NO XP / ACHIEVEMENTS"
         ui.isOnlineSprint -> "Uploaded to server · TOP ${ui.topSpeedKmh} KM/H"
         isHandoff && ui.isRelayHandover -> "Teammate B step to the wheel! Tyres & fuel restored in Pit Bay."
         isHandoff -> "Give the device to Player 2. All held controls have been cleared."
@@ -2819,6 +2903,10 @@ private fun EmberResultOrHandoffDialog(
             Spacer(Modifier.height(18.dp))
             val primaryLabel = when {
                 ui.isOnlineSprint -> "BACK TO ONLINE LOBBY"
+                ui.isLanSession && ui.lanRole == EmberLanRole.SPECTATOR -> "EXIT SPECTATE"
+                ui.isLanSession && ui.lanRematchRequestedByLocal -> "WAITING FOR PEER…"
+                ui.isLanSession && ui.lanRematchRequestedByRemote -> "ACCEPT REMATCH >>"
+                ui.isLanSession -> "REMATCH ON LAN"
                 isHandoff && ui.isRelayHandover -> "START LEG 2 >>"
                 isHandoff -> "START PLAYER 2"
                 ui.mode == EmberMode.DUEL -> "REMATCH"
@@ -2835,7 +2923,7 @@ private fun EmberResultOrHandoffDialog(
             }
             if (!ui.isOnlineSprint) {
                 Spacer(Modifier.height(10.dp))
-                EmberActionButton("CHANGE TRACK", accent = false, onClick = onSecondary, modifier = Modifier.fillMaxWidth().height(50.dp))
+                EmberActionButton(if (ui.isLanSession) "EXIT LAN" else "CHANGE TRACK", accent = false, onClick = onSecondary, modifier = Modifier.fillMaxWidth().height(50.dp))
             }
         }
     }

@@ -101,6 +101,9 @@ object EmberAchievements {
         tookBreakwaterFlatOrMirrored: Boolean,
     ): EmberAchievementEvalResult {
         val prog = existingProgress.toMutableMap()
+        if (run.mode == EmberMode.STUNT_TRIAL || run.track == EmberEngine.STUNT_TRACK_ID) {
+            return EmberAchievementEvalResult(newlyUnlocked = emptyList(), updatedProgress = prog)
+        }
         val unlocked = mutableListOf<EmberAchievementSpec>()
         val p = run.cars.firstOrNull()
         val finishedLegally = p != null && p.finish > 0.0 && !run.eliminated && !run.busted

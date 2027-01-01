@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -61,6 +62,9 @@ import com.duelarena.core.EmberDecalStyle
 import com.duelarena.core.EmberDriverOutfit
 import com.duelarena.core.EmberDryRunResult
 import com.duelarena.core.EmberEngine
+import com.duelarena.core.EmberLanBeacon
+import com.duelarena.core.EmberLanMatchMode
+import com.duelarena.core.EmberLanRole
 import com.duelarena.core.EmberM3Systems
 import com.duelarena.core.EmberRallySetup
 import com.duelarena.core.EmberRivalRecord
@@ -1487,6 +1491,207 @@ internal fun EmberTotdHubOverlay(
                     Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF223441)).padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("#${e.rank} ${e.displayName} · ${EmberEngine.carSpecById(e.carId).name}", fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFFFFF1D4))
                         Text(EmberEngine.formatLapMillis(e.bestTimeMs), fontFamily = BarlowCondensed, fontSize = 16.sp, color = Color(0xFFFFD06F))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EmberLanHubOverlay(
+    ui: EmberHudUiState,
+    onStartHost: (displayName: String, trackId: Int, matchMode: EmberLanMatchMode) -> Unit,
+    onLaunchHostedMatch: () -> Unit,
+    onJoinHost: (hostIp: String, port: Int, inviteCode: String, displayName: String, asSpectator: Boolean) -> Unit,
+    onCloseSession: () -> Unit,
+    onBack: () -> Unit,
+) {
+    var driverName by remember { mutableStateOf(ui.settings.clubName.ifBlank { "Driver" }) }
+    var hostMode by remember { mutableStateOf(EmberLanMatchMode.LAN_RACE) }
+    var hostTrackId by remember { mutableIntStateOf(ui.trackIndex.coerceIn(0, EmberEngine.FOUNDRY_TRACK_ID)) }
+    var tabHost by remember { mutableStateOf(true) }
+    var joinIp by remember { mutableStateOf("") }
+    var joinPort by remember { mutableStateOf("") }
+    var joinCode by remember { mutableStateOf("") }
+
+    val lanSt = ui.lanStatus
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xEB0C1620))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 540.dp)
+                .fillMaxSize()
+                .background(Color(0xFF13202D))
+                .border(1.dp, Color(0x44FFF1D4))
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                EmberSlantedTab("<  MENU", selected = false, onClick = onBack, modifier = Modifier.width(88.dp).height(36.dp))
+                Text("LAN WI-FI MULTIPLAYER", fontFamily = BarlowCondensed, fontSize = 24.sp, color = Color(0xFFFFD06F))
+                Text("₹0 OFFLINE", fontFamily = BarlowCondensed, fontSize = 12.sp, color = Color(0xFF66D19E))
+            }
+
+            Text(
+                "Connect both phones to the same Wi-Fi network or mobile hotspot. No internet or cloud account required.",
+                fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFEBC294),
+            )
+
+            val lanFieldColors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Color(0xFFFFF1D4),
+                unfocusedTextColor = Color(0xFFFFF1D4),
+                focusedBorderColor = Color(0xFFFFD06F),
+                unfocusedBorderColor = Color(0x66FFF1D4),
+                focusedLabelColor = Color(0xFFFFD06F),
+                unfocusedLabelColor = Color(0xFFEBC294),
+                cursorColor = Color(0xFFFFD06F),
+            )
+            OutlinedTextField(
+                value = driverName,
+                onValueChange = { driverName = it.take(18) },
+                label = { Text("Your Driver Name") },
+                singleLine = true,
+                colors = lanFieldColors,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                EmberSlantedTab("HOST ROOM", selected = tabHost, onClick = { tabHost = true }, modifier = Modifier.weight(1f).height(36.dp))
+                EmberSlantedTab("JOIN / WATCH (${ui.discoveredLanHosts.size})", selected = !tabHost, onClick = { tabHost = false }, modifier = Modifier.weight(1f).height(36.dp))
+            }
+
+            if (lanSt is EmberLanStatus.Error) {
+                Text("ERROR: ${lanSt.message}", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFFF7A66))
+            }
+
+            when {
+                lanSt is EmberLanStatus.HostingLobby -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().background(Color(0xFF0E1A26)).border(1.dp, Color(0xFF66D19E)).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("ROOM OPEN · BROADCASTING ON LAN", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFF66D19E))
+                        Text("IP: ${lanSt.hostIp}  ·  PORT: ${lanSt.port}", fontFamily = BarlowCondensed, fontSize = 18.sp, color = Color(0xFFFFF1D4))
+                        Text("ONE-TIME CODE: ${lanSt.inviteCode}", fontFamily = BarlowCondensed, fontSize = 24.sp, color = Color(0xFFFFD06F))
+                        Text("TRACK: ${EmberEngine.tracks[lanSt.trackId].name.uppercase()} · ${lanSt.matchMode.label}", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFEBC294))
+                        Text(
+                            "RACER: ${lanSt.guestName ?: "Waiting for friend…"}  ·  SPECTATORS: ${lanSt.spectatorCount}/2 (Read-only)",
+                            fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFF9CE8FF),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        EmberActionButton(
+                            label = if (lanSt.guestName != null) "START LAN MATCH >>" else "WAITING FOR RACER…",
+                            accent = lanSt.guestName != null,
+                            onClick = { if (lanSt.guestName != null) onLaunchHostedMatch() },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                        )
+                        EmberSlantedTab("CLOSE ROOM", selected = false, onClick = onCloseSession, modifier = Modifier.fillMaxWidth().height(34.dp))
+                    }
+                }
+                lanSt is EmberLanStatus.JoinedLobby -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().background(Color(0xFF0E1A26)).border(1.dp, Color(0xFFFFD06F)).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("JOINED ${lanSt.hostName.uppercase()}'S ROOM", fontFamily = BarlowCondensed, fontSize = 20.sp, color = Color(0xFFFFD06F))
+                        Text("ROLE: ${lanSt.role.label} ${if (lanSt.role == EmberLanRole.SPECTATOR) "(Read-only · No rewards)" else "(Racer)"}", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFF9CE8FF))
+                        Text("TRACK: ${EmberEngine.tracks[lanSt.trackId].name.uppercase()} · ${lanSt.matchMode.label}", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFEBC294))
+                        Text("Waiting for host to launch countdown…", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFFFF1D4))
+                        EmberSlantedTab("LEAVE ROOM", selected = false, onClick = onCloseSession, modifier = Modifier.fillMaxWidth().height(34.dp))
+                    }
+                }
+                lanSt is EmberLanStatus.Connecting -> {
+                    Text("Connecting to ${lanSt.target}…", fontFamily = BarlowCondensed, fontSize = 18.sp, color = Color(0xFFFFD06F))
+                }
+                tabHost -> {
+                    Text("MODE", fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFFFFD06F))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        EmberLanMatchMode.entries.forEach { mm ->
+                            EmberSlantedTab(mm.label, selected = hostMode == mm, onClick = { hostMode = mm }, modifier = Modifier.height(34.dp))
+                        }
+                    }
+                    Text(hostMode.description, fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFEBC294))
+
+                    Text("TRACK (${EmberEngine.tracks[hostTrackId].name.uppercase()})", fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFFFFD06F))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        for (tid in 0..EmberEngine.FOUNDRY_TRACK_ID) {
+                            EmberSlantedTab(EmberEngine.tracks[tid].name, selected = hostTrackId == tid, onClick = { hostTrackId = tid }, modifier = Modifier.height(32.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    EmberActionButton(
+                        label = "OPEN LAN ROOM >>",
+                        accent = true,
+                        onClick = { onStartHost(driverName, hostTrackId, hostMode) },
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                    )
+                }
+                else -> {
+                    Text("DISCOVERED ON THIS WI-FI", fontFamily = BarlowCondensed, fontSize = 15.sp, color = Color(0xFFFFD06F))
+                    if (ui.discoveredLanHosts.isEmpty()) {
+                        Text("Scanning UDP port 41975… Or enter Host IP / Port / Code below.", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFEBC294))
+                    } else {
+                        ui.discoveredLanHosts.forEach { b: EmberLanBeacon ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF1A2A38))
+                                    .border(1.dp, Color(0xFF66D19E))
+                                    .clickable {
+                                        joinIp = b.hostIp
+                                        joinPort = b.port.toString()
+                                        joinCode = b.inviteCode
+                                    }
+                                    .padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column {
+                                    Text("${b.hostName.uppercase()} · ${EmberEngine.tracks.getOrNull(b.trackId)?.name ?: "Track"}", fontFamily = BarlowCondensed, fontSize = 16.sp, color = Color(0xFFFFF1D4))
+                                    Text("${b.hostIp}:${b.port} · ${b.matchMode.label} · Tap to fill", fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFEBC294))
+                                }
+                                Text(if (b.acceptingRacers) "OPEN" else "WATCH", fontFamily = BarlowCondensed, fontSize = 14.sp, color = Color(0xFF66D19E))
+                            }
+                        }
+                    }
+
+                    val joinFieldColors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color(0xFFFFF1D4),
+                        unfocusedTextColor = Color(0xFFFFF1D4),
+                        focusedBorderColor = Color(0xFFFFD06F),
+                        unfocusedBorderColor = Color(0x66FFF1D4),
+                        focusedLabelColor = Color(0xFFFFD06F),
+                        unfocusedLabelColor = Color(0xFFEBC294),
+                        cursorColor = Color(0xFFFFD06F),
+                    )
+                    OutlinedTextField(value = joinIp, onValueChange = { joinIp = it.trim() }, label = { Text("Host IP (e.g. 192.168.43.1)") }, singleLine = true, colors = joinFieldColors, modifier = Modifier.fillMaxWidth())
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = joinPort, onValueChange = { joinPort = it.filter(Char::isDigit).take(5) }, label = { Text("Port") }, singleLine = true, colors = joinFieldColors, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = joinCode, onValueChange = { joinCode = it.uppercase().take(6) }, label = { Text("Invite Code") }, singleLine = true, colors = joinFieldColors, modifier = Modifier.weight(1f))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EmberActionButton(
+                            label = "JOIN RACER >>",
+                            accent = true,
+                            onClick = { onJoinHost(joinIp, joinPort.toIntOrNull() ?: 0, joinCode, driverName, false) },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                        )
+                        EmberSlantedTab(
+                            label = "SPECTATE\n(READ-ONLY)",
+                            selected = false,
+                            onClick = { onJoinHost(joinIp, joinPort.toIntOrNull() ?: 0, joinCode, driverName, true) },
+                            modifier = Modifier.weight(0.9f).height(48.dp),
+                        )
                     }
                 }
             }

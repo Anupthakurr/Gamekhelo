@@ -250,7 +250,7 @@ class EmberPhysicsTest {
         assertTrue(EmberEngine.carCatalog.any { it.id == "ferrari_corsa" })
         assertTrue(EmberEngine.carCatalog.any { it.id == "lambo_toro" })
         assertTrue(EmberEngine.carCatalog.any { it.id == "porsche_gt3" })
-        assertEquals(7, EmberEngine.tracks.size)
+        assertEquals(8, EmberEngine.tracks.size)
 
         // Check every car can start and drive cleanly without NaN or bounds violation
         for (spec in EmberEngine.carCatalog) {
@@ -1223,5 +1223,60 @@ class EmberPhysicsTest {
         val s3 = EmberM3Systems.nightCupStages[2]
         assertTrue("Night cup mixes forward, reversed and mirrored stages", !s1.reversed && s2.reversed && s3.mirrored)
         assertEquals(EmberEngine.FOUNDRY_TRACK_ID, s3.trackId)
+    }
+
+    @Test
+    fun `m4 lan rules enforce constant time invites read only spectator and forfeit outcomes`() {
+        assertTrue(EmberLanRules.constantTimeEquals("AB12CD", "AB12CD"))
+        assertFalse(EmberLanRules.constantTimeEquals("AB12CD", "AB12CE"))
+        assertFalse(EmberLanRules.constantTimeEquals("AB12CD", "AB12"))
+        assertFalse(EmberLanRules.constantTimeEquals(null, "AB12CD"))
+
+        assertTrue(EmberLanRules.isSpectatorInputAllowed(EmberLanRole.HOST))
+        assertTrue(EmberLanRules.isSpectatorInputAllowed(EmberLanRole.RACER))
+        assertFalse("Spectator must never hold input authority", EmberLanRules.isSpectatorInputAllowed(EmberLanRole.SPECTATOR))
+        assertFalse("Spectator must never earn race rewards", EmberLanRules.canReceiveRewards(EmberLanRole.SPECTATOR))
+
+        val hostWonByTime = EmberLanRules.resolveOutcome(21_400L, 22_900L, false, false, "Host", "Guest")
+        assertEquals(EmberLanRole.HOST, hostWonByTime.winnerRole)
+        val guestWonByForfeit = EmberLanRules.resolveOutcome(0L, 0L, true, false, "Host", "Guest")
+        assertEquals(EmberLanRole.RACER, guestWonByForfeit.winnerRole)
+        assertTrue(guestWonByForfeit.headline.contains("FORFEIT"))
+        val hostWonByForfeit = EmberLanRules.resolveOutcome(0L, 0L, false, true, "Host", "Guest")
+        assertEquals(EmberLanRole.HOST, hostWonByForfeit.winnerRole)
+        val ongoing = EmberLanRules.resolveOutcome(0L, 0L, false, false, "Host", "Guest")
+        assertFalse(ongoing.finished)
+    }
+
+    @Test
+    fun `m4 stunt trial uses isolated low gravity physics zero traffic and excludes achievements`() {
+        val run = EmberEngine.newRun(
+            track = 0, // intentionally pass track 0; STUNT_TRIAL forces STUNT_TRACK_ID
+            mode = EmberMode.STUNT_TRIAL,
+            trafficDensity = EmberTrafficDensity.HIGH,
+        )
+        assertEquals(EmberEngine.STUNT_TRACK_ID, run.track)
+        assertEquals("Skyline Stunt Bowl", run.t.name)
+        assertTrue("Stunt Bowl must use low gravity physics", run.config.rampGravityMs2 < 10.0)
+        assertTrue("Stunt Bowl must boost jump arc cap above standard", run.config.rampUpVelCapMs > EmberEngine.STANDARD_CONFIG.rampUpVelCapMs)
+        assertTrue("Stunt Bowl must spawn zero traffic", run.trafficCars.isEmpty())
+        assertTrue("Stunt Bowl must include jump ramps", run.features.any { it.kind == EmberFeatureKind.JUMP_RAMP })
+
+        run.cars[0].finish = 28.5
+        val achEval = EmberAchievements.evaluateAfterRun(
+            alreadyUnlocked = emptySet(),
+            existingProgress = emptyMap(),
+            run = run,
+            place = 1,
+            totalCars = 4,
+            maxCleanSpeedKmh = 275,
+            wallScrapes = 0,
+            rivalBumps = 0,
+            usedServicePark = false,
+            customTuneSaved = true,
+            tookBreakwaterRamp = true,
+            tookBreakwaterFlatOrMirrored = true,
+        )
+        assertTrue("Unranked stunt trial must never unlock achievements", achEval.newlyUnlocked.isEmpty())
     }
 }

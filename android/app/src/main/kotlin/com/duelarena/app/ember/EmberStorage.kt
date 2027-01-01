@@ -144,6 +144,8 @@ data class EmberSettings(
     val nightCupStage: Int = 0,
     val nightCupPoints: Int = 0,
     val nightCupWins: Int = 0,
+    // M4 Isolated Stunt Trial PB
+    val stuntBestTimeMs: Long = 0L,
 )
 
 class EmberStorage(private val context: Context) {
@@ -266,6 +268,7 @@ class EmberStorage(private val context: Context) {
         val nightCupStage: Int = 0,
         val nightCupPoints: Int = 0,
         val nightCupWins: Int = 0,
+        val stuntBestTimeMs: Long = 0L,
     )
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -376,6 +379,7 @@ class EmberStorage(private val context: Context) {
                 p[Keys.BEST_4] ?: 0L,
                 0L,
                 0L,
+                0L,
             ),
             bestTimesMs = listOf(
                 p[Keys.V3_BEST_0] ?: 0L,
@@ -385,6 +389,7 @@ class EmberStorage(private val context: Context) {
                 p[Keys.V3_BEST_4] ?: 0L,
                 p[Keys.BREAKWATER_BEST_MS] ?: 0L,
                 p[Keys.V3_BEST_6] ?: 0L,
+                0L,
             ),
             breakwaterBestTimeMs = p[Keys.BREAKWATER_BEST_MS] ?: 0L,
             breakwaterDryBestTimeMs = p[Keys.BREAKWATER_DRY_BEST_MS] ?: (p[Keys.BREAKWATER_BEST_MS] ?: 0L),
@@ -426,6 +431,7 @@ class EmberStorage(private val context: Context) {
             nightCupStage = m2Ext.nightCupStage.coerceIn(0, 2),
             nightCupPoints = m2Ext.nightCupPoints,
             nightCupWins = m2Ext.nightCupWins,
+            stuntBestTimeMs = m2Ext.stuntBestTimeMs,
         )
     }
 
@@ -561,6 +567,7 @@ class EmberStorage(private val context: Context) {
                 nightCupStage = m2Ext.nightCupStage.coerceIn(0, 2),
                 nightCupPoints = m2Ext.nightCupPoints,
                 nightCupWins = m2Ext.nightCupWins,
+                stuntBestTimeMs = m2Ext.stuntBestTimeMs,
             )
             val next = transform(current)
             p[Keys.AUTO] = next.autoThrottle
@@ -663,6 +670,7 @@ class EmberStorage(private val context: Context) {
                     nightCupStage = next.nightCupStage.coerceIn(0, 2),
                     nightCupPoints = next.nightCupPoints,
                     nightCupWins = next.nightCupWins,
+                    stuntBestTimeMs = next.stuntBestTimeMs,
                 ),
             )
         }
@@ -677,7 +685,7 @@ class EmberStorage(private val context: Context) {
         wetCondition: Boolean = false,
         nightCondition: Boolean = false,
     ) {
-        if (track !in 0 until EmberEngine.tracks.size || finishMillis <= 0L) return
+        if (track !in 0 until EmberEngine.tracks.size || finishMillis <= 0L || track == EmberEngine.STUNT_TRACK_ID) return
         context.emberDataStore.edit { p ->
             // Retain v2 PBs in BEST_0..4 separately, v3 tracks 0..4 in V3_BEST_0..4,
             // and separate dry vs wet vs night-rain records for Breakwater Sprint
@@ -761,7 +769,7 @@ class EmberStorage(private val context: Context) {
         mirrored: Boolean = false,
         classicHandling: Boolean = false,
     ): EmberGhostRecording? = withContext(Dispatchers.IO) {
-        if (track !in 0 until EmberEngine.tracks.size) return@withContext null
+        if (track !in 0 until EmberEngine.tracks.size || track == EmberEngine.STUNT_TRACK_ID) return@withContext null
         val file = ghostFile(track, laps, reversed, mirrored, classicHandling)
         if (!file.exists()) return@withContext null
         runCatching {

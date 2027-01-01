@@ -22,8 +22,22 @@ object EmberEngine {
     const val DT: Double = 1.0 / 120.0
     const val BREAKWATER_TRACK_ID: Int = 5
     const val FOUNDRY_TRACK_ID: Int = 6
+    const val STUNT_TRACK_ID: Int = 7
 
     val STANDARD_CONFIG = EmberRaceConfig()
+    val STUNT_CONFIG = EmberRaceConfig(
+        cruiseTopSpeedKmh = 216.0,
+        boostTopSpeedKmh = 268.0,
+        startingNitro = 1.0,
+        boostFullDrainSec = 3.2,
+        rampLipHeightM = 1.48,
+        rampSlopeMult = 0.145,
+        rampUpVelCapMs = 14.8,
+        rampGravityMs2 = 8.4,
+        airSteerFactor = 0.45,
+        rampCleanChargeGain = 0.22,
+        rampRoughSpeedKeep = 0.96,
+    )
     val BREAKWATER_CONFIG = EmberRaceConfig(
         rollingStartSpeedKmh = 115.0,
         cruiseTopSpeedKmh = 205.0,
@@ -47,8 +61,11 @@ object EmberEngine {
         rampRoughSpeedKeep = 0.84,
     )
 
-    fun configForTrack(trackId: Int): EmberRaceConfig =
-        if (trackId == BREAKWATER_TRACK_ID) BREAKWATER_CONFIG else STANDARD_CONFIG
+    fun configForTrack(trackId: Int): EmberRaceConfig = when (trackId) {
+        BREAKWATER_TRACK_ID -> BREAKWATER_CONFIG
+        STUNT_TRACK_ID -> STUNT_CONFIG
+        else -> STANDARD_CONFIG
+    }
 
     val tracks: List<EmberTrack> = listOf(
         EmberTrack(0, "Lake Asahi", 2240, "Shaded tunnel · hairpin · open bridge", 0.43, 0.18, 89.0, 46.0, 4.2, hasTunnels = true),
@@ -109,6 +126,19 @@ object EmberEngine {
             rise = 2.8,
             hasTunnels = false,
             wetBias = 0.25,
+        ),
+        EmberTrack(
+            id = STUNT_TRACK_ID,
+            name = "Skyline Stunt Bowl",
+            len = 1680,
+            desc = "Unranked low-gravity proving ground · isolated physics",
+            a = 0.16,
+            b = 0.08,
+            l = 96.0,
+            k = 48.0,
+            rise = 4.6,
+            hasTunnels = false,
+            wetBias = 0.0,
         ),
     )
 
@@ -291,7 +321,7 @@ object EmberEngine {
     fun mix(a: Double, b: Double, t: Double): Double = a + (b - a) * t
 
     fun defaultLapsForMode(mode: EmberMode): Int = when (mode) {
-        EmberMode.DRAG, EmberMode.OPEN_ROAM, EmberMode.RALLY, EmberMode.LONG_DRIVE, EmberMode.ENDURANCE -> 1
+        EmberMode.DRAG, EmberMode.OPEN_ROAM, EmberMode.RALLY, EmberMode.LONG_DRIVE, EmberMode.ENDURANCE, EmberMode.STUNT_TRIAL -> 1
         EmberMode.TIME, EmberMode.DUEL, EmberMode.COOP_RELAY -> 2
         else -> 3
     }
@@ -357,6 +387,16 @@ object EmberEngine {
                     isTimberViaduct = false,
                     isHairpin = hairpin,
                     lakeDir = 1,
+                    dappledForest = false,
+                )
+            }
+            STUNT_TRACK_ID -> {
+                EmberSectorInfo(
+                    inTunnel = false,
+                    isBridge = u in 780.0..960.0,
+                    isTimberViaduct = false,
+                    isHairpin = false,
+                    lakeDir = 0,
                     dappledForest = false,
                 )
             }
@@ -561,6 +601,18 @@ object EmberEngine {
                 EmberRoadFeature(s = 950.0, x = 2.25 * flip, halfW = 1.65, length = 22.0, kind = EmberFeatureKind.JUMP_RAMP),
             )
         }
+        if (t.id == STUNT_TRACK_ID) {
+            return listOf(
+                EmberRoadFeature(s = 190.0, x = 0.0, halfW = 1.6, length = 18.0, kind = EmberFeatureKind.BOOST_PAD),
+                EmberRoadFeature(s = 260.0, x = 0.0, halfW = 2.2, length = 24.0, kind = EmberFeatureKind.JUMP_RAMP),
+                EmberRoadFeature(s = 560.0, x = -1.6 * flip, halfW = 1.6, length = 18.0, kind = EmberFeatureKind.BOOST_PAD),
+                EmberRoadFeature(s = 640.0, x = -1.6 * flip, halfW = 2.1, length = 24.0, kind = EmberFeatureKind.JUMP_RAMP),
+                EmberRoadFeature(s = 980.0, x = 1.6 * flip, halfW = 1.6, length = 18.0, kind = EmberFeatureKind.BOOST_PAD),
+                EmberRoadFeature(s = 1060.0, x = 1.6 * flip, halfW = 2.1, length = 24.0, kind = EmberFeatureKind.JUMP_RAMP),
+                EmberRoadFeature(s = 1360.0, x = 0.0, halfW = 1.7, length = 20.0, kind = EmberFeatureKind.BOOST_PAD),
+                EmberRoadFeature(s = 1430.0, x = 0.0, halfW = 2.4, length = 26.0, kind = EmberFeatureKind.JUMP_RAMP),
+            )
+        }
         val out = mutableListOf<EmberRoadFeature>()
         if (isDrag) {
             var ds = 260.0
@@ -725,9 +777,13 @@ object EmberEngine {
         enduranceSeed: Int = 2027,
         customPins: List<EmberCustomFeaturePin> = emptyList(),
     ): EmberRun {
-        val rawBase = customTrack ?: tracks.getOrNull(track) ?: error("Invalid Ember track index: $track")
+        val rawBase = if (mode == EmberMode.STUNT_TRIAL) {
+            tracks[STUNT_TRACK_ID]
+        } else {
+            customTrack ?: tracks.getOrNull(track) ?: error("Invalid Ember track index: $track")
+        }
         val continuousMode = mode == EmberMode.OPEN_ROAM || mode == EmberMode.LONG_DRIVE || mode == EmberMode.ENDURANCE
-        val resolvedLaps = if (classicHandling || mode == EmberMode.DRAG || mode == EmberMode.RALLY || continuousMode || rawBase.id == BREAKWATER_TRACK_ID) {
+        val resolvedLaps = if (classicHandling || mode == EmberMode.DRAG || mode == EmberMode.RALLY || mode == EmberMode.STUNT_TRIAL || continuousMode || rawBase.id == BREAKWATER_TRACK_ID) {
             1
         } else if (laps > 0) {
             laps.coerceIn(1, 5)
@@ -746,7 +802,7 @@ object EmberEngine {
         val clampedLevel = level.coerceIn(0, 2)
         val count = when {
             mode == EmberMode.SPLIT_SCREEN -> carCount.coerceIn(2, 6)
-            mode == EmberMode.TIME || mode == EmberMode.DUEL || mode == EmberMode.COOP_RELAY || mode == EmberMode.RALLY || mode == EmberMode.ENDURANCE -> 1
+            mode == EmberMode.TIME || mode == EmberMode.DUEL || mode == EmberMode.COOP_RELAY || mode == EmberMode.RALLY || mode == EmberMode.ENDURANCE || mode == EmberMode.STUNT_TRIAL -> 1
             mode == EmberMode.OPEN_ROAM || mode == EmberMode.LONG_DRIVE || mode == EmberMode.SPECTATE_SABOTAGE -> carCount.coerceIn(4, 6)
             else -> carCount.coerceIn(2, 6)
         }
@@ -826,12 +882,12 @@ object EmberEngine {
             cars[0].x = 0.0
         }
         val requiredNodes = totalDistance + 632
-        val road = if (roadCache != null && roadCache.size >= requiredNodes && !classicHandling && !t.reversed && !t.mirrored && customTrack == null && mode != EmberMode.DRAG) {
+        val road = if (roadCache != null && roadCache.size >= requiredNodes && !classicHandling && !t.reversed && !t.mirrored && customTrack == null && mode != EmberMode.DRAG && mode != EmberMode.STUNT_TRIAL) {
             roadCache
         } else {
             makeRoad(t, resolvedLaps)
         }
-        val baseFeatures = if (hazardsEnabled || t.id >= 3 || mode == EmberMode.COOP_RELAY || mode == EmberMode.SPECTATE_SABOTAGE || customPins.isNotEmpty()) {
+        val baseFeatures = if (hazardsEnabled || t.id >= 3 || mode == EmberMode.COOP_RELAY || mode == EmberMode.SPECTATE_SABOTAGE || mode == EmberMode.STUNT_TRIAL || customPins.isNotEmpty()) {
             featuresForTrack(
                 t = t,
                 isOffroad = mode == EmberMode.OFFROAD,
@@ -858,7 +914,7 @@ object EmberEngine {
         val startNode = road[80]
         val endLapNode = road.getOrElse(80 + t.len) { road.last() }
         return EmberRun(
-            track = track,
+            track = if (mode == EmberMode.STUNT_TRIAL) STUNT_TRACK_ID else track,
             t = t,
             road = road,
             mode = mode,
@@ -888,7 +944,7 @@ object EmberEngine {
             relayHandoverS = totalDistance * 0.50,
             trafficDensity = trafficDensity,
             patrolAggression = patrolAggression,
-            trafficCars = if (trafficDensity != EmberTrafficDensity.OFF && mode != EmberMode.DRAG && mode != EmberMode.RALLY && rawBase.id != BREAKWATER_TRACK_ID) {
+            trafficCars = if (trafficDensity != EmberTrafficDensity.OFF && mode != EmberMode.DRAG && mode != EmberMode.RALLY && mode != EmberMode.STUNT_TRIAL && rawBase.id != BREAKWATER_TRACK_ID && rawBase.id != STUNT_TRACK_ID) {
                 EmberM3Systems.deterministicTrafficForSeed(enduranceSeed + t.id * 31, trafficDensity, t.len)
             } else mutableListOf(),
             pursuitState = EmberPursuitState(
@@ -2251,6 +2307,7 @@ enum class EmberMode(val wireName: String, val label: String, val description: S
     OPEN_ROAM("roam", "FREE ROAM", "Endless looping highway with impromptu street duels & stars."),
     LONG_DRIVE("long_drive", "LONG DRIVE", "Connected region cruise with road forks & scenic viewpoints."),
     ENDURANCE("endurance", "ENDURANCE", "60s seeded clock · hit sector gates before time runs out."),
+    STUNT_TRIAL("stunt", "STUNT TRIAL", "Unranked low-gravity closed proving bowl · physics, ghosts & scores isolated."),
     SPECTATE_SABOTAGE("spectate", "SPECTATE", "Watch AI drivers race & vote to trigger rain or obstacles."),
 }
 

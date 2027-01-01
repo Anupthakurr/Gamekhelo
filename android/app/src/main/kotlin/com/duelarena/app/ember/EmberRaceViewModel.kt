@@ -32,6 +32,11 @@ import com.duelarena.core.EmberForkOffer
 import com.duelarena.core.EmberGhostBuilder
 import com.duelarena.core.EmberGhostPlayer
 import com.duelarena.core.EmberInput
+import com.duelarena.core.EmberLanBeacon
+import com.duelarena.core.EmberLanMatchMode
+import com.duelarena.core.EmberLanOutcome
+import com.duelarena.core.EmberLanRole
+import com.duelarena.core.EmberLanRules
 import com.duelarena.core.EmberLocalTrack
 import com.duelarena.core.EmberM3Systems
 import com.duelarena.core.EmberMode
@@ -89,6 +94,7 @@ enum class EmberScreenPhase {
     CAREER_HUB,
     TRACK_EDITOR,
     TOTD_HUB,
+    LAN_HUB,
     RALLY_SERVICE,
     TOUCH_EDITOR,
     RACING,
@@ -253,6 +259,19 @@ data class EmberHudUiState(
     val nearbyRoamDuelRival: String? = null,
     val nearbyRoamDuelCarIdx: Int = -1,
     val activeNightCupStage: Int? = null,
+    // M4 LAN Multiplayer, Private Roam Duels, Read-Only Spectators & Isolated Stunt Trial
+    val lanStatus: EmberLanStatus = EmberLanStatus.Idle,
+    val discoveredLanHosts: List<EmberLanBeacon> = emptyList(),
+    val isLanSession: Boolean = false,
+    val lanRole: EmberLanRole = EmberLanRole.HOST,
+    val lanMatchMode: EmberLanMatchMode = EmberLanMatchMode.LAN_RACE,
+    val lanOutcome: EmberLanOutcome? = null,
+    val lanPeerName: String? = null,
+    val lanIncomingDuelFrom: String? = null,
+    val lanPrivateDuelAccepted: Boolean = false,
+    val lanRematchRequestedByLocal: Boolean = false,
+    val lanRematchRequestedByRemote: Boolean = false,
+    val isStuntTrial: Boolean = false,
 )
 
 class EmberRaceViewModel(
@@ -263,6 +282,10 @@ class EmberRaceViewModel(
     val controlState = EmberControlState()
     val audioEngine = EmberAudioEngine(context)
     val localMusicPlayer = EmberLocalMusicPlayer(context)
+    val lanManager = EmberLanSessionManager(viewModelScope)
+    private var lastLanLaunchNonce = 0L
+    private var lanPoseTickCounter = 0
+    private var lanFinishSent = false
     private val playlistQueue = EmberPlaylistQueue()
     @Volatile private var localMusicAuditioning = false
     private var syncedLocalTracksRef: List<EmberLocalTrack>? = null
@@ -388,7 +411,7 @@ class EmberRaceViewModel(
                 val titleNow = resolvedCurrentMusicTitle(s)
                 synchronized(stateLock) {
                     val phase = _ui.value.phase
-                    if (needsMenuRebuild && (phase == EmberScreenPhase.MENU || phase == EmberScreenPhase.GARAGE || phase == EmberScreenPhase.TRACK_EDITOR || phase == EmberScreenPhase.TOTD_HUB)) {
+                    if (needsMenuRebuild && (phase == EmberScreenPhase.MENU || phase == EmberScreenPhase.GARAGE || phase == EmberScreenPhase.TRACK_EDITOR || phase == EmberScreenPhase.TOTD_HUB || phase == EmberScreenPhase.LAN_HUB)) {
                         val cur = _ui.value
                         activeRun = buildMenuPreviewRun(cur.trackIndex, cur.mode, cur.level, s.raceCarCount, s.selectedCarId)
                         _ui.update {
@@ -423,6 +446,16 @@ class EmberRaceViewModel(
         }
         localMusicPlayer.onRequestAutoAdvance = { handleLocalTrackAutoAdvance() }
         localMusicPlayer.onTrackLoadError = { badUri -> removeInvalidLocalTrack(badUri) }
+        viewModelScope.launch {
+            lanManager.discoveredHosts.collect { hosts ->
+                _ui.update { it.copy(discoveredLanHosts = hosts) }
+            }
+        }
+        viewModelScope.launch {
+            lanManager.status.collect { lStatus ->
+                handleLanStatusUpdate(lStatus)
+            }
+        }
         audioEngine.start()
         controlState.onTouchStateChanged = {
             _ui.update { cur ->
@@ -950,6 +983,139 @@ class EmberRaceViewModel(
     }
 
     fun closeTotdHub() { _ui.update { it.copy(phase = EmberScreenPhase.MENU) } }
+
+    fun openLanHub() {
+        lanManager.startDiscovery()
+        _ui.update { it.copy(phase = EmberScreenPhase.LAN_HUB) }
+    }
+
+    fun closeLanHub() {
+        lanManager.stopDiscovery()
+        _ui.update { it.copy(phase = EmberScreenPhase.MENU) }
+    }
+
+    fun startLanHost(displayName: String, trackId: Int, matchMode: EmberLanMatchMode) {
+        val safeTrack = trackId.coerceIn(0, EmberEngine.FOUNDRY_TRACK_ID)
+        lanManager.startHosting(
+            displayName = displayName,
+            carId = latestSettings.selectedCarId,
+            trackId = safeTrack,
+            matchMode = matchMode,
+        )
+    }
+
+    fun launchHostedLanMatch() {
+        lanManager.launchHostedLanMatch()
+    }
+
+    fun joinLanHost(hostIp: String, port: Int, inviteCode: String, displayName: String, asSpectator: Boolean) {
+        lanManager.joinSession(
+            hostIp = hostIp,
+            port = port,
+            inviteCode = inviteCode,
+            displayName = displayName,
+            carId = latestSettings.selectedCarId,
+            asSpectator = asSpectator,
+        )
+    }
+
+    fun sendLanPrivateDuelInvite() {
+        lanManager.sendPrivateDuelInvite()
+    }
+
+    fun respondLanPrivateDuelInvite(accepted: Boolean) {
+        lanManager.respondPrivateDuelInvite(accepted)
+    }
+
+    fun requestLanRematch() {
+        lanManager.requestRematch()
+    }
+
+    fun exitLanSession() {
+        lanManager.closeSession(notify = true)
+        lastLanLaunchNonce = 0L
+        _ui.update {
+            it.copy(
+                phase = EmberScreenPhase.MENU,
+                isLanSession = false,
+                lanOutcome = null,
+                lanIncomingDuelFrom = null,
+                lanPrivateDuelAccepted = false,
+                lanRematchRequestedByLocal = false,
+                lanRematchRequestedByRemote = false,
+            )
+        }
+    }
+
+    private fun handleLanStatusUpdate(lStatus: EmberLanStatus) {
+        when (lStatus) {
+            is EmberLanStatus.ActiveMatch -> {
+                val peer = if (lStatus.role == EmberLanRole.HOST) lStatus.remoteGuest else lStatus.remoteHost
+                val outcome = EmberLanRules.resolveOutcome(
+                    hostFinishMs = lStatus.remoteHost.finishMillis,
+                    guestFinishMs = lStatus.remoteGuest.finishMillis,
+                    hostForfeited = lStatus.remoteHost.forfeited,
+                    guestForfeited = lStatus.remoteGuest.forfeited,
+                    hostName = lStatus.remoteHost.name,
+                    guestName = lStatus.remoteGuest.name,
+                )
+                val shouldLaunch = lStatus.launchNonce != 0L && lStatus.launchNonce != lastLanLaunchNonce
+                if (shouldLaunch) {
+                    lastLanLaunchNonce = lStatus.launchNonce
+                    lanFinishSent = false
+                    lanPoseTickCounter = 0
+                    val mode = if (lStatus.matchMode == EmberLanMatchMode.LAN_ROAM_DUEL) EmberMode.OPEN_ROAM else EmberMode.TIME
+                    _ui.update {
+                        it.copy(
+                            lanStatus = lStatus,
+                            isLanSession = true,
+                            lanRole = lStatus.role,
+                            lanMatchMode = lStatus.matchMode,
+                            lanPeerName = peer.name,
+                            lanOutcome = null,
+                            lanIncomingDuelFrom = lStatus.incomingDuelOfferFrom,
+                            lanPrivateDuelAccepted = lStatus.activePrivateDuelAccepted,
+                            lanRematchRequestedByLocal = lStatus.rematchRequestedByLocal,
+                            lanRematchRequestedByRemote = lStatus.rematchRequestedByRemote,
+                            trackIndex = lStatus.trackId.coerceIn(0, EmberEngine.FOUNDRY_TRACK_ID),
+                            mode = mode,
+                        )
+                    }
+                    lanManager.stopDiscovery()
+                    startFreshRun(
+                        track = lStatus.trackId.coerceIn(0, EmberEngine.FOUNDRY_TRACK_ID),
+                        mode = mode,
+                        level = 1,
+                        duelTurn = 1,
+                        p1Millis = 0L,
+                        carCount = if (mode == EmberMode.OPEN_ROAM) 2 else 1,
+                        isOnline = false,
+                        overrideLaps = 1,
+                    )
+                } else {
+                    val peerForfeited = lStatus.remoteHost.forfeited || lStatus.remoteGuest.forfeited
+                    _ui.update { cur ->
+                        val nextPhase = if ((outcome.finished && peerForfeited && cur.phase == EmberScreenPhase.RACING) ||
+                            (lStatus.role == EmberLanRole.SPECTATOR && outcome.finished && cur.phase == EmberScreenPhase.RACING)
+                        ) EmberScreenPhase.RESULT else cur.phase
+                        cur.copy(
+                            phase = nextPhase,
+                            lanStatus = lStatus,
+                            lanOutcome = if (outcome.finished) outcome else cur.lanOutcome,
+                            lanIncomingDuelFrom = lStatus.incomingDuelOfferFrom,
+                            lanPrivateDuelAccepted = lStatus.activePrivateDuelAccepted,
+                            lanRematchRequestedByLocal = lStatus.rematchRequestedByLocal,
+                            lanRematchRequestedByRemote = lStatus.rematchRequestedByRemote,
+                            lanPeerName = peer.name,
+                        )
+                    }
+                }
+            }
+            else -> {
+                _ui.update { it.copy(lanStatus = lStatus) }
+            }
+        }
+    }
 
     fun toggleReversedTrack() {
         updateSetting { it.copy(reversedTrack = !it.reversedTrack) }
@@ -1670,15 +1836,16 @@ class EmberRaceViewModel(
         val s = latestSettings
         val effWeather = overrideWeather ?: resolvedWeather()
         val effTimeOfDay = overrideTimeOfDay ?: resolvedTimeOfDay()
+        val effectiveTrack = if (mode == EmberMode.STUNT_TRIAL) EmberEngine.STUNT_TRACK_ID else track
         val resolvedLaps = when {
-            s.classicHandling || mode == EmberMode.DRAG || mode == EmberMode.OPEN_ROAM || mode == EmberMode.RALLY || mode == EmberMode.LONG_DRIVE || mode == EmberMode.ENDURANCE || track == EmberEngine.BREAKWATER_TRACK_ID -> 1
+            s.classicHandling || mode == EmberMode.DRAG || mode == EmberMode.OPEN_ROAM || mode == EmberMode.RALLY || mode == EmberMode.LONG_DRIVE || mode == EmberMode.ENDURANCE || mode == EmberMode.STUNT_TRIAL || effectiveTrack == EmberEngine.BREAKWATER_TRACK_ID -> 1
             overrideLaps != null -> overrideLaps.coerceIn(1, 5)
             s.selectedLaps > 0 -> s.selectedLaps.coerceIn(1, 5)
             else -> EmberEngine.defaultLapsForMode(mode)
         }
         val revFlag = overrideReversed ?: (if (isOnline) false else s.reversedTrack)
         val mirFlag = overrideMirrored ?: (if (isOnline) false else s.mirroredTrack)
-        val customCfg = overrideCustomCfg ?: if (isOnline) null else activeCustomTrackConfig()
+        val customCfg = if (mode == EmberMode.STUNT_TRIAL) null else (overrideCustomCfg ?: if (isOnline) null else activeCustomTrackConfig())
         val customTrack = customCfg?.let { EmberEngine.makeTrackFromCustom(it).copy(classicV2 = s.classicHandling) }
         val baseTransformed = customTrack?.let { EmberEngine.transformTrack(it, revFlag, mirFlag) }
 
@@ -1695,22 +1862,22 @@ class EmberRaceViewModel(
             val road = when {
                 baseTransformed != null -> EmberEngine.makeRoad(baseTransformed, resolvedLaps)
                 mode == EmberMode.DRAG -> EmberEngine.makeRoad(
-                    EmberEngine.tracks[track].copy(len = 1050, a = 0.0, b = 0.0, rise = 0.0, extraTurnAmp = 0.0, hasTunnels = false, classicV2 = s.classicHandling),
+                    EmberEngine.tracks[effectiveTrack].copy(len = 1050, a = 0.0, b = 0.0, rise = 0.0, extraTurnAmp = 0.0, hasTunnels = false, classicV2 = s.classicHandling),
                     laps = 1,
                 )
                 revFlag || mirFlag -> EmberEngine.makeRoad(
-                    EmberEngine.transformTrack(EmberEngine.tracks[track].copy(classicV2 = s.classicHandling), revFlag, mirFlag),
+                    EmberEngine.transformTrack(EmberEngine.tracks[effectiveTrack].copy(classicV2 = s.classicHandling), revFlag, mirFlag),
                     resolvedLaps,
                 )
-                else -> roadForTrack(track, resolvedLaps, s.classicHandling)
+                else -> roadForTrack(effectiveTrack, resolvedLaps, s.classicHandling)
             }
             val loadedGhost = if (mode == EmberMode.TIME && !isOnline && customTrack == null) {
-                storage.loadPersonalGhost(track, resolvedLaps, revFlag, mirFlag, s.classicHandling)
+                storage.loadPersonalGhost(effectiveTrack, resolvedLaps, revFlag, mirFlag, s.classicHandling)
             } else null
-            val routePts = sampleNormalizedRoute(road, (baseTransformed ?: EmberEngine.tracks[track]).len)
+            val routePts = sampleNormalizedRoute(road, (baseTransformed ?: EmberEngine.tracks[effectiveTrack]).len)
             synchronized(stateLock) {
                 activeRun = EmberEngine.newRun(
-                    track = track,
+                    track = effectiveTrack,
                     mode = mode,
                     level = level,
                     roadCache = road,
@@ -1776,8 +1943,8 @@ class EmberRaceViewModel(
                 lastImpactRemaining = 0.0
                 replayPlayer = null
                 spectateCarIdx = 0
-                ghostBuilder = if (!isOnline && customTrack == null) {
-                    EmberGhostBuilder(track, resolvedLaps, revFlag, mirFlag, s.classicHandling)
+                ghostBuilder = if (!isOnline && customTrack == null && mode != EmberMode.STUNT_TRIAL) {
+                    EmberGhostBuilder(effectiveTrack, resolvedLaps, revFlag, mirFlag, s.classicHandling)
                 } else null
                 ghostPlayer = loadedGhost?.let { EmberGhostPlayer(it) }
                 _ui.update {
@@ -1787,13 +1954,14 @@ class EmberRaceViewModel(
                         isFinishReplay = false,
                         routeMapPoints = routePts,
                         mode = mode,
-                        trackIndex = track,
+                        trackIndex = activeRun.track,
                         customTrackName = customTrack?.name,
                         level = level,
                         duelPlayer = duelTurn,
                         player1FinishMillis = p1Millis,
                         player2FinishMillis = 0L,
                         isOnlineSprint = isOnline,
+                        isStuntTrial = activeRun.mode == EmberMode.STUNT_TRIAL || activeRun.track == EmberEngine.STUNT_TRACK_ID,
                         isTotdRun = activeTotdRun,
                         isRelayHandover = false,
                         relayLeg = 1,
@@ -2265,7 +2433,7 @@ class EmberRaceViewModel(
             val rawElapsedSec = (nowNs - lastFrameTickNs) / 1_000_000_000.0
             lastFrameTickNs = nowNs
 
-            if (phase == EmberScreenPhase.MENU || phase == EmberScreenPhase.GARAGE || phase == EmberScreenPhase.CAREER_HUB || phase == EmberScreenPhase.TRACK_EDITOR || phase == EmberScreenPhase.TOTD_HUB) {
+            if (phase == EmberScreenPhase.MENU || phase == EmberScreenPhase.GARAGE || phase == EmberScreenPhase.CAREER_HUB || phase == EmberScreenPhase.TRACK_EDITOR || phase == EmberScreenPhase.TOTD_HUB || phase == EmberScreenPhase.LAN_HUB) {
                 if (!settings.reducedMotion && r.cars.isNotEmpty() && phase != EmberScreenPhase.PHOTO_MODE) {
                     for (car in r.cars) {
                         car.s = (car.s + min(rawElapsedSec, 0.05) * 8.0) % max(200.0, r.t.len - 200.0)
@@ -2390,6 +2558,25 @@ class EmberRaceViewModel(
             }
 
             val dtClamped = min(max(0.0, rawElapsedSec), 0.05)
+            val uiSnapLan = _ui.value
+            if (uiSnapLan.isLanSession && uiSnapLan.lanRole == EmberLanRole.SPECTATOR) {
+                val lanActive = uiSnapLan.lanStatus as? EmberLanStatus.ActiveMatch
+                if (lanActive != null && r.cars.isNotEmpty()) {
+                    val h = lanActive.remoteHost
+                    r.cars[0].apply {
+                        s = h.s; x = h.x; v = h.v; yaw = h.yaw; roll = h.roll
+                        steer = h.steer; jumpY = h.jumpY; brake = h.brake; boost = h.boost
+                    }
+                    wheelAngles[0] += (h.v * dtClamped / 0.365).toFloat()
+                    r.time += dtClamped
+                }
+                countdownRemainingSec = 0.0
+                introSweepSec = 0.0
+                syncAudioAndMusicLocked(r, sfxActive = false, boostActive = false)
+                pushRenderSnapshotLocked(isPortrait = false)
+                publishHudLocked(nowNs, force = false)
+                return
+            }
             accumulatorSec += dtClamped
             val manualInput = controlState.snapshot(settings)
             if (activeBendShowcase && (manualInput.turn != 0.0 || manualInput.brake || manualInput.boost)) {
@@ -2456,6 +2643,19 @@ class EmberRaceViewModel(
                 }
                 if (r.tick % 12 == 0 && fullReplayFrames.size < 2400 && r.mode != EmberMode.SPECTATE_SABOTAGE) {
                     fullReplayFrames += (r.time to buildRenderPosesLocked(r))
+                }
+                val lanActiveSnap = lanManager.status.value as? EmberLanStatus.ActiveMatch
+                if (lanActiveSnap != null && EmberLanRules.isSpectatorInputAllowed(lanActiveSnap.role)) {
+                    lanPoseTickCounter++
+                    if (lanPoseTickCounter >= 6) {
+                        lanPoseTickCounter = 0
+                        lanManager.sendPose(
+                            s = player.s, x = player.x, v = player.v,
+                            yaw = player.yaw, roll = player.roll, steer = player.steer,
+                            jumpY = player.jumpY, brake = player.brake, boost = player.boost,
+                            tick = r.tick,
+                        )
+                    }
                 }
                 if (r.mode == EmberMode.RALLY && activePaceCalls.isNotEmpty()) {
                     val leadSec = (EmberPaceLead.entries.firstOrNull { it.name == settings.paceNoteLead } ?: EmberPaceLead.NORMAL).leadSec
@@ -2684,6 +2884,73 @@ class EmberRaceViewModel(
                     remainingMeters = 0,
                     topSpeedKmh = maxSpeedObservedKmh,
                     boostTotalSec = r.boostTime.toFloat(),
+                    leftHeld = false, rightHeld = false, brakeHeld = false, boostHeld = false, gasHeld = false,
+                )
+            }
+            pushRenderSnapshotLocked(isPortrait = false)
+            return
+        }
+
+        // Isolated unranked Stunt Trial: NEVER writes ghosts, achievements, rivals, wear, XP or Credits!
+        if (r.mode == EmberMode.STUNT_TRIAL || r.track == EmberEngine.STUNT_TRACK_ID) {
+            val prevStuntPb = st.settings.stuntBestTimeMs
+            val isNewStuntPb = finishMillis > 0L && (prevStuntPb == 0L || finishMillis < prevStuntPb)
+            if (isNewStuntPb) {
+                viewModelScope.launch { storage.updateSettings { it.copy(stuntBestTimeMs = finishMillis) } }
+            }
+            _ui.update {
+                it.copy(
+                    phase = EmberScreenPhase.RESULT,
+                    isStuntTrial = true,
+                    currentFinishMillis = finishMillis,
+                    isNewBest = isNewStuntPb,
+                    pbDeltaMillis = if (prevStuntPb > 0L) finishMillis - prevStuntPb else null,
+                    sectorSplitsMs = player.sectorSplitsMs.toList(),
+                    place = 1,
+                    speedKmh = (player.v * 3.6).toInt(),
+                    remainingMeters = 0,
+                    topSpeedKmh = maxSpeedObservedKmh,
+                    boostTotalSec = r.boostTime.toFloat(),
+                    lastEarnedXp = 0,
+                    lastEarnedCredits = 0,
+                    newAchievements = emptyList(),
+                    hasLastReplay = fullReplayFrames.size >= 4 || finishReplayFrames.size >= 8,
+                    leftHeld = false, rightHeld = false, brakeHeld = false, boostHeld = false, gasHeld = false,
+                )
+            }
+            pushRenderSnapshotLocked(isPortrait = false)
+            return
+        }
+
+        // LAN 1v1 Multiplayer Finish: broadcast finish, resolve outcome, never mutate offline achievements/ghosts
+        if (st.isLanSession) {
+            if (!lanFinishSent && EmberLanRules.canReceiveRewards(st.lanRole)) {
+                lanFinishSent = true
+                lanManager.sendFinish(finishMillis, maxSpeedObservedKmh)
+            }
+            val curLan = lanManager.status.value as? EmberLanStatus.ActiveMatch
+            val outcome = curLan?.let {
+                EmberLanRules.resolveOutcome(
+                    hostFinishMs = if (it.role == EmberLanRole.HOST) finishMillis else it.remoteHost.finishMillis,
+                    guestFinishMs = if (it.role == EmberLanRole.RACER) finishMillis else it.remoteGuest.finishMillis,
+                    hostForfeited = it.remoteHost.forfeited,
+                    guestForfeited = it.remoteGuest.forfeited,
+                    hostName = it.remoteHost.name,
+                    guestName = it.remoteGuest.name,
+                )
+            }
+            _ui.update {
+                it.copy(
+                    phase = EmberScreenPhase.RESULT,
+                    currentFinishMillis = finishMillis,
+                    lanOutcome = outcome,
+                    speedKmh = (player.v * 3.6).toInt(),
+                    remainingMeters = 0,
+                    topSpeedKmh = maxSpeedObservedKmh,
+                    lastEarnedXp = if (EmberLanRules.canReceiveRewards(st.lanRole)) 100 else 0,
+                    lastEarnedCredits = if (EmberLanRules.canReceiveRewards(st.lanRole)) 120 else 0,
+                    newAchievements = emptyList(),
+                    hasLastReplay = false,
                     leftHeld = false, rightHeld = false, brakeHeld = false, boostHeld = false, gasHeld = false,
                 )
             }
@@ -3015,7 +3282,45 @@ class EmberRaceViewModel(
     private fun pushRenderSnapshotLocked(isPortrait: Boolean) {
         val r = activeRun
         val st = _ui.value
-        val poses = buildRenderPosesLocked(r)
+        val lanPeers = buildList {
+            val lActive = lanManager.status.value as? EmberLanStatus.ActiveMatch
+            if (lActive != null) {
+                if (lActive.role == EmberLanRole.HOST) {
+                    val g = lActive.remoteGuest
+                    add(
+                        EmberRenderCarPose(
+                            index = 77, specId = g.carId, s = g.s, x = g.x, jumpY = g.jumpY,
+                            v = g.v, yaw = g.yaw, roll = g.roll, steer = g.steer, brake = g.brake,
+                            boost = g.boost, surge = if (g.boost) 0.5 else 0.0, slide = 0.0,
+                            wheelAngleRad = (r.time * g.v / 0.365).toFloat(), paintIndex = 4,
+                        ),
+                    )
+                } else {
+                    if (lActive.role == EmberLanRole.RACER) {
+                        val h = lActive.remoteHost
+                        add(
+                            EmberRenderCarPose(
+                                index = 77, specId = h.carId, s = h.s, x = h.x, jumpY = h.jumpY,
+                                v = h.v, yaw = h.yaw, roll = h.roll, steer = h.steer, brake = h.brake,
+                                boost = h.boost, surge = if (h.boost) 0.5 else 0.0, slide = 0.0,
+                                wheelAngleRad = (r.time * h.v / 0.365).toFloat(), paintIndex = 1,
+                            ),
+                        )
+                    } else {
+                        val g = lActive.remoteGuest
+                        add(
+                            EmberRenderCarPose(
+                                index = 78, specId = g.carId, s = g.s, x = g.x, jumpY = g.jumpY,
+                                v = g.v, yaw = g.yaw, roll = g.roll, steer = g.steer, brake = g.brake,
+                                boost = g.boost, surge = if (g.boost) 0.5 else 0.0, slide = 0.0,
+                                wheelAngleRad = (r.time * g.v / 0.365).toFloat(), paintIndex = 4,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        val poses = buildRenderPosesLocked(r) + lanPeers
         val ghostCar = ghostPlayer?.car?.let { gc ->
             EmberRenderCarPose(
                 index = 1,
@@ -3071,7 +3376,7 @@ class EmberRaceViewModel(
                 cars = poses,
                 focusCarIndex = if (r.mode == EmberMode.SPECTATE_SABOTAGE) spectateCarIdx.coerceIn(0, poses.lastIndex.coerceAtLeast(0)) else 0,
                 ghostCar = ghostCar,
-                isMenuPreview = ph == EmberScreenPhase.MENU || ph == EmberScreenPhase.GARAGE || ph == EmberScreenPhase.CAREER_HUB || ph == EmberScreenPhase.TRACK_EDITOR || ph == EmberScreenPhase.TOTD_HUB,
+                isMenuPreview = ph == EmberScreenPhase.MENU || ph == EmberScreenPhase.GARAGE || ph == EmberScreenPhase.CAREER_HUB || ph == EmberScreenPhase.TRACK_EDITOR || ph == EmberScreenPhase.TOTD_HUB || ph == EmberScreenPhase.LAN_HUB,
                 isPortrait = isPortrait,
                 isFinishReplay = activeFinishReplayMode && ph == EmberScreenPhase.REPLAY,
                 farCamera = latestSettings.farCamera,
@@ -3232,6 +3537,7 @@ class EmberRaceViewModel(
                         ?.let { it.rivalName ?: it.spec.name }
                 } else null,
                 activeNightCupStage = activeNightCupStageIdx,
+                isStuntTrial = r.mode == EmberMode.STUNT_TRIAL || r.track == EmberEngine.STUNT_TRACK_ID,
             )
         }
     }
@@ -3351,6 +3657,7 @@ class EmberRaceViewModel(
     }
 
     override fun onCleared() {
+        lanManager.closeSession(notify = false)
         audioEngine.stop()
         localMusicPlayer.release()
         super.onCleared()
