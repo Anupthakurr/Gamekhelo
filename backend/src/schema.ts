@@ -40,6 +40,7 @@ export const SCHEMA_STATEMENTS: ReadonlyArray<string> = [
     user_id TEXT PRIMARY KEY,
     display_name TEXT NOT NULL,
     avatar_id TEXT NOT NULL DEFAULT 'ring',
+    avatar_data TEXT,
     deletion_code_hash TEXT UNIQUE,
     rating INTEGER NOT NULL DEFAULT 1000,
     coins INTEGER NOT NULL DEFAULT 0,
@@ -245,4 +246,23 @@ export const SCHEMA_STATEMENTS: ReadonlyArray<string> = [
     used_at_ms INTEGER NOT NULL,
     PRIMARY KEY (livery_id, user_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS follows (
+    follower_id TEXT NOT NULL,
+    followed_id TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (follower_id, followed_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_follows_followed ON follows(followed_id)`,
+  `CREATE TABLE IF NOT EXISTS match_invites (
+    invite_id TEXT PRIMARY KEY,
+    from_user_id TEXT NOT NULL,
+    to_user_id TEXT NOT NULL,
+    game_id TEXT NOT NULL,
+    options_json TEXT,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    created_at_ms INTEGER NOT NULL,
+    expires_at_ms INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_invites_to ON match_invites(to_user_id, status, expires_at_ms)`,
+  `CREATE INDEX IF NOT EXISTS idx_invites_from ON match_invites(from_user_id, status, expires_at_ms)`,
 ];

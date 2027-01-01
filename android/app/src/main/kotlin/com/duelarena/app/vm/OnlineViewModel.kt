@@ -19,9 +19,11 @@ import com.duelarena.core.CosmeticItemDto
 import com.duelarena.core.GameStatus
 import com.duelarena.core.LeaderboardEntryDto
 import com.duelarena.core.LiveryDto
+import com.duelarena.core.MatchInviteDto
 import com.duelarena.core.OnlineMatchRecordDto
 import com.duelarena.core.OnlineMatchSnapshot
 import com.duelarena.core.PlayerMark
+import com.duelarena.core.PlayerSummaryDto
 import com.duelarena.core.ProfileDto
 import com.duelarena.core.TotdStatusDto
 import com.duelarena.core.TournamentDto
@@ -85,6 +87,10 @@ data class OnlineUiState(
     val history: List<OnlineMatchRecordDto> = emptyList(),
     val tournaments: List<TournamentDto> = emptyList(),
     val cosmetics: List<CosmeticItemDto> = emptyList(),
+    val players: List<PlayerSummaryDto> = emptyList(),
+    val playerFilterMode: String = "ALL", // ALL, ONLINE, FOLLOWING
+    val incomingInvites: List<MatchInviteDto> = emptyList(),
+    val outgoingInvites: List<MatchInviteDto> = emptyList(),
     val deletionCodePreview: String? = null,
     val errorBanner: String? = null,
     val infoBanner: String? = null,
@@ -176,8 +182,14 @@ class OnlineViewModel(
         if (!api.isConfigured) return
         viewModelScope.launch {
             _ui.update { it.copy(isBusy = true, errorBanner = null) }
-            val desiredName = prefs.settingsFlow.first().displayName
-            when (val res = api.createGuestSession(desiredName)) {
+            val curSettings = prefs.settingsFlow.first()
+            when (
+                val res = api.createGuestSession(
+                    displayName = curSettings.displayName,
+                    avatarId = curSettings.avatarId,
+                    avatarData = curSettings.avatarData.ifBlank { null },
+                )
+            ) {
                 is ApiOutcome.Ok -> {
                     val auth = res.value
                     token = auth.token
@@ -190,6 +202,8 @@ class OnlineViewModel(
                             profile = ProfileDto(
                                 userId = auth.userId,
                                 displayName = auth.displayName,
+                                avatarId = auth.avatarId,
+                                avatarData = auth.avatarData,
                                 rating = auth.rating,
                                 tier = com.duelarena.core.RankTier.fromRating(auth.rating).label,
                                 coins = auth.coins,
@@ -575,7 +589,118 @@ class OnlineViewModel(
             if (cos is ApiOutcome.Ok) _ui.update { it.copy(cosmetics = cos.value) }
             val prof = api.fetchProfile(t)
             if (prof is ApiOutcome.Ok) _ui.update { it.copy(profile = prof.value, displayName = prof.value.displayName) }
+            val playersRes = api.fetchPlayers(t)
+            if (playersRes is ApiOutcome.Ok) _ui.update { it.copy(players = playersRes.value) }
+            val invRes = api.fetchInvites(t)
+            if (invRes is ApiOutcome.Ok) {
+                _ui.update { it.copy(incomingInvites = invRes.value.incoming, outgoingInvites = invRes.value.outgoing) }
+            }
         }
+    }
+
+    fun saveProfile(displayName: String? = null, avatarId: String? = null, avatarData: String? = null) {
+        viewModelScope.launch {
+            val cleanedName = displayName?.trim()?.take(18)
+            if (!cleanedName.isNullOrEmpty()) prefs.setDisplayName(cleanedName)
+            if (avatarId != null) prefs.setAvatarId(avatarId)
+            if (avatarData != null) prefs.setAvatarData(avatarData)
+            val t = token ?: return@launch
+            when (val res = api.updateProfile(t, cleanedName?.ifEmpty { null }, avatarId, avatarData)) {
+                is ApiOutcome.Ok -> {
+                    val p = res.value
+                    _ui.update {
+                        it.copy(
+                            displayName = p.displayName,
+                            profile = p,
+                            infoBanner = "Profile saved!",
+                            errorBanner = null,
+                        )
+                    }
+                    refreshPlayers()
+                }
+                is ApiOutcome.Failure -> _ui.update { it.copy(errorBanner = res.message) }
+                is ApiOutcome.Unavailable -> Unit
+            }
+        }
+    }
+
+    fun refreshPlayers(query: String = "") {
+        val t = token ?: return
+        viewModelScope.launch {
+            when (val res = api.fetchPlayers(t, query)) {
+                is ApiOutcome.Ok -> _ui.update { it.copy(players = res.value) }
+                is ApiOutcome.Failure -> _ui.update { it.copy(errorBanner = res.message) }
+                is ApiOutcome.Unavailable -> _ui.update { it.copy(errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
+            }
+            val invRes = api.fetchInvites(t)
+            if (invRes is ApiOutcome.Ok) {
+                _ui.update { it.copy(incomingInvites = invRes.value.incoming, outgoingInvites = invRes.value.outgoing) }
+            }
+        }
+    }
+
+    fun setPlayerFilter(mode: String) {
+        _ui.update { it.copy(playerFilterMode = mode) }
+    }
+
+    fun toggleFollow(player: PlayerSummaryDto) {
+        val t = token ?: return
+        viewModelScope.launch {
+            val res = if (player.isFollowing) {
+                api.unfollowPlayer(t, player.userId)
+            } else {
+                api.followPlayer(t, player.userId)
+            }
+            when (res) {
+                is ApiOutcome.Ok -> {
+                    val nowFollowing = !player.isFollowing
+                    _ui.update { cur ->
+                        cur.copy(
+                            players = cur.players.map {
+                                if (it.userId == player.userId) it.copy(isFollowing = nowFollowing) else it
+                            },
+                            infoBanner = if (nowFollowing) "Following ${player.displayName}" else "Unfollowed ${player.displayName}",
+                            errorBanner = null,
+                        )
+                    }
+                }
+                is ApiOutcome.Failure -> _ui.update { it.copy(errorBanner = res.message) }
+                is ApiOutcome.Unavailable -> _ui.update { it.copy(errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
+            }
+        }
+    }
+
+    fun sendMatchInvite(targetUserId: String, targetName: String) {
+        val st = _ui.value
+        val isEmber = st.selectedOnlineGameId == "ember"
+        val sent = api.sendEnvelope(
+            WsEnvelope(
+                type = "invite_send",
+                targetUserId = targetUserId,
+                gameId = if (isEmber) "ember" else st.selectedGame.id,
+                rulesVersion = 1,
+                emberTrack = if (isEmber) st.emberTrack else null,
+                emberCarCount = if (isEmber) st.emberCarCount else null,
+                emberLevel = if (isEmber) st.emberLevel else null,
+                coopRelay = if (isEmber) st.emberCoopRelay else null,
+            )
+        )
+        if (sent) {
+            _ui.update { it.copy(infoBanner = "Invite sent to $targetName!", errorBanner = null) }
+        } else {
+            _ui.update { it.copy(errorBanner = "Not connected right now — try again in a moment.") }
+        }
+    }
+
+    fun acceptInvite(inviteId: String) {
+        val sent = api.sendEnvelope(WsEnvelope(type = "invite_accept", inviteId = inviteId))
+        if (!sent) {
+            _ui.update { it.copy(errorBanner = "Not connected right now — try again in a moment.") }
+        }
+    }
+
+    fun declineInvite(inviteId: String) {
+        api.sendEnvelope(WsEnvelope(type = "invite_decline", inviteId = inviteId))
     }
 
     fun joinClub(clubId: String) {
@@ -703,6 +828,20 @@ class OnlineViewModel(
                         waitingByGame = env.waitingByGame ?: cur.waitingByGame,
                         onlinePlayers = env.onlinePlayers ?: cur.onlinePlayers,
                         errorBanner = null,
+                    )
+                }
+                refreshPlayers()
+            }
+            "invite_state" -> {
+                val incoming = env.incomingInvites.orEmpty()
+                val outgoing = env.outgoingInvites.orEmpty()
+                val prevIds = _ui.value.incomingInvites.map { it.inviteId }.toSet()
+                val newest = incoming.firstOrNull { it.inviteId !in prevIds }
+                _ui.update { cur ->
+                    cur.copy(
+                        incomingInvites = incoming,
+                        outgoingInvites = outgoing,
+                        infoBanner = if (newest != null) "${newest.fromName} invited you to play!" else cur.infoBanner,
                     )
                 }
             }

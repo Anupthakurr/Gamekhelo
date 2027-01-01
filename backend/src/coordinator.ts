@@ -41,6 +41,7 @@ interface UserRow {
   user_id: string;
   display_name: string;
   avatar_id?: string;
+  avatar_data?: string | null;
   deletion_code_hash?: string | null;
   rating: number;
   coins: number;
@@ -124,9 +125,12 @@ interface WsIncoming {
   finishMillis?: number;
   topSpeedKmh?: number;
   sabotageKind?: string;
+  targetUserId?: string;
+  inviteId?: string;
 }
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const INVITE_TTL_MS = 2 * 60 * 1000;
 const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
 
 /**
@@ -170,6 +174,7 @@ export class DuelArenaCoordinator {
       `ALTER TABLE matches ADD COLUMN end_reason TEXT`,
       `ALTER TABLE match_actions ADD COLUMN response_json TEXT`,
       `ALTER TABLE history ADD COLUMN game_id TEXT NOT NULL DEFAULT 'grid'`,
+      `ALTER TABLE users ADD COLUMN avatar_data TEXT`,
     ];
     for (const alter of optionalAlters) {
       try {
@@ -324,13 +329,27 @@ export class DuelArenaCoordinator {
   }
 
   private sanitizeName(raw: unknown): string {
-    // No arbitrary free-text public usernames in the India Play launch; use curated aliases only.
-    if (typeof raw === 'string' && CURATED_ALIASES.includes(raw.trim())) {
-      return raw.trim();
+    if (typeof raw === 'string') {
+      const cleaned = raw
+        .replace(/[^a-zA-Z0-9 _.-]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 18);
+      if (cleaned.length >= 2) return cleaned;
     }
     const buf = new Uint8Array(1);
     crypto.getRandomValues(buf);
     return CURATED_ALIASES[buf[0] % CURATED_ALIASES.length];
+  }
+
+  private sanitizeAvatarData(raw: unknown): string | null | undefined {
+    if (raw === undefined) return undefined;
+    if (raw === null || raw === '') return null;
+    if (typeof raw !== 'string') return undefined;
+    const trimmed = raw.trim();
+    if (trimmed.length > 18_000) return undefined;
+    if (!/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) return undefined;
+    return trimmed;
   }
 
   private sanitizeAvatar(raw: unknown): string {
@@ -362,6 +381,8 @@ export class DuelArenaCoordinator {
     this.sql.exec(`DELETE FROM totd_entries WHERE user_id = ?`, userId);
     this.sql.exec(`DELETE FROM liveries WHERE creator_user_id = ?`, userId);
     this.sql.exec(`DELETE FROM livery_uses WHERE user_id = ?`, userId);
+    this.sql.exec(`DELETE FROM follows WHERE follower_id = ? OR followed_id = ?`, userId, userId);
+    this.sql.exec(`DELETE FROM match_invites WHERE from_user_id = ? OR to_user_id = ?`, userId, userId);
     this.sql.exec(`DELETE FROM users WHERE user_id = ?`, userId);
   }
 
@@ -421,6 +442,8 @@ export class DuelArenaCoordinator {
     return {
       userId: u.user_id,
       displayName: u.display_name,
+      avatarId: u.avatar_id ?? 'ring',
+      avatarData: u.avatar_data ?? null,
       rating: u.rating,
       tier: tierFromRating(u.rating),
       coins: u.coins,
@@ -462,20 +485,22 @@ export class DuelArenaCoordinator {
       if (!this.checkRateLimit(`guest:${ip}`, 15, 60_000)) {
         return this.jsonResponse({ code: 'RATE_LIMITED', message: 'Too many sign-in attempts. Please wait.' }, 429);
       }
-      const body = (await request.json().catch(() => ({}))) as { displayName?: unknown; avatarId?: unknown };
+      const body = (await request.json().catch(() => ({}))) as { displayName?: unknown; avatarId?: unknown; avatarData?: unknown };
       const name = this.sanitizeName(body.displayName);
       const avatarId = this.sanitizeAvatar(body.avatarId);
+      const avatarData = this.sanitizeAvatarData(body.avatarData) ?? null;
       const userId = generateShortId('u');
       const token = generateSessionToken();
       const verifier = await sha256Hex(token);
       const now = this.now();
 
       this.sql.exec(
-        `INSERT INTO users (user_id, display_name, avatar_id, rating, coins, wins, losses, draws, unlocked_cosmetics, equipped_board_style, created_at_ms, updated_at_ms)
-         VALUES (?, ?, ?, ?, 0, 0, 0, 0, '[]', 'navy', ?, ?)`,
+        `INSERT INTO users (user_id, display_name, avatar_id, avatar_data, rating, coins, wins, losses, draws, unlocked_cosmetics, equipped_board_style, created_at_ms, updated_at_ms)
+         VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0, '[]', 'navy', ?, ?)`,
         userId,
         name,
         avatarId,
+        avatarData,
         DEFAULT_RATING,
         now,
         now,
@@ -496,6 +521,8 @@ export class DuelArenaCoordinator {
       return this.jsonResponse({
         userId,
         displayName: name,
+        avatarId,
+        avatarData,
         token,
         rating: DEFAULT_RATING,
         coins: 0,
@@ -666,11 +693,120 @@ export class DuelArenaCoordinator {
     }
 
     if (path === '/api/profile' && request.method === 'PATCH') {
-      const body = (await request.json().catch(() => ({}))) as { displayName?: unknown };
-      const nextName = this.sanitizeName(body.displayName);
-      this.sql.exec(`UPDATE users SET display_name = ?, updated_at_ms = ? WHERE user_id = ?`, nextName, this.now(), user.user_id);
+      if (!this.checkRateLimit(`prof:${user.user_id}`, 10, 30_000)) {
+        return this.jsonResponse({ code: 'RATE_LIMITED', message: 'Slow down a bit before saving again.' }, 429);
+      }
+      const body = (await request.json().catch(() => ({}))) as { displayName?: unknown; avatarId?: unknown; avatarData?: unknown };
+      const nextName = body.displayName !== undefined ? this.sanitizeName(body.displayName) : user.display_name;
+      const nextAvatarId = body.avatarId !== undefined ? this.sanitizeAvatar(body.avatarId) : (user.avatar_id ?? 'ring');
+      const parsedData = this.sanitizeAvatarData(body.avatarData);
+      if (body.avatarData !== undefined && body.avatarData !== null && body.avatarData !== '' && parsedData === undefined) {
+        return this.jsonResponse({ code: 'BAD_AVATAR', message: 'Profile photo is too large or unsupported.' }, 400);
+      }
+      const nextAvatarData = parsedData === undefined ? (user.avatar_data ?? null) : parsedData;
+      this.sql.exec(
+        `UPDATE users SET display_name = ?, avatar_id = ?, avatar_data = ?, updated_at_ms = ? WHERE user_id = ?`,
+        nextName,
+        nextAvatarId,
+        nextAvatarData,
+        this.now(),
+        user.user_id,
+      );
       const updated = this.sql.exec<UserRow>(`SELECT * FROM users WHERE user_id = ?`, user.user_id).one();
       return this.jsonResponse(this.toProfileDto(updated));
+    }
+
+    if (path === '/api/players' && request.method === 'GET') {
+      if (!this.checkRateLimit(`players:${user.user_id}`, 20, 10_000)) {
+        return this.jsonResponse({ code: 'RATE_LIMITED', message: 'Please wait a moment before refreshing.' }, 429);
+      }
+      const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+      const onlineIds = this.getOnlineUserIdSet();
+      const followingSet = new Set(
+        this.sql.exec<{ followed_id: string }>(`SELECT followed_id FROM follows WHERE follower_id = ?`, user.user_id)
+          .toArray()
+          .map((r) => r.followed_id),
+      );
+      const followersSet = new Set(
+        this.sql.exec<{ follower_id: string }>(`SELECT follower_id FROM follows WHERE followed_id = ?`, user.user_id)
+          .toArray()
+          .map((r) => r.follower_id),
+      );
+      const blockedRows = this.sql.exec<{ blocker_id: string; blocked_id: string }>(
+        `SELECT blocker_id, blocked_id FROM blocks WHERE blocker_id = ? OR blocked_id = ?`,
+        user.user_id,
+        user.user_id,
+      ).toArray();
+      const excluded = new Set<string>([user.user_id]);
+      for (const b of blockedRows) {
+        excluded.add(b.blocker_id);
+        excluded.add(b.blocked_id);
+      }
+      const rows = this.sql.exec<UserRow>(
+        `SELECT user_id, display_name, avatar_id, avatar_data, rating, wins, losses, draws FROM users ORDER BY updated_at_ms DESC LIMIT 120`,
+      ).toArray();
+      const items = rows
+        .filter((r) => !excluded.has(r.user_id))
+        .filter((r) => !q || r.display_name.toLowerCase().includes(q) || r.user_id.toLowerCase().includes(q))
+        .map((r) => ({
+          userId: r.user_id,
+          displayName: r.display_name,
+          avatarId: r.avatar_id ?? 'ring',
+          avatarData: r.avatar_data ?? null,
+          rating: r.rating,
+          tier: tierFromRating(r.rating),
+          wins: r.wins,
+          losses: r.losses,
+          draws: r.draws,
+          isOnline: onlineIds.has(r.user_id),
+          isFollowing: followingSet.has(r.user_id),
+          followsYou: followersSet.has(r.user_id),
+        }));
+      items.sort((a, b) => {
+        if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
+        if (a.isFollowing !== b.isFollowing) return a.isFollowing ? -1 : 1;
+        return b.rating - a.rating;
+      });
+      return this.jsonResponse(items.slice(0, 40));
+    }
+
+    if (path === '/api/follows' && request.method === 'POST') {
+      if (!this.checkRateLimit(`follow:${user.user_id}`, 20, 30_000)) {
+        return this.jsonResponse({ code: 'RATE_LIMITED', message: 'Slow down a bit.' }, 429);
+      }
+      const body = (await request.json().catch(() => ({}))) as { targetUserId?: unknown };
+      const targetId = typeof body.targetUserId === 'string' ? body.targetUserId.trim() : '';
+      if (!targetId || targetId === user.user_id) {
+        return this.jsonResponse({ code: 'BAD_TARGET', message: 'Invalid player.' }, 400);
+      }
+      const target = this.sql.exec<{ user_id: string }>(`SELECT user_id FROM users WHERE user_id = ?`, targetId).toArray()[0];
+      if (!target) return this.jsonResponse({ code: 'NOT_FOUND', message: 'Player not found.' }, 404);
+      if (this.isBlockedEitherWay(user.user_id, targetId)) {
+        return this.jsonResponse({ code: 'BLOCKED', message: 'Unable to follow this player.' }, 403);
+      }
+      this.sql.exec(
+        `INSERT OR IGNORE INTO follows (follower_id, followed_id, created_at_ms) VALUES (?, ?, ?)`,
+        user.user_id,
+        targetId,
+        this.now(),
+      );
+      const followsYou = this.sql.exec<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM follows WHERE follower_id = ? AND followed_id = ?`,
+        targetId,
+        user.user_id,
+      ).one().cnt > 0;
+      return this.jsonResponse({ ok: true, isFollowing: true, followsYou });
+    }
+
+    const unfollowMatch = path.match(/^\/api\/follows\/([a-zA-Z0-9_-]+)$/);
+    if (unfollowMatch && request.method === 'DELETE') {
+      const targetId = unfollowMatch[1];
+      this.sql.exec(`DELETE FROM follows WHERE follower_id = ? AND followed_id = ?`, user.user_id, targetId);
+      return this.jsonResponse({ ok: true, isFollowing: false });
+    }
+
+    if (path === '/api/invites' && request.method === 'GET') {
+      return this.jsonResponse(this.buildInviteListsForUser(user.user_id));
     }
 
     const clubJoinMatch = path.match(/^\/api\/clubs\/([a-z0-9_]+)\/join$/);
@@ -998,6 +1134,7 @@ export class DuelArenaCoordinator {
         serverNowMs: this.now(),
       });
       this.broadcastLobbyStatus();
+      this.sendInviteStateToUser(user.user_id);
       // Handle reconnection immediately if user has an active match
       this.handleUserReconnected(user.user_id, ws);
       return;
@@ -1067,6 +1204,15 @@ export class DuelArenaCoordinator {
         break;
       case 'rematch':
         this.handleRematch(user, ws, typeof msg.matchId === 'string' ? msg.matchId : '');
+        break;
+      case 'invite_send':
+        this.handleInviteSend(user, ws, msg);
+        break;
+      case 'invite_accept':
+        this.handleInviteAccept(user, ws, typeof msg.inviteId === 'string' ? msg.inviteId : '');
+        break;
+      case 'invite_decline':
+        this.handleInviteDecline(user, ws, typeof msg.inviteId === 'string' ? msg.inviteId : '');
         break;
       default:
         this.sendWs(ws, { type: 'error', code: 'UNKNOWN_TYPE', message: 'Unknown command.' });
@@ -1217,6 +1363,10 @@ export class DuelArenaCoordinator {
     this.sql.exec(
       `DELETE FROM match_actions WHERE action_id IN (SELECT action_id FROM match_actions WHERE created_at_ms < ? LIMIT 100)`,
       now - 24 * 60 * 60_000,
+    );
+    this.sql.exec(
+      `DELETE FROM match_invites WHERE invite_id IN (SELECT invite_id FROM match_invites WHERE expires_at_ms < ? LIMIT 50)`,
+      now,
     );
 
     await this.scheduleNextAlarm();
@@ -2242,6 +2392,250 @@ export class DuelArenaCoordinator {
         this.sendWs(ws, payload);
       }
     }
+  }
+
+  private getOnlineUserIdSet(): Set<string> {
+    const connected = new Set<string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as WsAttachment | null;
+      if (att?.userId) connected.add(att.userId);
+    }
+    return connected;
+  }
+
+  private buildInviteListsForUser(userId: string): {
+    incoming: Array<{
+      inviteId: string;
+      fromUserId: string;
+      fromName: string;
+      toUserId: string;
+      toName: string;
+      gameId: string;
+      emberTrack: number;
+      emberCarCount: number;
+      emberLevel: number;
+      coopRelay: boolean;
+      expiresAtMs: number;
+    }>;
+    outgoing: Array<{
+      inviteId: string;
+      fromUserId: string;
+      fromName: string;
+      toUserId: string;
+      toName: string;
+      gameId: string;
+      emberTrack: number;
+      emberCarCount: number;
+      emberLevel: number;
+      coopRelay: boolean;
+      expiresAtMs: number;
+    }>;
+  } {
+    const now = this.now();
+    const mapRow = (r: {
+      invite_id: string;
+      from_user_id: string;
+      from_name: string;
+      to_user_id: string;
+      to_name: string;
+      game_id: string;
+      options_json: string | null;
+      expires_at_ms: number;
+    }) => {
+      let opts: { track?: number; carCount?: number; level?: number; coopRelay?: boolean } = {};
+      if (r.options_json) {
+        try {
+          opts = JSON.parse(r.options_json) as typeof opts;
+        } catch {
+          opts = {};
+        }
+      }
+      return {
+        inviteId: r.invite_id,
+        fromUserId: r.from_user_id,
+        fromName: r.from_name,
+        toUserId: r.to_user_id,
+        toName: r.to_name,
+        gameId: r.game_id,
+        emberTrack: opts.track ?? 0,
+        emberCarCount: opts.carCount ?? 4,
+        emberLevel: opts.level ?? 1,
+        coopRelay: Boolean(opts.coopRelay),
+        expiresAtMs: r.expires_at_ms,
+      };
+    };
+    const incomingRows = this.sql.exec<{
+      invite_id: string; from_user_id: string; from_name: string; to_user_id: string; to_name: string;
+      game_id: string; options_json: string | null; expires_at_ms: number;
+    }>(
+      `SELECT i.invite_id, i.from_user_id, u1.display_name AS from_name, i.to_user_id, u2.display_name AS to_name,
+              i.game_id, i.options_json, i.expires_at_ms
+       FROM match_invites i
+       JOIN users u1 ON u1.user_id = i.from_user_id
+       JOIN users u2 ON u2.user_id = i.to_user_id
+       WHERE i.to_user_id = ? AND i.status = 'PENDING' AND i.expires_at_ms >= ?
+       ORDER BY i.created_at_ms DESC LIMIT 12`,
+      userId,
+      now,
+    ).toArray();
+    const outgoingRows = this.sql.exec<{
+      invite_id: string; from_user_id: string; from_name: string; to_user_id: string; to_name: string;
+      game_id: string; options_json: string | null; expires_at_ms: number;
+    }>(
+      `SELECT i.invite_id, i.from_user_id, u1.display_name AS from_name, i.to_user_id, u2.display_name AS to_name,
+              i.game_id, i.options_json, i.expires_at_ms
+       FROM match_invites i
+       JOIN users u1 ON u1.user_id = i.from_user_id
+       JOIN users u2 ON u2.user_id = i.to_user_id
+       WHERE i.from_user_id = ? AND i.status = 'PENDING' AND i.expires_at_ms >= ?
+       ORDER BY i.created_at_ms DESC LIMIT 12`,
+      userId,
+      now,
+    ).toArray();
+    return {
+      incoming: incomingRows.map(mapRow),
+      outgoing: outgoingRows.map(mapRow),
+    };
+  }
+
+  private sendInviteStateToUser(userId: string): void {
+    const lists = this.buildInviteListsForUser(userId);
+    const payload = {
+      type: 'invite_state',
+      incomingInvites: lists.incoming,
+      outgoingInvites: lists.outgoing,
+    };
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as WsAttachment | null;
+      if (att?.userId === userId) this.sendWs(ws, payload);
+    }
+  }
+
+  private handleInviteSend(user: UserRow, ws: WebSocket, msg: WsIncoming): void {
+    if (!this.checkRateLimit(`invite:${user.user_id}`, 5, 30_000)) {
+      this.sendWs(ws, { type: 'error', code: 'RATE_LIMITED', message: 'Please wait before sending another invite.' });
+      return;
+    }
+    const targetId = typeof msg.targetUserId === 'string' ? msg.targetUserId.trim() : '';
+    if (!targetId || targetId === user.user_id) {
+      this.sendWs(ws, { type: 'error', code: 'BAD_TARGET', message: 'Choose another player to invite.' });
+      return;
+    }
+    const target = this.sql.exec<UserRow>(`SELECT user_id, display_name FROM users WHERE user_id = ?`, targetId).toArray()[0];
+    if (!target) {
+      this.sendWs(ws, { type: 'error', code: 'NOT_FOUND', message: 'Player not found.' });
+      return;
+    }
+    if (this.isBlockedEitherWay(user.user_id, targetId)) {
+      this.sendWs(ws, { type: 'error', code: 'BLOCKED', message: 'Unable to invite this player.' });
+      return;
+    }
+    if (this.findActiveMatchForUser(user.user_id)) {
+      this.sendWs(ws, { type: 'error', code: 'ACTIVE_MATCH', message: 'Finish your current match first.' });
+      return;
+    }
+    if (this.findActiveMatchForUser(targetId)) {
+      this.sendWs(ws, { type: 'error', code: 'TARGET_BUSY', message: `${target.display_name} is already in a match.` });
+      return;
+    }
+    const sel = this.resolveGameSelection(msg.gameId, msg.rulesVersion);
+    if (!sel.ok) {
+      this.sendWs(ws, { type: 'error', code: sel.code, message: sel.message });
+      return;
+    }
+    const cleanTrack = typeof msg.emberTrack === 'number' ? Math.max(0, Math.min(4, Math.trunc(msg.emberTrack))) : 0;
+    const cleanCars = typeof msg.emberCarCount === 'number' ? Math.max(2, Math.min(6, Math.trunc(msg.emberCarCount))) : 4;
+    const cleanLevel = typeof msg.emberLevel === 'number' ? Math.max(0, Math.min(2, Math.trunc(msg.emberLevel))) : 1;
+    const coopRelay = Boolean(msg.coopRelay);
+    const optsJson = sel.gameId === 'ember' ? JSON.stringify({ track: cleanTrack, carCount: cleanCars, level: cleanLevel, coopRelay }) : null;
+    const now = this.now();
+    this.sql.exec(
+      `UPDATE match_invites SET status = 'REPLACED' WHERE from_user_id = ? AND to_user_id = ? AND game_id = ? AND status = 'PENDING'`,
+      user.user_id,
+      targetId,
+      sel.gameId,
+    );
+    const inviteId = generateShortId('inv');
+    this.sql.exec(
+      `INSERT INTO match_invites (invite_id, from_user_id, to_user_id, game_id, options_json, status, created_at_ms, expires_at_ms)
+       VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?)`,
+      inviteId,
+      user.user_id,
+      targetId,
+      sel.gameId,
+      optsJson,
+      now,
+      now + INVITE_TTL_MS,
+    );
+    this.sendInviteStateToUser(user.user_id);
+    this.sendInviteStateToUser(targetId);
+  }
+
+  private handleInviteAccept(user: UserRow, ws: WebSocket, rawInviteId: string): void {
+    const inviteId = rawInviteId.trim();
+    if (!inviteId) return;
+    const now = this.now();
+    const inv = this.sql.exec<{
+      invite_id: string;
+      from_user_id: string;
+      to_user_id: string;
+      game_id: string;
+      options_json: string | null;
+      status: string;
+      expires_at_ms: number;
+    }>(`SELECT * FROM match_invites WHERE invite_id = ?`, inviteId).toArray()[0];
+    if (!inv || inv.to_user_id !== user.user_id || inv.status !== 'PENDING' || inv.expires_at_ms < now) {
+      this.sendWs(ws, { type: 'error', code: 'INVITE_EXPIRED', message: 'That match invite has expired.' });
+      this.sendInviteStateToUser(user.user_id);
+      return;
+    }
+    if (this.isBlockedEitherWay(inv.from_user_id, user.user_id)) {
+      this.sql.exec(`UPDATE match_invites SET status = 'CANCELLED' WHERE invite_id = ?`, inviteId);
+      this.sendWs(ws, { type: 'error', code: 'BLOCKED', message: 'Unable to start this match.' });
+      this.sendInviteStateToUser(user.user_id);
+      this.sendInviteStateToUser(inv.from_user_id);
+      return;
+    }
+    if (this.countActiveMatches() >= this.maxConcurrentMatches()) {
+      this.sendWs(ws, { type: 'error', code: 'CAPACITY', message: 'Server is busy right now. Try again shortly.' });
+      return;
+    }
+    if (this.findActiveMatchForUser(user.user_id) || this.findActiveMatchForUser(inv.from_user_id)) {
+      this.sendWs(ws, { type: 'error', code: 'ACTIVE_MATCH', message: 'One of the players is already in a match.' });
+      return;
+    }
+    this.sql.exec(`UPDATE match_invites SET status = 'ACCEPTED' WHERE invite_id = ?`, inviteId);
+    this.sql.exec(`DELETE FROM queue WHERE user_id IN (?, ?)`, inv.from_user_id, user.user_id);
+    const gameId: OnlineGameId = isOnlineGameId(inv.game_id) ? inv.game_id : 'grid';
+    let emberOpts: { track?: number; carCount?: number; level?: number; coopRelay?: boolean } | undefined;
+    if (inv.options_json) {
+      try {
+        emberOpts = JSON.parse(inv.options_json) as typeof emberOpts;
+      } catch {
+        emberOpts = undefined;
+      }
+    }
+    const matchId = this.createMatch('PRIVATE', gameId, null, inv.from_user_id, user.user_id, undefined, emberOpts);
+    this.broadcastMatch(matchId);
+    this.sendInviteStateToUser(inv.from_user_id);
+    this.sendInviteStateToUser(user.user_id);
+    this.broadcastLobbyStatus();
+    void this.scheduleNextAlarm();
+  }
+
+  private handleInviteDecline(user: UserRow, _ws: WebSocket, rawInviteId: string): void {
+    const inviteId = rawInviteId.trim();
+    if (!inviteId) return;
+    const inv = this.sql.exec<{ invite_id: string; from_user_id: string; to_user_id: string; status: string }>(
+      `SELECT invite_id, from_user_id, to_user_id, status FROM match_invites WHERE invite_id = ?`,
+      inviteId,
+    ).toArray()[0];
+    if (!inv || inv.status !== 'PENDING') return;
+    if (inv.from_user_id !== user.user_id && inv.to_user_id !== user.user_id) return;
+    const nextStatus = inv.from_user_id === user.user_id ? 'CANCELLED' : 'DECLINED';
+    this.sql.exec(`UPDATE match_invites SET status = ? WHERE invite_id = ?`, nextStatus, inviteId);
+    this.sendInviteStateToUser(inv.from_user_id);
+    this.sendInviteStateToUser(inv.to_user_id);
   }
 
   private sendWs(ws: WebSocket, payload: unknown): void {

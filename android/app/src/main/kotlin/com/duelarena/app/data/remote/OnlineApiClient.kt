@@ -5,10 +5,12 @@ import com.duelarena.core.ClubDto
 import com.duelarena.core.CosmeticItemDto
 import com.duelarena.core.DeletionCodeResponse
 import com.duelarena.core.GuestAuthResponse
+import com.duelarena.core.InviteListDto
 import com.duelarena.core.LeaderboardEntryDto
 import com.duelarena.core.LiveryDto
 import com.duelarena.core.LobbyStatusDto
 import com.duelarena.core.OnlineMatchRecordDto
+import com.duelarena.core.PlayerSummaryDto
 import com.duelarena.core.ProfileDto
 import com.duelarena.core.TotdStatusDto
 import com.duelarena.core.TournamentDto
@@ -95,9 +97,17 @@ class OnlineApiClient(
         }
     }
 
-    suspend fun createGuestSession(displayName: String): ApiOutcome<GuestAuthResponse> {
+    suspend fun createGuestSession(
+        displayName: String,
+        avatarId: String = "ring",
+        avatarData: String? = null,
+    ): ApiOutcome<GuestAuthResponse> {
         if (!isConfigured) return ApiOutcome.Unavailable()
-        val body = buildJsonObject { put("displayName", displayName.trim().take(20)) }.toString()
+        val body = buildJsonObject {
+            put("displayName", displayName.trim().take(18))
+            put("avatarId", avatarId.ifBlank { "ring" })
+            if (!avatarData.isNullOrBlank()) put("avatarData", avatarData)
+        }.toString()
         return executeJson("POST", "/api/auth/guest", body, token = null) {
             json.decodeFromString<GuestAuthResponse>(it)
         }
@@ -110,9 +120,18 @@ class OnlineApiClient(
         }
     }
 
-    suspend fun updateDisplayName(token: String, name: String): ApiOutcome<ProfileDto> {
+    suspend fun updateProfile(
+        token: String,
+        displayName: String? = null,
+        avatarId: String? = null,
+        avatarData: String? = null,
+    ): ApiOutcome<ProfileDto> {
         if (!isConfigured) return ApiOutcome.Unavailable()
-        val body = buildJsonObject { put("displayName", name.trim().take(20)) }.toString()
+        val body = buildJsonObject {
+            if (displayName != null) put("displayName", displayName.trim().take(18))
+            if (avatarId != null) put("avatarId", avatarId.ifBlank { "ring" })
+            if (avatarData != null) put("avatarData", avatarData)
+        }.toString()
         return executeJson("PATCH", "/api/profile", body, token) {
             json.decodeFromString<ProfileDto>(it)
         }
@@ -264,6 +283,32 @@ class OnlineApiClient(
         if (!isConfigured) return ApiOutcome.Unavailable()
         return executeJson("GET", "/api/blocks", null, token) {
             json.decodeFromString<List<BlockedPlayerDto>>(it)
+        }
+    }
+
+    suspend fun fetchPlayers(token: String, query: String = ""): ApiOutcome<List<PlayerSummaryDto>> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        val encoded = if (query.isBlank()) "" else "?q=${java.net.URLEncoder.encode(query.trim(), "UTF-8")}"
+        return executeJson("GET", "/api/players$encoded", null, token) {
+            json.decodeFromString<List<PlayerSummaryDto>>(it)
+        }
+    }
+
+    suspend fun followPlayer(token: String, targetUserId: String): ApiOutcome<Unit> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        val body = buildJsonObject { put("targetUserId", targetUserId) }.toString()
+        return executeJson("POST", "/api/follows", body, token) { Unit }
+    }
+
+    suspend fun unfollowPlayer(token: String, targetUserId: String): ApiOutcome<Unit> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("DELETE", "/api/follows/$targetUserId", null, token) { Unit }
+    }
+
+    suspend fun fetchInvites(token: String): ApiOutcome<InviteListDto> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("GET", "/api/invites", null, token) {
+            json.decodeFromString<InviteListDto>(it)
         }
     }
 

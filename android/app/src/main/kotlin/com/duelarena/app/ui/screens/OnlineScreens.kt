@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -40,6 +42,7 @@ import com.duelarena.app.data.remote.SocketConnectionState
 import com.duelarena.app.ui.components.ArenaBoardHost
 import com.duelarena.app.ui.components.BackLineIcon
 import com.duelarena.app.ui.components.GridDuelBoard
+import com.duelarena.app.ui.components.PlayerAvatarCircle
 import com.duelarena.app.ui.components.PortraitVsHeader
 import com.duelarena.app.ui.components.PrintDieFace
 import com.duelarena.app.ui.components.PrintPrimaryButton
@@ -51,6 +54,7 @@ import com.duelarena.core.CellCoord
 import com.duelarena.core.EmberEngine
 import com.duelarena.core.GameStatus
 import com.duelarena.core.PlayerMark
+import com.duelarena.core.PlayerSummaryDto
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -86,6 +90,12 @@ fun OnlineHubScreen(
     onExitFinishedMatch: () -> Unit,
     onReportOpponent: (reportedUserId: String, matchId: String?, reason: String) -> Unit,
     onBlockOpponent: (blockedUserId: String) -> Unit,
+    onRefreshPlayers: (String) -> Unit = {},
+    onSelectPlayerFilter: (String) -> Unit = {},
+    onToggleFollow: (PlayerSummaryDto) -> Unit = {},
+    onInvitePlayer: (userId: String, displayName: String) -> Unit = { _, _ -> },
+    onAcceptInvite: (String) -> Unit = {},
+    onDeclineInvite: (String) -> Unit = {},
     onPlayComputerFallback: () -> Unit,
     onPlayPassPlayFallback: () -> Unit,
     onPlayLocalFriendFallback: () -> Unit,
@@ -96,6 +106,7 @@ fun OnlineHubScreen(
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE || config.screenHeightDp < 520
 
     var roomCodeInput by remember { mutableStateOf("") }
+    var playerSearchInput by remember { mutableStateOf("") }
     var debugUrlInput by remember(ui.debugServerUrl) { mutableStateOf(ui.debugServerUrl) }
     var myReady by remember { mutableStateOf(false) }
     var confirmResign by remember { mutableStateOf(false) }
@@ -524,6 +535,61 @@ fun OnlineHubScreen(
             Text(ui.infoBanner, style = MaterialTheme.typography.bodySmall, color = PrintColors.Vermilion)
         }
 
+        if (ui.isConfigured && ui.incomingInvites.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(PrintColors.PaperRecessed)
+                    .border(2.dp, PrintColors.Vermilion)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("MATCH REQUESTS (${ui.incomingInvites.size})", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Vermilion)
+                ui.incomingInvites.forEach { inv ->
+                    val gLabel = if (inv.gameId == "ember") "Ember Pass" else (ArenaGameId.fromId(inv.gameId)?.title ?: "Match")
+                    Column(
+                        modifier = Modifier.fillMaxWidth().border(1.dp, PrintColors.RuleDecorative).padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("${inv.fromName} wants to play $gLabel", style = MaterialTheme.typography.titleSmall, color = PrintColors.Ink)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlineActionButton("Accept", accent = true, onClick = { onAcceptInvite(inv.inviteId) }, modifier = Modifier.weight(1f).height(40.dp))
+                            OutlineActionButton("Decline", onClick = { onDeclineInvite(inv.inviteId) }, modifier = Modifier.weight(1f).height(40.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        if (ui.isConfigured && ui.outgoingInvites.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(PrintColors.PaperRecessed)
+                    .border(1.dp, PrintColors.GridEssential)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("SENT REQUESTS", style = MaterialTheme.typography.labelLarge, color = PrintColors.Muted)
+                ui.outgoingInvites.forEach { inv ->
+                    val gLabel = if (inv.gameId == "ember") "Ember Pass" else (ArenaGameId.fromId(inv.gameId)?.title ?: "Match")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Waiting for ${inv.toName} · $gLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PrintColors.Ink,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        OutlineActionButton("Cancel", onClick = { onDeclineInvite(inv.inviteId) })
+                    }
+                }
+            }
+        }
+
         if (BuildConfig.DEBUG && !ui.isConfigured) {
             Column(
                 modifier = Modifier
@@ -732,6 +798,116 @@ fun OnlineHubScreen(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlineActionButton("Join Room", onClick = { onJoinRoom(roomCodeInput) }, accent = true, modifier = Modifier.weight(1f).height(44.dp))
                         OutlineActionButton("Spectate", onClick = { onSpectateRoom(roomCodeInput) }, modifier = Modifier.weight(1f).height(44.dp))
+                    }
+                }
+
+                // Players Directory: see players, follow them, and send direct match requests
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, PrintColors.GridEssential)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("PLAYERS", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
+                        OutlineActionButton("Refresh", onClick = { onRefreshPlayers(playerSearchInput) })
+                    }
+                    OutlinedTextField(
+                        value = playerSearchInput,
+                        onValueChange = {
+                            playerSearchInput = it.take(20)
+                            onRefreshPlayers(playerSearchInput)
+                        },
+                        label = { Text("Search players") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("ALL" to "All", "ONLINE" to "Online", "FOLLOWING" to "Following").forEach { (key, lbl) ->
+                            OutlineActionButton(lbl, accent = ui.playerFilterMode == key, onClick = { onSelectPlayerFilter(key) })
+                        }
+                    }
+                    val filteredPlayers = ui.players.filter { p ->
+                        when (ui.playerFilterMode) {
+                            "ONLINE" -> p.isOnline
+                            "FOLLOWING" -> p.isFollowing
+                            else -> true
+                        }
+                    }
+                    if (filteredPlayers.isEmpty()) {
+                        Text(
+                            when (ui.playerFilterMode) {
+                                "ONLINE" -> "No other players online right now."
+                                "FOLLOWING" -> "You aren't following anyone yet. Tap Follow on any player!"
+                                else -> "No other players yet. Share DuelArena with a friend to play together!"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PrintColors.Muted,
+                        )
+                    } else {
+                        filteredPlayers.forEach { p ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(PrintColors.PaperRecessed)
+                                    .border(1.dp, PrintColors.RuleDecorative)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    PlayerAvatarCircle(
+                                        avatarId = p.avatarId,
+                                        avatarData = p.avatarData,
+                                        size = 36.dp,
+                                        borderColor = if (p.isOnline) Color(0xFF1F9D55) else PrintColors.GridEssential,
+                                        borderWidth = 1.5.dp,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .background(if (p.isOnline) Color(0xFF1F9D55) else PrintColors.Muted.copy(alpha = 0.45f)),
+                                            )
+                                            Text(p.displayName, style = MaterialTheme.typography.titleSmall, color = PrintColors.Ink, maxLines = 1)
+                                        }
+                                        val followNote = when {
+                                            p.isFollowing && p.followsYou -> " · Mutual"
+                                            p.followsYou -> " · Follows you"
+                                            else -> ""
+                                        }
+                                        Text(
+                                            "${p.rating} · W${p.wins} L${p.losses}$followNote",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = PrintColors.Muted,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlineActionButton(
+                                        label = if (p.isFollowing) "Following" else "Follow",
+                                        accent = p.isFollowing,
+                                        onClick = { onToggleFollow(p) },
+                                    )
+                                    OutlineActionButton(
+                                        label = "Invite",
+                                        accent = true,
+                                        onClick = { onInvitePlayer(p.userId, p.displayName) },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

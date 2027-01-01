@@ -2,6 +2,9 @@ package com.duelarena.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,7 +33,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -40,7 +48,9 @@ import com.duelarena.app.data.local.UserSettings
 import com.duelarena.app.ui.components.BackLineIcon
 import com.duelarena.app.ui.components.FriendsLineIcon
 import com.duelarena.app.ui.components.GridDuelBoard
+import com.duelarena.app.ui.components.PlayerAvatarCircle
 import com.duelarena.app.ui.components.PrintPrimaryButton
+import com.duelarena.app.ui.components.encodePickedPhotoToDataUrl
 import com.duelarena.app.ui.components.PrintQuietActionRow
 import com.duelarena.app.ui.theme.PrintColors
 import com.duelarena.app.vm.OnlineUiState
@@ -333,6 +343,7 @@ fun ProfileScreen(
     privacyPolicyUrl: String,
     deleteAccountUrl: String,
     onUpdateName: (String) -> Unit,
+    onUpdateProfile: (name: String?, avatarId: String?, avatarData: String?) -> Unit = { n, _, _ -> if (n != null) onUpdateName(n) },
     onToggleSound: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleReducedMotion: (Boolean) -> Unit,
@@ -344,8 +355,26 @@ fun ProfileScreen(
     onClearHistory: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showPrivacyNote by remember { mutableStateOf(false) }
     var confirmDeleteProfile by remember { mutableStateOf(false) }
+    var nameInput by remember(settings.displayName) { mutableStateOf(settings.displayName) }
+    var photoStatus by remember { mutableStateOf<String?>(null) }
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val encoded = withContext(Dispatchers.IO) { encodePickedPhotoToDataUrl(context, uri) }
+                if (encoded != null) {
+                    onUpdateProfile(null, null, encoded)
+                    photoStatus = "Photo updated!"
+                } else {
+                    photoStatus = "Couldn't use that image — try another photo."
+                }
+            }
+        }
+    }
 
     if (confirmDeleteProfile) {
         AlertDialog(
@@ -376,12 +405,103 @@ fun ProfileScreen(
     ) {
         Text("PROFILE & SETTINGS", style = MaterialTheme.typography.headlineLarge, color = PrintColors.Ink)
 
-        // Curated Alias (no free-text UGC/chat)
+        // Custom Name & Profile Picture
         Column(
-            modifier = Modifier.fillMaxWidth().background(PrintColors.PaperRecessed).border(1.dp, PrintColors.RuleDecorative).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().background(PrintColors.PaperRecessed).border(1.5.dp, PrintColors.Ink).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("CURATED ALIAS: ${settings.displayName}", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
+            Text("YOUR PROFILE", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                PlayerAvatarCircle(
+                    avatarId = settings.avatarId,
+                    avatarData = settings.avatarData,
+                    size = 72.dp,
+                    borderColor = PrintColors.Ink,
+                    borderWidth = 2.dp,
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(settings.displayName, style = MaterialTheme.typography.titleMedium, color = PrintColors.Ink)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlineActionButton(
+                            label = "Choose Photo",
+                            accent = true,
+                            onClick = {
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                        )
+                        if (settings.avatarData.isNotBlank()) {
+                            OutlineActionButton(
+                                label = "Remove",
+                                onClick = {
+                                    onUpdateProfile(null, null, "")
+                                    photoStatus = "Photo removed"
+                                },
+                            )
+                        }
+                    }
+                    if (photoStatus != null) {
+                        Text(photoStatus!!, style = MaterialTheme.typography.bodySmall, color = PrintColors.Vermilion)
+                    }
+                }
+            }
+
+            Text("OR PICK AN ICON", style = MaterialTheme.typography.labelSmall, color = PrintColors.Muted)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CuratedProfileCatalog.avatars.forEach { (avId, _) ->
+                    val selected = settings.avatarData.isBlank() && settings.avatarId == avId
+                    Box(
+                        modifier = Modifier
+                            .clickable {
+                                onUpdateProfile(null, avId, "")
+                                photoStatus = null
+                            }
+                            .padding(2.dp),
+                    ) {
+                        PlayerAvatarCircle(
+                            avatarId = avId,
+                            avatarData = null,
+                            size = 42.dp,
+                            borderColor = if (selected) PrintColors.Vermilion else PrintColors.GridEssential,
+                            borderWidth = if (selected) 2.5.dp else 1.dp,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { next ->
+                        nameInput = next.filter { it.isLetterOrDigit() || it == ' ' || it == '_' || it == '-' || it == '.' }.take(18)
+                    },
+                    label = { Text("Display name") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlineActionButton(
+                    label = "Save",
+                    accent = true,
+                    onClick = {
+                        val cleaned = nameInput.trim().replace(Regex("\\s+"), " ")
+                        if (cleaned.length >= 2) {
+                            onUpdateProfile(cleaned, null, null)
+                            photoStatus = "Name saved!"
+                        } else {
+                            photoStatus = "Enter at least 2 characters."
+                        }
+                    },
+                )
+            }
+
+            Text("QUICK NAMES", style = MaterialTheme.typography.labelSmall, color = PrintColors.Muted)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 CuratedProfileCatalog.aliases.forEach { alias ->
                     val sel = settings.displayName == alias
@@ -389,7 +509,11 @@ fun ProfileScreen(
                         modifier = Modifier
                             .background(if (sel) PrintColors.Ink else PrintColors.Paper)
                             .border(1.dp, PrintColors.Ink)
-                            .clickable { onUpdateName(alias) }
+                            .clickable {
+                                nameInput = alias
+                                onUpdateProfile(alias, null, null)
+                                photoStatus = "Name saved!"
+                            }
                             .padding(horizontal = 8.dp, vertical = 5.dp),
                     ) {
                         Text(alias, style = MaterialTheme.typography.labelSmall, color = if (sel) PrintColors.Paper else PrintColors.Ink)

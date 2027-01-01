@@ -34,6 +34,8 @@ data class LanMessage(
 data class GuestAuthResponse(
     val userId: String,
     val displayName: String,
+    val avatarId: String = "ring",
+    val avatarData: String? = null,
     val token: String,
     val rating: Int,
     val coins: Int,
@@ -44,6 +46,8 @@ data class GuestAuthResponse(
 data class ProfileDto(
     val userId: String,
     val displayName: String,
+    val avatarId: String = "ring",
+    val avatarData: String? = null,
     val rating: Int,
     val tier: String,
     val coins: Int,
@@ -241,6 +245,47 @@ data class WsEnvelope(
     val spectatorsCount: Int? = null,
     val waitingByGame: Map<String, Int>? = null,
     val onlinePlayers: Int? = null,
+    val targetUserId: String? = null,
+    val inviteId: String? = null,
+    val incomingInvites: List<MatchInviteDto>? = null,
+    val outgoingInvites: List<MatchInviteDto>? = null,
+)
+
+@Serializable
+data class PlayerSummaryDto(
+    val userId: String,
+    val displayName: String,
+    val avatarId: String = "ring",
+    val avatarData: String? = null,
+    val rating: Int = 1000,
+    val tier: String = "Bronze",
+    val wins: Int = 0,
+    val losses: Int = 0,
+    val draws: Int = 0,
+    val isOnline: Boolean = false,
+    val isFollowing: Boolean = false,
+    val followsYou: Boolean = false,
+)
+
+@Serializable
+data class MatchInviteDto(
+    val inviteId: String,
+    val fromUserId: String,
+    val fromName: String,
+    val toUserId: String,
+    val toName: String,
+    val gameId: String = "grid",
+    val emberTrack: Int = 0,
+    val emberCarCount: Int = 4,
+    val emberLevel: Int = 1,
+    val coopRelay: Boolean = false,
+    val expiresAtMs: Long = 0L,
+)
+
+@Serializable
+data class InviteListDto(
+    val incoming: List<MatchInviteDto> = emptyList(),
+    val outgoing: List<MatchInviteDto> = emptyList(),
 )
 
 @Serializable

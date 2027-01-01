@@ -331,6 +331,12 @@ class MainActivity : ComponentActivity() {
                                             onExitFinishedMatch = onlineVm::clearActiveMatch,
                                             onReportOpponent = onlineVm::reportOpponent,
                                             onBlockOpponent = onlineVm::blockOpponent,
+                                            onRefreshPlayers = onlineVm::refreshPlayers,
+                                            onSelectPlayerFilter = onlineVm::setPlayerFilter,
+                                            onToggleFollow = onlineVm::toggleFollow,
+                                            onInvitePlayer = onlineVm::sendMatchInvite,
+                                            onAcceptInvite = onlineVm::acceptInvite,
+                                            onDeclineInvite = onlineVm::declineInvite,
                                             onPlayComputerFallback = {
                                                 arenaVm.startFresh(onlineUi.selectedGame, OfflineMode.COMPUTER, settings.aiDifficulty, 0)
                                                 navController.navigate("play") { popUpTo("home"); launchSingleTop = true }
@@ -377,7 +383,10 @@ class MainActivity : ComponentActivity() {
                                             serverUrl = BuildConfig.ONLINE_SERVER_URL.ifEmpty { onlineUi.debugServerUrl },
                                             privacyPolicyUrl = BuildConfig.PRIVACY_POLICY_URL,
                                             deleteAccountUrl = BuildConfig.DELETE_ACCOUNT_URL,
-                                            onUpdateName = { name -> scope.launch { container.prefs.setDisplayName(name) } },
+                                            onUpdateName = { name -> onlineVm.saveProfile(displayName = name) },
+                                            onUpdateProfile = { name, avId, avData ->
+                                                onlineVm.saveProfile(displayName = name, avatarId = avId, avatarData = avData)
+                                            },
                                             onToggleSound = { on -> scope.launch { container.prefs.setSoundEnabled(on) } },
                                             onToggleHaptics = { on -> scope.launch { container.prefs.setHapticsEnabled(on) } },
                                             onToggleReducedMotion = { on -> scope.launch { container.prefs.setReducedMotion(on) } },

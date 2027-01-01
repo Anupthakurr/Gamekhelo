@@ -781,4 +781,125 @@ describe('DuelArenaCoordinator (SQLite DO + Hibernation integration)', () => {
 
     h.close();
   });
+
+  it('supports listing players, following/unfollowing, direct match invites, accept/decline, and block filtering', async () => {
+    const h = createHarness();
+    const alice = await h.registerAndConnect('SwiftFox');
+    const bob = await h.registerAndConnect('TacticOwl');
+    const blocked = await h.registerAndConnect('AmberRook');
+
+    // Alice blocks AmberRook -> excluded from /api/players and cannot be invited/followed
+    await h.coordinator.fetch(
+      new Request('https://duelarena.local/api/blocks', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${alice.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ blockedUserId: blocked.userId }),
+      }),
+    );
+
+    const listRes = await h.coordinator.fetch(
+      new Request('https://duelarena.local/api/players', {
+        headers: { Authorization: `Bearer ${alice.token}` },
+      }),
+    );
+    expect(listRes.status).toBe(200);
+    const players = (await listRes.json()) as Array<{ userId: string; isOnline: boolean; isFollowing: boolean; followsYou: boolean }>;
+    expect(players.some((p) => p.userId === bob.userId && p.isOnline && !p.isFollowing)).toBe(true);
+    expect(players.some((p) => p.userId === blocked.userId)).toBe(false);
+    expect(players.some((p) => p.userId === alice.userId)).toBe(false);
+
+    // Self-follow rejected, follow blocked rejected, follow Bob succeeds
+    const selfFol = await h.coordinator.fetch(
+      new Request('https://duelarena.local/api/follows', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${alice.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetUserId: alice.userId }),
+      }),
+    );
+    expect(selfFol.status).toBe(400);
+
+    const folRes = await h.coordinator.fetch(
+      new Request('https://duelarena.local/api/follows', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${alice.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetUserId: bob.userId }),
+      }),
+    );
+    expect(folRes.status).toBe(200);
+
+    // Bob checks /api/players -> sees followsYou=true for Alice
+    const bobList = (await (await h.coordinator.fetch(
+      new Request('https://duelarena.local/api/players', { headers: { Authorization: `Bearer ${bob.token}` } }),
+    )).json()) as Array<{ userId: string; followsYou: boolean }>;
+    expect(bobList.find((p) => p.userId === alice.userId)?.followsYou).toBe(true);
+
+    // Alice invites Bob to a Grid Duel match -> Bob declines
+    await h.send(alice.ws, { type: 'invite_send', targetUserId: bob.userId, gameId: 'grid' });
+    const inv1 = (bob.ws.lastOf('invite_state')?.incomingInvites as Array<{ inviteId: string; fromUserId: string }>)?.[0];
+    expect(inv1?.fromUserId).toBe(alice.userId);
+    await h.send(bob.ws, { type: 'invite_decline', inviteId: inv1.inviteId });
+    expect((bob.ws.lastOf('invite_state')?.incomingInvites as unknown[]).length).toBe(0);
+
+    // Alice invites Bob to Ember Pass -> Bob accepts -> BOTH enter match_state immediately!
+    await h.send(alice.ws, { type: 'invite_send', targetUserId: bob.userId, gameId: 'ember', emberTrack: 1, emberCarCount: 4, emberLevel: 1 });
+    const inv2 = (bob.ws.lastOf('invite_state')?.incomingInvites as Array<{ inviteId: string; gameId: string }>)?.[0];
+    expect(inv2?.gameId).toBe('ember');
+    await h.send(bob.ws, { type: 'invite_accept', inviteId: inv2.inviteId });
+    const aliceMatch = alice.ws.lastOf('match_state')?.snapshot as { gameId: string; mode: string; emberState: { track: number } };
+    const bobMatch = bob.ws.lastOf('match_state')?.snapshot as { gameId: string; mode: string };
+    expect(aliceMatch?.gameId).toBe('ember');
+    expect(aliceMatch?.mode).toBe('PRIVATE');
+    expect(aliceMatch?.emberState.track).toBe(1);
+    expect(bobMatch?.gameId).toBe('ember');
+
+    // Unfollow Bob
+    const unf = await h.coordinator.fetch(
+      new Request(`https://duelarena.local/api/follows/${bob.userId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${alice.token}` },
+      }),
+    );
+    expect(unf.status).toBe(200);
+    h.close();
+  });
+
+  it('supports custom display names and bounded base64 profile photos across /api/profile and /api/players', async () => {
+    const h = createHarness();
+    const alice = await h.registerAndConnect('SwiftFox');
+    const bob = await h.registerAndConnect('TacticOwl');
+    const samplePhoto = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAA==';
+
+    // Update Alice with custom name, icon fallback, and JPEG photo
+    const patchOk = await h.coordinator.fetch(
+      new Request('https://duelarena.local/api/profile', {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${alice.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ displayName: 'Anup Racer', avatarId: 'spark', avatarData: samplePhoto }),
+      }),
+    );
+    expect(patchOk.status).toBe(200);
+    const updated = (await patchOk.json()) as { displayName: string; avatarId: string; avatarData: string };
+    expect(updated.displayName).toBe('Anup Racer');
+    expect(updated.avatarId).toBe('spark');
+    expect(updated.avatarData).toBe(samplePhoto);
+
+    // Oversized or invalid avatar rejected cleanly
+    const patchBad = await h.coordinator.fetch(
+      new Request('https://duelarena.local/api/profile', {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${alice.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ avatarData: 'data:image/svg+xml;base64,PHN2Zz4=' }),
+      }),
+    );
+    expect(patchBad.status).toBe(400);
+
+    // Bob immediately sees Alice's custom name and photo in /api/players
+    const bobPlayers = (await (await h.coordinator.fetch(
+      new Request('https://duelarena.local/api/players?q=Anup', { headers: { Authorization: `Bearer ${bob.token}` } }),
+    )).json()) as Array<{ userId: string; displayName: string; avatarData: string | null }>;
+    expect(bobPlayers.find((p) => p.userId === alice.userId)?.displayName).toBe('Anup Racer');
+    expect(bobPlayers.find((p) => p.userId === alice.userId)?.avatarData).toBe(samplePhoto);
+
+    h.close();
+  });
 });

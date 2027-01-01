@@ -16,6 +16,8 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 
 data class UserSettings(
     val displayName: String = "Player",
+    val avatarId: String = "ring",
+    val avatarData: String = "",
     val soundEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val reducedMotion: Boolean = false,
@@ -38,6 +40,8 @@ class PreferencesStore(
 ) {
     private object Keys {
         val DISPLAY_NAME = stringPreferencesKey("display_name")
+        val AVATAR_ID = stringPreferencesKey("avatar_id")
+        val AVATAR_DATA = stringPreferencesKey("avatar_data")
         val SOUND = booleanPreferencesKey("sound_enabled")
         val HAPTICS = booleanPreferencesKey("haptics_enabled")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
@@ -54,6 +58,8 @@ class PreferencesStore(
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         UserSettings(
             displayName = prefs[Keys.DISPLAY_NAME] ?: "Player",
+            avatarId = prefs[Keys.AVATAR_ID] ?: "ring",
+            avatarData = prefs[Keys.AVATAR_DATA] ?: "",
             soundEnabled = prefs[Keys.SOUND] ?: true,
             hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
@@ -68,8 +74,16 @@ class PreferencesStore(
     }
 
     suspend fun setDisplayName(name: String) {
-        val cleaned = name.trim().take(20).ifEmpty { "Player" }
+        val cleaned = name.trim().take(18).ifEmpty { "Player" }
         context.dataStore.edit { it[Keys.DISPLAY_NAME] = cleaned }
+    }
+
+    suspend fun setAvatarId(avatarId: String) {
+        context.dataStore.edit { it[Keys.AVATAR_ID] = avatarId.ifBlank { "ring" } }
+    }
+
+    suspend fun setAvatarData(avatarData: String) {
+        context.dataStore.edit { it[Keys.AVATAR_DATA] = avatarData.take(18_000) }
     }
 
     suspend fun setSoundEnabled(enabled: Boolean) {
