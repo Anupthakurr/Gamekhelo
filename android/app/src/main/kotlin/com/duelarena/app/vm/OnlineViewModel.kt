@@ -151,12 +151,40 @@ class OnlineViewModel(
         viewModelScope.launch {
             _ui.update { it.copy(isBusy = true, errorBanner = null) }
             val existing = prefs.loadOnlineSession()
+            val curSettings = prefs.settingsFlow.first()
             if (existing != null) {
                 token = existing.token
-                _ui.update { it.copy(userId = existing.userId, displayName = existing.displayName) }
+                _ui.update { it.copy(userId = existing.userId, displayName = curSettings.displayName.takeIf { n -> n != "Player" } ?: existing.displayName) }
                 when (val prof = api.fetchProfile(existing.token)) {
                     is ApiOutcome.Ok -> {
-                        _ui.update { it.copy(profile = prof.value, displayName = prof.value.displayName, isBusy = false) }
+                        val serverProf = prof.value
+                        val needName = curSettings.displayName.isNotBlank() &&
+                            curSettings.displayName != "Player" &&
+                            curSettings.displayName != serverProf.displayName
+                        val needAvatarId = curSettings.avatarId.isNotBlank() &&
+                            curSettings.avatarId != serverProf.avatarId
+                        val localPhoto = curSettings.avatarData.ifBlank { null }
+                        val needPhoto = localPhoto != null && localPhoto != serverProf.avatarData
+                        val resolvedProf = if (needName || needAvatarId || needPhoto) {
+                            when (
+                                val patched = api.updateProfile(
+                                    token = existing.token,
+                                    displayName = if (needName) curSettings.displayName else null,
+                                    avatarId = if (needAvatarId) curSettings.avatarId else null,
+                                    avatarData = if (needPhoto) localPhoto else null,
+                                )
+                            ) {
+                                is ApiOutcome.Ok -> patched.value
+                                else -> serverProf
+                            }
+                        } else {
+                            if (curSettings.displayName == "Player" && serverProf.displayName.isNotBlank()) {
+                                prefs.setDisplayName(serverProf.displayName)
+                            }
+                            serverProf
+                        }
+                        prefs.saveOnlineSession(resolvedProf.userId, resolvedProf.displayName, existing.token)
+                        _ui.update { it.copy(profile = resolvedProf, displayName = resolvedProf.displayName, isBusy = false) }
                         api.connectWebSocket(existing.token)
                     }
                     is ApiOutcome.Unavailable -> {
@@ -604,10 +632,12 @@ class OnlineViewModel(
             if (!cleanedName.isNullOrEmpty()) prefs.setDisplayName(cleanedName)
             if (avatarId != null) prefs.setAvatarId(avatarId)
             if (avatarData != null) prefs.setAvatarData(avatarData)
-            val t = token ?: return@launch
+            val t = token ?: prefs.loadOnlineSession()?.token ?: return@launch
+            if (token == null) token = t
             when (val res = api.updateProfile(t, cleanedName?.ifEmpty { null }, avatarId, avatarData)) {
                 is ApiOutcome.Ok -> {
                     val p = res.value
+                    prefs.saveOnlineSession(p.userId, p.displayName, t)
                     _ui.update {
                         it.copy(
                             displayName = p.displayName,

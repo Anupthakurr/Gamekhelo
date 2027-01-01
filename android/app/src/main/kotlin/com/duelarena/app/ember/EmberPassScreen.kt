@@ -135,6 +135,7 @@ fun EmberPassHost(
     globalHapticsEnabled: Boolean,
     globalReducedMotion: Boolean,
     orientationMode: String = "AUTO",
+    defaultDriverName: String = "Driver",
     onlineConfigured: Boolean = false,
     onCycleOrientation: () -> Unit = {},
     onlineTotdStatus: TotdStatusDto? = null,
@@ -399,6 +400,7 @@ fun EmberPassHost(
             )
             EmberScreenPhase.LAN_HUB -> EmberLanHubOverlay(
                 ui = ui,
+                defaultDriverName = defaultDriverName,
                 onStartHost = vm::startLanHost,
                 onLaunchHostedMatch = vm::launchHostedLanMatch,
                 onJoinHost = vm::joinLanHost,

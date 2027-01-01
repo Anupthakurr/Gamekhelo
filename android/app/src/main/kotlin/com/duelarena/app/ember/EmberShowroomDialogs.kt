@@ -1502,13 +1502,16 @@ internal fun EmberTotdHubOverlay(
 @Composable
 internal fun EmberLanHubOverlay(
     ui: EmberHudUiState,
+    defaultDriverName: String = "Driver",
     onStartHost: (displayName: String, trackId: Int, matchMode: EmberLanMatchMode) -> Unit,
     onLaunchHostedMatch: () -> Unit,
     onJoinHost: (hostIp: String, port: Int, inviteCode: String, displayName: String, asSpectator: Boolean) -> Unit,
     onCloseSession: () -> Unit,
     onBack: () -> Unit,
 ) {
-    var driverName by remember { mutableStateOf(ui.settings.clubName.ifBlank { "Driver" }) }
+    var driverName by remember(defaultDriverName) {
+        mutableStateOf(defaultDriverName.takeIf { it.isNotBlank() && it != "Player" } ?: ui.settings.clubName.ifBlank { "Driver" })
+    }
     var hostMode by remember { mutableStateOf(EmberLanMatchMode.LAN_RACE) }
     var hostTrackId by remember { mutableIntStateOf(ui.trackIndex.coerceIn(0, EmberEngine.FOUNDRY_TRACK_ID)) }
     var tabHost by remember { mutableStateOf(true) }
