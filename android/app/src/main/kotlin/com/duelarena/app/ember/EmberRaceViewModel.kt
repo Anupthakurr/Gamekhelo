@@ -286,6 +286,17 @@ class EmberRaceViewModel(
     private var lastLanLaunchNonce = 0L
     private var lanPoseTickCounter = 0
     private var lanFinishSent = false
+    // Live cloud multiplayer peer car sync (~6 Hz over existing Cloudflare WS, dead-reckoned at 60 fps)
+    private var onlineMatchIdActive: String? = null
+    private var onlineOpponentName: String? = null
+    private var onlinePlayerIsP1: Boolean = true
+    private var onlinePoseTickCounter = 0
+    private var onSendOnlinePoseCallback: ((carId: String, s: Double, x: Double, v: Double, yaw: Double, roll: Double, steer: Double, jumpY: Double, brake: Boolean, boost: Boolean) -> Unit)? = null
+    @Volatile private var onlineRemotePoseState: EmberLanRemoteCarState? = null
+    @Volatile private var onlineRemotePoseRecvNs: Long = 0L
+    private var onlineCountdownPoseAccumSec: Double = 0.0
+    @Volatile private var lanLastHostPoseNs: Long = 0L
+    @Volatile private var lanLastGuestPoseNs: Long = 0L
     private val playlistQueue = EmberPlaylistQueue()
     @Volatile private var localMusicAuditioning = false
     private var syncedLocalTracksRef: List<EmberLocalTrack>? = null
@@ -1068,6 +1079,8 @@ class EmberRaceViewModel(
                     lastLanLaunchNonce = lStatus.launchNonce
                     lanFinishSent = false
                     lanPoseTickCounter = 0
+                    lanLastHostPoseNs = 0L
+                    lanLastGuestPoseNs = 0L
                     val mode = if (lStatus.matchMode == EmberLanMatchMode.LAN_ROAM_DUEL) EmberMode.OPEN_ROAM else EmberMode.TIME
                     _ui.update {
                         it.copy(
@@ -1097,6 +1110,14 @@ class EmberRaceViewModel(
                         overrideLaps = 1,
                     )
                 } else {
+                    val nowNsLan = SystemClock.elapsedRealtimeNanos()
+                    val prevSt = _ui.value.lanStatus as? EmberLanStatus.ActiveMatch
+                    if (prevSt == null || prevSt.remoteHost.s != lStatus.remoteHost.s || prevSt.remoteHost.x != lStatus.remoteHost.x || prevSt.remoteHost.v != lStatus.remoteHost.v) {
+                        lanLastHostPoseNs = nowNsLan
+                    }
+                    if (prevSt == null || prevSt.remoteGuest.s != lStatus.remoteGuest.s || prevSt.remoteGuest.x != lStatus.remoteGuest.x || prevSt.remoteGuest.v != lStatus.remoteGuest.v) {
+                        lanLastGuestPoseNs = nowNsLan
+                    }
                     val peerForfeited = lStatus.remoteHost.forfeited || lStatus.remoteGuest.forfeited
                     _ui.update { cur ->
                         val nextPhase = if ((outcome.finished && peerForfeited && cur.phase == EmberScreenPhase.RACING) ||
@@ -1734,8 +1755,26 @@ class EmberRaceViewModel(
         }
     }
 
-    fun startOnlineSprint(track: Int, carCount: Int, level: Int, coopRelay: Boolean = false, onFinished: (Long, Int) -> Unit) {
+    fun startOnlineSprint(
+        track: Int,
+        carCount: Int,
+        level: Int,
+        coopRelay: Boolean = false,
+        matchId: String? = null,
+        opponentName: String? = null,
+        playerIsP1: Boolean = true,
+        onSendPose: ((carId: String, s: Double, x: Double, v: Double, yaw: Double, roll: Double, steer: Double, jumpY: Double, brake: Boolean, boost: Boolean) -> Unit)? = null,
+        onFinished: (Long, Int) -> Unit,
+    ) {
         onOnlineFinishCallback = onFinished
+        onlineMatchIdActive = matchId?.takeIf { it.isNotBlank() }
+        onlineOpponentName = opponentName?.takeIf { it.isNotBlank() }
+        onlinePlayerIsP1 = playerIsP1
+        onlinePoseTickCounter = 18 // Emit quickly on launch so both cars appear right away
+        onSendOnlinePoseCallback = onSendPose
+        onlineRemotePoseState = null
+        onlineRemotePoseRecvNs = 0L
+        onlineCountdownPoseAccumSec = 1.0 // Emit immediately on the starting grid during countdown
         activeCareerId = null
         activeTotdRun = false
         startFreshRun(
@@ -1749,8 +1788,43 @@ class EmberRaceViewModel(
         )
     }
 
+    fun updateOnlinePeerInfo(playerIsP1: Boolean, opponentName: String?) {
+        onlinePlayerIsP1 = playerIsP1
+        if (!opponentName.isNullOrBlank()) {
+            onlineOpponentName = opponentName
+        }
+    }
+
+    fun onRemoteOnlinePose(
+        displayName: String,
+        carId: String,
+        s: Double,
+        x: Double,
+        v: Double,
+        yaw: Double,
+        roll: Double,
+        steer: Double,
+        jumpY: Double,
+        brake: Boolean,
+        boost: Boolean,
+    ) {
+        val resolvedName = displayName.ifBlank { onlineOpponentName ?: "Friend" }
+        onlineRemotePoseState = EmberLanRemoteCarState(
+            name = resolvedName,
+            carId = carId.ifBlank { "gt_ember" },
+            s = s, x = x, v = v, yaw = yaw, roll = roll, steer = steer,
+            jumpY = jumpY, brake = brake, boost = boost,
+        )
+        onlineRemotePoseRecvNs = SystemClock.elapsedRealtimeNanos()
+    }
+
     fun startRaceFromMenu() {
         onOnlineFinishCallback = null
+        onlineMatchIdActive = null
+        onlineOpponentName = null
+        onSendOnlinePoseCallback = null
+        onlineRemotePoseState = null
+        onlineRemotePoseRecvNs = 0L
         activeTotdRun = false
         activeCareerId = null
         activeNightCupStageIdx = null
@@ -1792,6 +1866,7 @@ class EmberRaceViewModel(
             duelTurn = st.duelPlayer,
             p1Millis = st.player1FinishMillis,
             carCount = latestSettings.raceCarCount,
+            isOnline = st.isOnlineSprint,
             instantRetry = true,
         )
     }
@@ -1911,6 +1986,20 @@ class EmberRaceViewModel(
                     enduranceSeed = s.enduranceSeed,
                     customPins = customCfg?.customPins ?: emptyList(),
                 )
+                // Side-by-side lane stagger on 1v1 Wi-Fi / Online starts so both real cars are clearly visible immediately
+                val activeLanStart = lanManager.status.value as? EmberLanStatus.ActiveMatch
+                if (activeLanStart != null && activeRun.cars.isNotEmpty() && activeLanStart.role != EmberLanRole.SPECTATOR) {
+                    activeRun.cars[0].x = if (activeLanStart.role == EmberLanRole.HOST) -1.45 else 1.45
+                } else if (isOnline && onlineMatchIdActive != null && activeRun.cars.isNotEmpty()) {
+                    activeRun.cars[0].x = if (onlinePlayerIsP1) -1.45 else 1.45
+                    // Keep AI pack ahead of the online 1v1 front row so neither player spawns inside an AI car
+                    if (activeRun.cars.size > 1 && activeRun.cars[1].s < 8.0) {
+                        for (i in 1 until activeRun.cars.size) {
+                            activeRun.cars[i].s += 10.0 + ((i - 1) / 2) * 8.0
+                            activeRun.cars[i].totalRoadS = activeRun.cars[i].s
+                        }
+                    }
+                }
                 wheelAngles.fill(0f)
                 accumulatorSec = 0.0
                 viewpointHoldSec = 0.0
@@ -2612,6 +2701,21 @@ class EmberRaceViewModel(
             if (countdownRemainingSec > 0.0) {
                 countdownRemainingSec = max(0.0, countdownRemainingSec - dtClamped)
                 introSweepSec = max(0.0, introSweepSec - dtClamped)
+                val onlinePoseCdCb = onSendOnlinePoseCallback
+                if (onlinePoseCdCb != null && onlineMatchIdActive != null && r.cars.isNotEmpty()) {
+                    onlineCountdownPoseAccumSec += dtClamped
+                    if (onlineCountdownPoseAccumSec >= 0.5) {
+                        onlineCountdownPoseAccumSec = 0.0
+                        val pCd = r.cars[0]
+                        // Send v = 0.0 while stopped on countdown grid so dead-reckoning holds position until GO
+                        onlinePoseCdCb(
+                            pCd.spec.id,
+                            pCd.s, pCd.x, 0.0,
+                            pCd.yaw, pCd.roll, pCd.steer,
+                            pCd.jumpY, false, false,
+                        )
+                    }
+                }
                 syncAudioAndMusicLocked(r, sfxActive = false, boostActive = false)
                 pushRenderSnapshotLocked(isPortrait = false)
                 publishHudLocked(nowNs, force = true)
@@ -2658,6 +2762,19 @@ class EmberRaceViewModel(
                             yaw = player.yaw, roll = player.roll, steer = player.steer,
                             jumpY = player.jumpY, brake = player.brake, boost = player.boost,
                             tick = r.tick,
+                        )
+                    }
+                }
+                val onlinePoseCb = onSendOnlinePoseCallback
+                if (onlinePoseCb != null && onlineMatchIdActive != null) {
+                    onlinePoseTickCounter++
+                    if (onlinePoseTickCounter >= 20) {
+                        onlinePoseTickCounter = 0
+                        onlinePoseCb(
+                            player.spec.id,
+                            player.s, player.x, player.v,
+                            player.yaw, player.roll, player.steer,
+                            player.jumpY, player.brake, player.boost,
                         )
                     }
                 }
@@ -3288,14 +3405,21 @@ class EmberRaceViewModel(
     private fun pushRenderSnapshotLocked(isPortrait: Boolean) {
         val r = activeRun
         val st = _ui.value
+        val nowNsProj = SystemClock.elapsedRealtimeNanos()
         val lanPeers = buildList {
+            fun extS(pose: EmberLanRemoteCarState, recvNs: Long): Double {
+                if (recvNs <= 0L) return pose.s
+                val dtSec = ((nowNsProj - recvNs) / 1_000_000_000.0).coerceIn(0.0, 0.45)
+                return pose.s + pose.v * dtSec
+            }
             val lActive = lanManager.status.value as? EmberLanStatus.ActiveMatch
             if (lActive != null) {
                 if (lActive.role == EmberLanRole.HOST) {
                     val g = lActive.remoteGuest
+                    val gs = extS(g, lanLastGuestPoseNs)
                     add(
                         EmberRenderCarPose(
-                            index = 77, specId = g.carId, s = g.s, x = g.x, jumpY = g.jumpY,
+                            index = 77, specId = g.carId, s = gs, x = g.x, jumpY = g.jumpY,
                             v = g.v, yaw = g.yaw, roll = g.roll, steer = g.steer, brake = g.brake,
                             boost = g.boost, surge = if (g.boost) 0.5 else 0.0, slide = 0.0,
                             wheelAngleRad = (r.time * g.v / 0.365).toFloat(), paintIndex = 4,
@@ -3305,9 +3429,10 @@ class EmberRaceViewModel(
                 } else {
                     if (lActive.role == EmberLanRole.RACER) {
                         val h = lActive.remoteHost
+                        val hs = extS(h, lanLastHostPoseNs)
                         add(
                             EmberRenderCarPose(
-                                index = 77, specId = h.carId, s = h.s, x = h.x, jumpY = h.jumpY,
+                                index = 77, specId = h.carId, s = hs, x = h.x, jumpY = h.jumpY,
                                 v = h.v, yaw = h.yaw, roll = h.roll, steer = h.steer, brake = h.brake,
                                 boost = h.boost, surge = if (h.boost) 0.5 else 0.0, slide = 0.0,
                                 wheelAngleRad = (r.time * h.v / 0.365).toFloat(), paintIndex = 1,
@@ -3316,9 +3441,10 @@ class EmberRaceViewModel(
                         )
                     } else {
                         val h = lActive.remoteHost
+                        val hs = extS(h, lanLastHostPoseNs)
                         add(
                             EmberRenderCarPose(
-                                index = 77, specId = h.carId, s = h.s, x = h.x, jumpY = h.jumpY,
+                                index = 77, specId = h.carId, s = hs, x = h.x, jumpY = h.jumpY,
                                 v = h.v, yaw = h.yaw, roll = h.roll, steer = h.steer, brake = h.brake,
                                 boost = h.boost, surge = if (h.boost) 0.5 else 0.0, slide = 0.0,
                                 wheelAngleRad = (r.time * h.v / 0.365).toFloat(), paintIndex = 1,
@@ -3326,9 +3452,10 @@ class EmberRaceViewModel(
                             ),
                         )
                         val g = lActive.remoteGuest
+                        val gs = extS(g, lanLastGuestPoseNs)
                         add(
                             EmberRenderCarPose(
-                                index = 78, specId = g.carId, s = g.s, x = g.x, jumpY = g.jumpY,
+                                index = 78, specId = g.carId, s = gs, x = g.x, jumpY = g.jumpY,
                                 v = g.v, yaw = g.yaw, roll = g.roll, steer = g.steer, brake = g.brake,
                                 boost = g.boost, surge = if (g.boost) 0.5 else 0.0, slide = 0.0,
                                 wheelAngleRad = (r.time * g.v / 0.365).toFloat(), paintIndex = 4,
@@ -3336,6 +3463,31 @@ class EmberRaceViewModel(
                             ),
                         )
                     }
+                }
+            } else if (onlineMatchIdActive != null) {
+                val remote = onlineRemotePoseState
+                if (remote != null) {
+                    val rs = extS(remote, onlineRemotePoseRecvNs)
+                    add(
+                        EmberRenderCarPose(
+                            index = 77, specId = remote.carId, s = rs, x = remote.x, jumpY = remote.jumpY,
+                            v = remote.v, yaw = remote.yaw, roll = remote.roll, steer = remote.steer, brake = remote.brake,
+                            boost = remote.boost, surge = if (remote.boost) 0.5 else 0.0, slide = 0.0,
+                            wheelAngleRad = (r.time * remote.v / 0.365).toFloat(), paintIndex = 4,
+                            displayName = remote.name.ifBlank { onlineOpponentName ?: "Friend" }, isRemotePlayer = true,
+                        ),
+                    )
+                } else {
+                    // Show opponent's starting grid car immediately before their first pose packet arrives
+                    add(
+                        EmberRenderCarPose(
+                            index = 77, specId = "gt_ember", s = 0.0, x = if (onlinePlayerIsP1) 1.45 else -1.45, jumpY = 0.0,
+                            v = 0.0, yaw = 0.0, roll = 0.0, steer = 0.0, brake = false,
+                            boost = false, surge = 0.0, slide = 0.0,
+                            wheelAngleRad = 0f, paintIndex = 4,
+                            displayName = onlineOpponentName ?: "Friend", isRemotePlayer = true,
+                        ),
+                    )
                 }
             }
         }

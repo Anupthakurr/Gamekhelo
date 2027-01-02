@@ -249,6 +249,16 @@ data class WsEnvelope(
     val inviteId: String? = null,
     val incomingInvites: List<MatchInviteDto>? = null,
     val outgoingInvites: List<MatchInviteDto>? = null,
+    val carId: String? = null,
+    val s: Double? = null,
+    val x: Double? = null,
+    val v: Double? = null,
+    val yaw: Double? = null,
+    val roll: Double? = null,
+    val steer: Double? = null,
+    val jumpY: Double? = null,
+    val brake: Boolean? = null,
+    val boost: Boolean? = null,
 )
 
 @Serializable

@@ -173,15 +173,45 @@ class MainActivity : ComponentActivity() {
                                         val track = entry.arguments?.getString("track")?.toIntOrNull() ?: 0
                                         val carCount = entry.arguments?.getString("carCount")?.toIntOrNull() ?: 4
                                         val level = entry.arguments?.getString("level")?.toIntOrNull() ?: 1
-                                        val isRelayRoom = onlineUi.activeMatch?.emberState?.coopRelay == true
+                                        val activeMatchSnap = onlineUi.activeMatch
+                                        val isRelayRoom = activeMatchSnap?.emberState?.coopRelay == true
+                                        val isP1Online = activeMatchSnap?.yourMark != com.duelarena.core.PlayerMark.P2
+                                        val oppOnlineName = if (isP1Online) activeMatchSnap?.playerP2Name else activeMatchSnap?.playerP1Name
                                         val emberVm: EmberRaceViewModel = viewModel(
                                             factory = EmberRaceViewModel.Factory(applicationContext, container.emberStorage),
                                         )
+                                        val remotePose by onlineVm.remoteEmberPose.collectAsState()
                                         LaunchedEffect(matchId) {
                                             if (matchId.isNotEmpty()) {
-                                                emberVm.startOnlineSprint(track, carCount, level, coopRelay = isRelayRoom) { finishMs, topKmh ->
+                                                emberVm.startOnlineSprint(
+                                                    track = track,
+                                                    carCount = carCount,
+                                                    level = level,
+                                                    coopRelay = isRelayRoom,
+                                                    matchId = matchId,
+                                                    opponentName = oppOnlineName,
+                                                    playerIsP1 = isP1Online,
+                                                    onSendPose = { carId, s, x, v, yaw, roll, steer, jumpY, brake, boost ->
+                                                        onlineVm.sendEmberPose(matchId, carId, s, x, v, yaw, roll, steer, jumpY, brake, boost)
+                                                    },
+                                                ) { finishMs, topKmh ->
                                                     onlineVm.submitEmberFinish(matchId, finishMs, topKmh)
                                                 }
+                                            }
+                                        }
+                                        LaunchedEffect(isP1Online, oppOnlineName) {
+                                            emberVm.updateOnlinePeerInfo(isP1Online, oppOnlineName)
+                                        }
+                                        LaunchedEffect(remotePose) {
+                                            val rp = remotePose ?: return@LaunchedEffect
+                                            if (rp.matchId == matchId) {
+                                                emberVm.onRemoteOnlinePose(
+                                                    displayName = rp.displayName,
+                                                    carId = rp.carId,
+                                                    s = rp.s, x = rp.x, v = rp.v,
+                                                    yaw = rp.yaw, roll = rp.roll, steer = rp.steer,
+                                                    jumpY = rp.jumpY, brake = rp.brake, boost = rp.boost,
+                                                )
                                             }
                                         }
                                         val sabEv = onlineUi.lastSabotageEvent
@@ -383,6 +413,7 @@ class MainActivity : ComponentActivity() {
                                             if (container.onlineApi.isConfigured) {
                                                 onlineVm.initializeIfConfigured()
                                                 onlineVm.refreshPlayers()
+                                                onlineVm.refreshBlockedPlayers()
                                             }
                                         }
                                         ProfileScreen(
@@ -403,6 +434,7 @@ class MainActivity : ComponentActivity() {
                                             onGenerateDeletionCode = onlineVm::generateDeletionCode,
                                             onLogout = onlineVm::logoutOnline,
                                             onDeleteProfile = onlineVm::deleteOnlineProfile,
+                                            onUnblockPlayer = onlineVm::unblockOpponent,
                                             onClearHistory = { scope.launch { container.database.matchHistoryDao().clearAll() } },
                                         )
                                     }

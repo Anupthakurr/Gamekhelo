@@ -352,6 +352,7 @@ fun ProfileScreen(
     onGenerateDeletionCode: () -> Unit,
     onLogout: () -> Unit,
     onDeleteProfile: () -> Unit,
+    onUnblockPlayer: (String) -> Unit = {},
     onClearHistory: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -558,6 +559,26 @@ fun ProfileScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Blocked players list with one-tap Unblock
+        if (onlineUi.blockedPlayers.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().background(PrintColors.PaperRecessed).border(1.dp, PrintColors.RuleDecorative).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("BLOCKED PLAYERS (${onlineUi.blockedPlayers.size})", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
+                onlineUi.blockedPlayers.forEach { b ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().border(1.dp, PrintColors.RuleDecorative).background(PrintColors.Paper).padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(b.displayName, style = MaterialTheme.typography.titleSmall, color = PrintColors.Ink, modifier = Modifier.weight(1f))
+                        OutlineActionButton("Unblock", accent = true, onClick = { onUnblockPlayer(b.userId) })
                     }
                 }
             }

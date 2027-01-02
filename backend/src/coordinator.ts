@@ -102,6 +102,9 @@ interface WsAttachment {
   connId: string;
   userId: string | null;
   spectateMatchId?: string | null;
+  activeEmberMatchId?: string | null;
+  activeEmberOppId?: string | null;
+  activeEmberName?: string | null;
 }
 
 interface WsIncoming {
@@ -127,6 +130,16 @@ interface WsIncoming {
   sabotageKind?: string;
   targetUserId?: string;
   inviteId?: string;
+  carId?: string;
+  s?: number;
+  x?: number;
+  v?: number;
+  yaw?: number;
+  roll?: number;
+  steer?: number;
+  jumpY?: number;
+  brake?: boolean;
+  boost?: boolean;
 }
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -224,7 +237,7 @@ export class DuelArenaCoordinator {
     return { rating: DEFAULT_RATING, wins: 0, losses: 0, draws: 0 };
   }
 
-  private buildLobbyStatus(): {
+  private buildLobbyStatus(excludeWs?: WebSocket): {
     waitingByGame: Record<string, number>;
     onlinePlayers: number;
     seasonName: string;
@@ -239,11 +252,7 @@ export class DuelArenaCoordinator {
     for (const r of qRows) {
       if (r.game_id in waitingByGame) waitingByGame[r.game_id] = r.cnt;
     }
-    const connected = new Set<string>();
-    for (const ws of this.ctx.getWebSockets()) {
-      const att = ws.deserializeAttachment() as WsAttachment | null;
-      if (att?.userId) connected.add(att.userId);
-    }
+    const connected = this.getOnlineUserIdSet(excludeWs);
     return {
       waitingByGame,
       onlinePlayers: connected.size,
@@ -252,10 +261,11 @@ export class DuelArenaCoordinator {
     };
   }
 
-  private broadcastLobbyStatus(): void {
-    const summary = this.buildLobbyStatus();
+  private broadcastLobbyStatus(excludeWs?: WebSocket): void {
+    const summary = this.buildLobbyStatus(excludeWs);
     const payload = { type: 'lobby_status', ...summary };
     for (const ws of this.ctx.getWebSockets()) {
+      if (ws === excludeWs) continue;
       const att = ws.deserializeAttachment() as WsAttachment | null;
       if (att?.userId) this.sendWs(ws, payload);
     }
@@ -717,7 +727,7 @@ export class DuelArenaCoordinator {
     }
 
     if (path === '/api/players' && request.method === 'GET') {
-      if (!this.checkRateLimit(`players:${user.user_id}`, 20, 10_000)) {
+      if (!this.checkRateLimit(`players:${user.user_id}`, 40, 10_000)) {
         return this.jsonResponse({ code: 'RATE_LIMITED', message: 'Please wait a moment before refreshing.' }, 429);
       }
       const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
@@ -1125,12 +1135,15 @@ export class DuelArenaCoordinator {
       }
       const nextAtt: WsAttachment = { connId: att.connId, userId: user.user_id };
       ws.serializeAttachment(nextAtt);
+      const initialLobby = this.buildLobbyStatus();
       this.sendWs(ws, {
         type: 'auth_ok',
         userId: user.user_id,
         displayName: user.display_name,
         rating: user.rating,
         coins: user.coins,
+        waitingByGame: initialLobby.waitingByGame,
+        onlinePlayers: initialLobby.onlinePlayers,
         serverNowMs: this.now(),
       });
       this.broadcastLobbyStatus();
@@ -1143,6 +1156,17 @@ export class DuelArenaCoordinator {
     if (!att.userId) {
       this.sendWs(ws, { type: 'error', code: 'UNAUTHORIZED', message: 'Authenticate first.' });
       ws.close(4001, 'unauthorized');
+      return;
+    }
+
+    // Zero-SQLite fast path for live Ember Pass car pose relay (~6 Hz)
+    if (
+      msg.type === 'ember_pose' &&
+      att.activeEmberMatchId &&
+      att.activeEmberOppId &&
+      (!msg.matchId || msg.matchId === att.activeEmberMatchId)
+    ) {
+      this.forwardEmberPose(ws, att.userId, att.activeEmberName ?? 'Racer', att.activeEmberMatchId, att.activeEmberOppId, msg);
       return;
     }
 
@@ -1198,6 +1222,9 @@ export class DuelArenaCoordinator {
         break;
       case 'ember_finish':
         this.handleEmberFinish(user, ws, msg);
+        break;
+      case 'ember_pose':
+        this.handleEmberPoseRelay(user, ws, att, msg);
         break;
       case 'resign':
         this.handleResign(user, ws, typeof msg.matchId === 'string' ? msg.matchId : '');
@@ -2019,7 +2046,7 @@ export class DuelArenaCoordinator {
     if (others.length > 0) return;
 
     this.sql.exec(`DELETE FROM queue WHERE user_id = ?`, userId);
-    this.broadcastLobbyStatus();
+    this.broadcastLobbyStatus(closingWs);
 
     const match = this.findActiveMatchForUser(userId);
     if (!match || match.game_id === 'ember') return;
@@ -2360,12 +2387,64 @@ export class DuelArenaCoordinator {
 
   private sendSnapshotToUser(match: MatchRow, userId: string, duplicate = false, rolledDie: number | null = null): void {
     const snapshot = this.buildSnapshot(match, userId, rolledDie);
+    const isActiveEmber = match.game_id === 'ember' && match.status === 'IN_PROGRESS';
+    const oppId = userId === match.p1_id ? match.p2_id : match.p1_id;
+    const myName = userId === match.p1_id ? snapshot.playerP1Name : snapshot.playerP2Name;
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as WsAttachment | null;
-      if (att?.userId === userId || att?.spectateMatchId === match.match_id) {
+      if (att?.userId === userId) {
+        if (isActiveEmber) {
+          ws.serializeAttachment({ ...att, activeEmberMatchId: match.match_id, activeEmberOppId: oppId, activeEmberName: myName });
+        } else if (att.activeEmberMatchId === match.match_id) {
+          ws.serializeAttachment({ ...att, activeEmberMatchId: null, activeEmberOppId: null, activeEmberName: null });
+        }
+        this.sendWs(ws, { type: 'match_state', snapshot, duplicate });
+      } else if (att?.spectateMatchId === match.match_id) {
         this.sendWs(ws, { type: 'match_state', snapshot, duplicate });
       }
     }
+  }
+
+  private forwardEmberPose(
+    senderWs: WebSocket,
+    senderId: string,
+    senderName: string,
+    matchId: string,
+    oppId: string,
+    msg: WsIncoming,
+  ): void {
+    const payload = {
+      type: 'ember_pose',
+      matchId,
+      userId: senderId,
+      displayName: senderName,
+      carId: typeof msg.carId === 'string' && msg.carId.length > 0 ? msg.carId.slice(0, 32) : 'gt_ember',
+      s: typeof msg.s === 'number' && Number.isFinite(msg.s) ? msg.s : 0,
+      x: typeof msg.x === 'number' && Number.isFinite(msg.x) ? Math.max(-8, Math.min(8, msg.x)) : 0,
+      v: typeof msg.v === 'number' && Number.isFinite(msg.v) ? Math.max(0, Math.min(120, msg.v)) : 0,
+      yaw: typeof msg.yaw === 'number' && Number.isFinite(msg.yaw) ? Math.max(-3.2, Math.min(3.2, msg.yaw)) : 0,
+      roll: typeof msg.roll === 'number' && Number.isFinite(msg.roll) ? Math.max(-1, Math.min(1, msg.roll)) : 0,
+      steer: typeof msg.steer === 'number' && Number.isFinite(msg.steer) ? Math.max(-1, Math.min(1, msg.steer)) : 0,
+      jumpY: typeof msg.jumpY === 'number' && Number.isFinite(msg.jumpY) ? Math.max(0, Math.min(20, msg.jumpY)) : 0,
+      brake: Boolean(msg.brake),
+      boost: Boolean(msg.boost),
+    };
+    for (const sock of this.ctx.getWebSockets()) {
+      if (sock === senderWs) continue;
+      const sa = sock.deserializeAttachment() as WsAttachment | null;
+      if (!sa) continue;
+      if (sa.userId === oppId || sa.spectateMatchId === matchId) {
+        this.sendWs(sock, payload);
+      }
+    }
+  }
+
+  private handleEmberPoseRelay(user: UserRow, ws: WebSocket, att: WsAttachment, msg: WsIncoming): void {
+    const active = this.findActiveMatchForUser(user.user_id);
+    if (!active || active.game_id !== 'ember') return;
+    const oppId = active.p1_id === user.user_id ? active.p2_id : active.p1_id;
+    ws.serializeAttachment({ ...att, activeEmberMatchId: active.match_id, activeEmberOppId: oppId, activeEmberName: user.display_name });
+    this.forwardEmberPose(ws, user.user_id, user.display_name, active.match_id, oppId, msg);
   }
 
   private sendRoomState(roomCode: string): void {
@@ -2394,9 +2473,12 @@ export class DuelArenaCoordinator {
     }
   }
 
-  private getOnlineUserIdSet(): Set<string> {
+  private getOnlineUserIdSet(excludeWs?: WebSocket): Set<string> {
     const connected = new Set<string>();
     for (const ws of this.ctx.getWebSockets()) {
+      if (ws === excludeWs) continue;
+      const stateVal = (ws as unknown as { readyState?: number }).readyState;
+      if (typeof stateVal === 'number' && stateVal !== 1) continue;
       const att = ws.deserializeAttachment() as WsAttachment | null;
       if (att?.userId) connected.add(att.userId);
     }

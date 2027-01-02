@@ -13,6 +13,7 @@ import com.duelarena.app.data.remote.SocketConnectionState
 import com.duelarena.core.ArenaAction
 import com.duelarena.core.ArenaGameId
 import com.duelarena.core.ArenaRules
+import com.duelarena.core.BlockedPlayerDto
 import com.duelarena.core.CellCoord
 import com.duelarena.core.ClubDto
 import com.duelarena.core.CosmeticItemDto
@@ -47,6 +48,22 @@ data class PrivateRoomUi(
     val hostReady: Boolean,
     val guestReady: Boolean,
     val expiresAtMs: Long,
+)
+
+data class EmberOnlineRemotePose(
+    val matchId: String,
+    val userId: String,
+    val displayName: String,
+    val carId: String,
+    val s: Double,
+    val x: Double,
+    val v: Double,
+    val yaw: Double,
+    val roll: Double,
+    val steer: Double,
+    val jumpY: Double,
+    val brake: Boolean,
+    val boost: Boolean,
 )
 
 data class OnlineUiState(
@@ -88,6 +105,7 @@ data class OnlineUiState(
     val tournaments: List<TournamentDto> = emptyList(),
     val cosmetics: List<CosmeticItemDto> = emptyList(),
     val players: List<PlayerSummaryDto> = emptyList(),
+    val blockedPlayers: List<BlockedPlayerDto> = emptyList(),
     val playerFilterMode: String = "ALL", // ALL, ONLINE, FOLLOWING
     val incomingInvites: List<MatchInviteDto> = emptyList(),
     val outgoingInvites: List<MatchInviteDto> = emptyList(),
@@ -105,9 +123,13 @@ class OnlineViewModel(
     private val _ui = MutableStateFlow(OnlineUiState(isConfigured = api.isConfigured))
     val ui: StateFlow<OnlineUiState> = _ui.asStateFlow()
 
+    private val _remoteEmberPose = MutableStateFlow<EmberOnlineRemotePose?>(null)
+    val remoteEmberPose: StateFlow<EmberOnlineRemotePose?> = _remoteEmberPose.asStateFlow()
+
     private var token: String? = null
     private var timerJob: Job? = null
     private var reconnectJob: Job? = null
+    private var lobbyRefreshJob: Job? = null
     private var reconnectAttempts = 0
     private val savedMatchIds = HashSet<String>()
 
@@ -124,11 +146,19 @@ class OnlineViewModel(
         viewModelScope.launch {
             api.wsState.collect { st ->
                 _ui.update { it.copy(connectionState = st) }
-                if (st is SocketConnectionState.Unavailable) {
-                    _ui.update { it.copy(errorBanner = st.reason, searchingMode = null, searchStartedAtMs = null) }
-                    scheduleBoundedReconnect()
-                } else if (st is SocketConnectionState.Connected) {
-                    reconnectAttempts = 0
+                when (st) {
+                    is SocketConnectionState.Unavailable -> {
+                        _ui.update { it.copy(errorBanner = st.reason, searchingMode = null, searchStartedAtMs = null) }
+                        if (token != null) scheduleBoundedReconnect()
+                    }
+                    is SocketConnectionState.Disconnected -> {
+                        // Edge/network recycled closes emit Disconnected rather than Unavailable; keep reconnecting when signed in.
+                        if (token != null) scheduleBoundedReconnect()
+                    }
+                    is SocketConnectionState.Connected -> {
+                        reconnectAttempts = 0
+                    }
+                    is SocketConnectionState.Connecting -> Unit
                 }
             }
         }
@@ -185,7 +215,12 @@ class OnlineViewModel(
                         }
                         prefs.saveOnlineSession(resolvedProf.userId, resolvedProf.displayName, existing.token)
                         _ui.update { it.copy(profile = resolvedProf, displayName = resolvedProf.displayName, isBusy = false) }
-                        api.connectWebSocket(existing.token)
+                        val wsNow = api.wsState.value
+                        if (wsNow !is SocketConnectionState.Connected && wsNow !is SocketConnectionState.Connecting) {
+                            api.connectWebSocket(existing.token)
+                        } else {
+                            refreshPlayers()
+                        }
                     }
                     is ApiOutcome.Unavailable -> {
                         _ui.update { it.copy(isBusy = false, errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
@@ -580,7 +615,35 @@ class OnlineViewModel(
         api.sendEnvelope(WsEnvelope(type = "rematch", matchId = match.matchId))
     }
 
+    fun sendEmberPose(
+        matchId: String,
+        carId: String,
+        s: Double,
+        x: Double,
+        v: Double,
+        yaw: Double,
+        roll: Double,
+        steer: Double,
+        jumpY: Double,
+        brake: Boolean,
+        boost: Boolean,
+    ) {
+        val sent = api.sendEnvelope(
+            WsEnvelope(
+                type = "ember_pose",
+                matchId = matchId,
+                carId = carId,
+                s = s, x = x, v = v, yaw = yaw, roll = roll, steer = steer,
+                jumpY = jumpY, brake = brake, boost = boost,
+            ),
+        )
+        if (!sent && token != null) {
+            scheduleBoundedReconnect()
+        }
+    }
+
     fun clearActiveMatch() {
+        _remoteEmberPose.value = null
         _ui.update {
             it.copy(
                 activeMatch = null,
@@ -627,6 +690,8 @@ class OnlineViewModel(
             if (prof is ApiOutcome.Ok) _ui.update { it.copy(profile = prof.value, displayName = prof.value.displayName) }
             val playersRes = api.fetchPlayers(t)
             if (playersRes is ApiOutcome.Ok) _ui.update { it.copy(players = playersRes.value) }
+            val blockedRes = api.fetchBlockedPlayers(t)
+            if (blockedRes is ApiOutcome.Ok) _ui.update { it.copy(blockedPlayers = blockedRes.value) }
             val invRes = api.fetchInvites(t)
             if (invRes is ApiOutcome.Ok) {
                 _ui.update { it.copy(incomingInvites = invRes.value.incoming, outgoingInvites = invRes.value.outgoing) }
@@ -793,24 +858,24 @@ class OnlineViewModel(
 
     fun logoutOnline() {
         val t = token
+        token = null
         reconnectJob?.cancel()
         api.disconnectWebSocket()
         viewModelScope.launch {
             if (t != null) api.logout(t)
             prefs.clearOnlineSession(deleteKey = false)
-            token = null
             _ui.value = OnlineUiState(isConfigured = api.isConfigured, infoBanner = "Signed out of online guest profile.")
         }
     }
 
     fun deleteOnlineProfile() {
         val t = token
+        token = null
         reconnectJob?.cancel()
         api.disconnectWebSocket()
         viewModelScope.launch {
             if (t != null) api.deleteAccount(t)
             prefs.clearOnlineSession(deleteKey = true)
-            token = null
             _ui.value = OnlineUiState(isConfigured = api.isConfigured, infoBanner = "Online guest profile deleted.")
         }
     }
@@ -846,7 +911,41 @@ class OnlineViewModel(
         val t = token ?: return
         viewModelScope.launch {
             when (val res = api.blockPlayer(t, blockedUserId)) {
-                is ApiOutcome.Ok -> _ui.update { it.copy(infoBanner = "Player blocked. You won't be matched together.") }
+                is ApiOutcome.Ok -> {
+                    _ui.update { it.copy(infoBanner = "Player blocked. You can unblock them anytime in Profile.") }
+                    refreshPlayers()
+                    refreshBlockedPlayers()
+                }
+                is ApiOutcome.Unavailable -> _ui.update { it.copy(errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
+                is ApiOutcome.Failure -> _ui.update { it.copy(errorBanner = res.message) }
+            }
+        }
+    }
+
+    fun refreshBlockedPlayers() {
+        val t = token ?: return
+        viewModelScope.launch {
+            when (val res = api.fetchBlockedPlayers(t)) {
+                is ApiOutcome.Ok -> _ui.update { it.copy(blockedPlayers = res.value) }
+                else -> Unit
+            }
+        }
+    }
+
+    fun unblockOpponent(blockedUserId: String) {
+        val t = token ?: return
+        viewModelScope.launch {
+            when (val res = api.unblockPlayer(t, blockedUserId)) {
+                is ApiOutcome.Ok -> {
+                    _ui.update { cur ->
+                        cur.copy(
+                            blockedPlayers = cur.blockedPlayers.filterNot { it.userId == blockedUserId },
+                            infoBanner = "Player unblocked.",
+                            errorBanner = null,
+                        )
+                    }
+                    refreshPlayers()
+                }
                 is ApiOutcome.Unavailable -> _ui.update { it.copy(errorBanner = ApiOutcome.UNAVAILABLE_MESSAGE) }
                 is ApiOutcome.Failure -> _ui.update { it.copy(errorBanner = res.message) }
             }
@@ -892,12 +991,39 @@ class OnlineViewModel(
                 }
             }
             "lobby_status" -> {
+                val prevOnline = _ui.value.onlinePlayers
+                val nextOnline = env.onlinePlayers ?: prevOnline
                 _ui.update {
                     it.copy(
                         waitingByGame = env.waitingByGame ?: it.waitingByGame,
-                        onlinePlayers = env.onlinePlayers ?: it.onlinePlayers,
+                        onlinePlayers = nextOnline,
                     )
                 }
+                if (nextOnline != prevOnline) {
+                    lobbyRefreshJob?.cancel()
+                    lobbyRefreshJob = viewModelScope.launch {
+                        delay(500L)
+                        refreshPlayers()
+                    }
+                }
+            }
+            "ember_pose" -> {
+                val mid = env.matchId ?: return
+                _remoteEmberPose.value = EmberOnlineRemotePose(
+                    matchId = mid,
+                    userId = env.userId.orEmpty(),
+                    displayName = env.displayName.orEmpty(),
+                    carId = env.carId ?: "gt_ember",
+                    s = env.s ?: 0.0,
+                    x = env.x ?: 0.0,
+                    v = env.v ?: 0.0,
+                    yaw = env.yaw ?: 0.0,
+                    roll = env.roll ?: 0.0,
+                    steer = env.steer ?: 0.0,
+                    jumpY = env.jumpY ?: 0.0,
+                    brake = env.brake ?: false,
+                    boost = env.boost ?: false,
+                )
             }
             "queued" -> {
                 _ui.update {
@@ -956,6 +1082,7 @@ class OnlineViewModel(
                     )
                 }
                 if (snap.state.isTerminal() && savedMatchIds.add(snap.matchId)) {
+                    _remoteEmberPose.value = null
                     persistOnlineResult(snap)
                     refreshMeta()
                 }
@@ -1020,13 +1147,15 @@ class OnlineViewModel(
 
     private fun scheduleBoundedReconnect() {
         val t = token ?: return
-        if (!api.isConfigured || reconnectAttempts >= 3) return
+        if (!api.isConfigured) return
         reconnectJob?.cancel()
-        val delayMs = min(16_000L, 2_000L * (1L shl reconnectAttempts))
-        reconnectAttempts++
+        val shift = reconnectAttempts.coerceAtMost(3)
+        val delayMs = min(15_000L, 2_000L * (1L shl shift))
+        reconnectAttempts = (reconnectAttempts + 1).coerceAtMost(10)
         reconnectJob = viewModelScope.launch {
             delay(delayMs)
-            if (token != null && _ui.value.connectionState !is SocketConnectionState.Connected) {
+            val wsNow = api.wsState.value
+            if (token != null && wsNow !is SocketConnectionState.Connected && wsNow !is SocketConnectionState.Connecting) {
                 api.connectWebSocket(t)
             }
         }

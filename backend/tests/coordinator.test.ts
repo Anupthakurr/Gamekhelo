@@ -902,4 +902,48 @@ describe('DuelArenaCoordinator (SQLite DO + Hibernation integration)', () => {
 
     h.close();
   });
+
+  it('relays live Ember Pass ember_pose packets between racers without rate limiting and updates online count cleanly on close', async () => {
+    const h = createHarness();
+    const alice = await h.registerAndConnect('raone');
+    const bob = await h.registerAndConnect('jeewan');
+    expect((bob.ws.lastOf('auth_ok') as { onlinePlayers?: number })?.onlinePlayers).toBe(2);
+
+    await h.send(alice.ws, { type: 'invite_send', targetUserId: bob.userId, gameId: 'ember', emberTrack: 0, emberCarCount: 4, emberLevel: 1 });
+    const inv = (bob.ws.lastOf('invite_state')?.incomingInvites as Array<{ inviteId: string }>)?.[0];
+    await h.send(bob.ws, { type: 'invite_accept', inviteId: inv.inviteId });
+    const aliceSnap = alice.ws.lastOf('match_state')?.snapshot as { matchId: string };
+    expect(aliceSnap?.matchId).toBeTruthy();
+
+    // Send 35 rapid poses (above the normal 30/10s ws limit!) -> must relay with zero RATE_LIMITED error
+    for (let i = 1; i <= 35; i++) {
+      await h.send(alice.ws, {
+        type: 'ember_pose',
+        matchId: aliceSnap.matchId,
+        carId: 'toro_svj',
+        s: i * 10,
+        x: -1.4,
+        v: 42.5,
+        yaw: 0.02,
+        roll: -0.05,
+        steer: 0.1,
+        jumpY: 0,
+        brake: false,
+        boost: i === 35,
+      });
+    }
+    expect(alice.ws.lastOf('error')).toBeUndefined();
+    const bobGot = bob.ws.lastOf('ember_pose') as { displayName: string; carId: string; s: number; boost: boolean };
+    expect(bobGot?.displayName).toBe('raone');
+    expect(bobGot?.carId).toBe('toro_svj');
+    expect(bobGot?.s).toBe(350);
+    expect(bobGot?.boost).toBe(true);
+
+    // Closing bob's socket excludes bob immediately from broadcastLobbyStatus
+    await h.coordinator.webSocketClose(bob.ws as unknown as WebSocket);
+    const aliceLobby = alice.ws.lastOf('lobby_status') as { onlinePlayers: number };
+    expect(aliceLobby?.onlinePlayers).toBe(1);
+
+    h.close();
+  });
 });

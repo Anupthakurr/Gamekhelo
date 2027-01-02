@@ -63,6 +63,7 @@ class OnlineApiClient(
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .writeTimeout(12, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
         .build(),
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -287,6 +288,11 @@ class OnlineApiClient(
         return executeJson("GET", "/api/blocks", null, token) {
             json.decodeFromString<List<BlockedPlayerDto>>(it)
         }
+    }
+
+    suspend fun unblockPlayer(token: String, blockedUserId: String): ApiOutcome<Unit> {
+        if (!isConfigured) return ApiOutcome.Unavailable()
+        return executeJson("DELETE", "/api/blocks/$blockedUserId", null, token) { Unit }
     }
 
     suspend fun fetchPlayers(token: String, query: String = ""): ApiOutcome<List<PlayerSummaryDto>> {

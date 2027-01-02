@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -110,6 +111,7 @@ fun OnlineHubScreen(
     var debugUrlInput by remember(ui.debugServerUrl) { mutableStateOf(ui.debugServerUrl) }
     var myReady by remember { mutableStateOf(false) }
     var confirmResign by remember { mutableStateOf(false) }
+    var confirmBlock by remember { mutableStateOf(false) }
 
     val match = ui.activeMatch
     if (match != null) {
@@ -133,7 +135,27 @@ fun OnlineHubScreen(
         }
 
         val oppUserId = if (match.yourMark == PlayerMark.P1) match.playerP2Id else match.playerP1Id
+        val oppDisplayName = if (match.yourMark == PlayerMark.P1) match.playerP2Name else match.playerP1Name
         val myDelta = if (match.yourMark == PlayerMark.P1) match.ratingDeltaP1 else match.ratingDeltaP2
+
+        if (confirmBlock) {
+            AlertDialog(
+                onDismissRequest = { confirmBlock = false },
+                containerColor = PrintColors.Paper,
+                title = { Text("Block $oppDisplayName?", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink) },
+                text = { Text("You won't see each other in Players or matchmaking. You can unblock anytime in Profile.", style = MaterialTheme.typography.bodyMedium, color = PrintColors.Muted) },
+                confirmButton = {
+                    TextButton(onClick = { confirmBlock = false; onBlockOpponent(oppUserId) }) {
+                        Text("BLOCK", color = PrintColors.Vermilion, style = MaterialTheme.typography.labelLarge)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmBlock = false }) {
+                        Text("CANCEL", color = PrintColors.Ink, style = MaterialTheme.typography.labelLarge)
+                    }
+                },
+            )
+        }
 
         // Ember Pass Online Sprint lobby/card view
         if (match.gameId == "ember") {
@@ -257,7 +279,7 @@ fun OnlineHubScreen(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlineActionButton("Forfeit Sprint", onClick = { confirmResign = true }, accent = true)
                         OutlineActionButton("Report", onClick = { onReportOpponent(oppUserId, match.matchId, "STALLING") })
-                        OutlineActionButton("Block", onClick = { onBlockOpponent(oppUserId) })
+                        OutlineActionButton("Block", onClick = { confirmBlock = true })
                     }
                 }
             }
@@ -398,7 +420,7 @@ fun OnlineHubScreen(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlineActionButton("Resign", onClick = { confirmResign = true }, accent = true)
                     OutlineActionButton("Report", onClick = { onReportOpponent(oppUserId, match.matchId, "STALLING") })
-                    OutlineActionButton("Block", onClick = { onBlockOpponent(oppUserId) })
+                    OutlineActionButton("Block", onClick = { confirmBlock = true })
                 }
             }
         }
@@ -696,6 +718,14 @@ fun OnlineHubScreen(
                             maxLines = 1,
                             softWrap = false,
                         )
+                    } else if (ui.connectionState !is SocketConnectionState.Connected) {
+                        Text(
+                            text = if (ui.connectionState is SocketConnectionState.Unavailable) "RECONNECTING…" else "CONNECTING…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PrintColors.Muted,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -817,12 +847,15 @@ fun OnlineHubScreen(
                         Text("PLAYERS", style = MaterialTheme.typography.headlineSmall, color = PrintColors.Ink)
                         OutlineActionButton("Refresh", onClick = { onRefreshPlayers(playerSearchInput) })
                     }
+                    LaunchedEffect(playerSearchInput) {
+                        if (playerSearchInput.isNotEmpty()) {
+                            kotlinx.coroutines.delay(320L)
+                        }
+                        onRefreshPlayers(playerSearchInput)
+                    }
                     OutlinedTextField(
                         value = playerSearchInput,
-                        onValueChange = {
-                            playerSearchInput = it.take(20)
-                            onRefreshPlayers(playerSearchInput)
-                        },
+                        onValueChange = { playerSearchInput = it.take(20) },
                         label = { Text("Search players") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
