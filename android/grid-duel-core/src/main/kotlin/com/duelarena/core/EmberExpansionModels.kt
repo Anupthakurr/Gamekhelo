@@ -5,8 +5,47 @@ import kotlinx.serialization.Serializable
 enum class EmberWeather(val label: String, val wetFactor: Double) {
     CLEAR("Clear Sunset", 0.0),
     RAIN("Monsoon Rain", 0.24),
+    STORM("Thunderstorm", 0.34),
+    SNOW("Alpine Snow", 0.14),
     FOG("Mountain Mist", 0.08),
     DYNAMIC("Changing Storm", 0.16),
+}
+
+enum class EmberDriverAbility(
+    val id: String,
+    val label: String,
+    val shortName: String,
+    val description: String,
+    val durationSec: Double,
+    val cooldownSec: Double,
+    val accentHex: Long,
+) {
+    NITRO_SURGE("nitro_surge", "Nitro Surge", "SURGE", "+40% nitro tank & instant blast", 1.2, 14.0, 0xFFFFB238),
+    SHIELD_PULSE("shield_pulse", "Shield Pulse", "SHIELD", "Repels rams, barriers, rocks & spikes", 4.0, 16.0, 0xFF56C8FF),
+    EMP_SHOCK("emp_shock", "EMP Shockwave", "EMP", "Slows nearby rivals & cops within 45m", 3.5, 16.0, 0xFFA478FF),
+    REPAIR_NANOS("repair_nanos", "Nano Repair", "REPAIR", "+35% HP, fixes flat tyre & cools engine", 1.5, 18.0, 0xFF5EE89A),
+    GRIP_LOCK("grip_lock", "Grip Lock", "GRIP", "Max traction through rain, snow & mud", 5.0, 14.0, 0xFFFFD447),
+    TURBO_DRAFT("turbo_draft", "Turbo Draft", "DRAFT", "Slipstream boost pull toward cars ahead", 4.0, 15.0, 0xFF58E4F2);
+
+    companion object {
+        fun fromId(id: String?): EmberDriverAbility =
+            entries.firstOrNull { it.id == id } ?: NITRO_SURGE
+    }
+}
+
+data class EmberBarnFindStage(
+    val label: String,
+    val costCredits: Int,
+)
+
+data class EmberBarnFindSpec(
+    val carId: String,
+    val title: String,
+    val eraNote: String,
+    val stages: List<EmberBarnFindStage>,
+) {
+    fun isComplete(doneStages: Int): Boolean = doneStages >= stages.size
+    fun nextStage(doneStages: Int): EmberBarnFindStage? = stages.getOrNull(doneStages)
 }
 
 enum class EmberTimeOfDay(val label: String) {
@@ -228,6 +267,42 @@ object EmberWorldCatalog {
     )
 
     val starterUnlockedCars: Set<String> = setOf("gt_ember", "thar_roxx", "ferrari_corsa", "porsche_gt3")
+
+    val barnFinds: List<EmberBarnFindSpec> = listOf(
+        EmberBarnFindSpec(
+            carId = "mustang_gt",
+            title = "1969 Fastback Barn Find",
+            eraNote = "Classic V8 muscle shell rescued from a coastal shed",
+            stages = listOf(
+                EmberBarnFindStage("Bodywork & Rust Removal", 220),
+                EmberBarnFindStage("V8 Engine Rebuild", 340),
+                EmberBarnFindStage("Glass, Trim & Interior", 260),
+                EmberBarnFindStage("Concours Paint & Finish", 380),
+            ),
+        ),
+        EmberBarnFindSpec(
+            carId = "skyline_r34",
+            title = "R34 Skyline Relic",
+            eraNote = "Midnight Touge legend awaiting twin-turbo revival",
+            stages = listOf(
+                EmberBarnFindStage("Chassis Alignment & Sandblast", 240),
+                EmberBarnFindStage("RB26 Twin-Turbo Rebuild", 360),
+                EmberBarnFindStage("Cockpit & Aero Fitment", 280),
+                EmberBarnFindStage("Bayside Heritage Paint", 400),
+            ),
+        ),
+        EmberBarnFindSpec(
+            carId = "supra_mk5",
+            title = "Supra RZ Warehouse Find",
+            eraNote = "Forgotten drift icon needing carbon & inline-6 work",
+            stages = listOf(
+                EmberBarnFindStage("Shell Strip & Weld Repair", 200),
+                EmberBarnFindStage("Inline-6 Turbo Restoration", 300),
+                EmberBarnFindStage("Glass, Lights & Seats", 240),
+                EmberBarnFindStage("Gloss Showroom Livery", 340),
+            ),
+        ),
+    )
 
     fun unlockCostForCar(car: EmberCarSpec): Int = when (car.id) {
         in starterUnlockedCars -> 0

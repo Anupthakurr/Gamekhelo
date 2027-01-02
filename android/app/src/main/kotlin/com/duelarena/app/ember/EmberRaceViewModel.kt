@@ -154,6 +154,19 @@ data class EmberHudUiState(
     val brakeHeld: Boolean = false,
     val boostHeld: Boolean = false,
     val gasHeld: Boolean = false,
+    val abilityHeld: Boolean = false,
+    val abilitiesEnabled: Boolean = false,
+    val abilityId: String = "nitro_surge",
+    val abilityShortName: String = "SURGE",
+    val abilityReadyFrac: Float = 1f,
+    val abilityCooldownSec: Int = 0,
+    val abilityActiveSec: Float = 0f,
+    val abilityAccentHex: Long = 0xFFFFB238,
+    val tandemScore: Int = 0,
+    val tandemProximity: Float = 0f,
+    val copBustedCount: Int = 0,
+    val copTargetCount: Int = 0,
+    val demolitionScore: Int = 0,
     val p2LeftHeld: Boolean = false,
     val p2RightHeld: Boolean = false,
     val p2BrakeHeld: Boolean = false,
@@ -260,6 +273,19 @@ data class EmberHudUiState(
     val nearbyRoamDuelRival: String? = null,
     val nearbyRoamDuelCarIdx: Int = -1,
     val activeNightCupStage: Int? = null,
+    // 10-Pillar Upgrade telemetry
+    val engineTemp: Float = 0f,
+    val engineOverheated: Boolean = false,
+    val tyrePunctured: Boolean = false,
+    val comboMult: Int = 1,
+    val comboPoints: Int = 0,
+    val timeBombSec: Float = 0f,
+    val trafficRushSec: Float = 0f,
+    val heliActive: Boolean = false,
+    val heliSpotlightLock: Boolean = false,
+    val spikeStripAhead: Boolean = false,
+    val crackedWindshield: Boolean = false,
+    val brokenHeadlight: Boolean = false,
     // M4 LAN Multiplayer, Private Roam Duels, Read-Only Spectators & Isolated Stunt Trial
     val lanStatus: EmberLanStatus = EmberLanStatus.Idle,
     val discoveredLanHosts: List<EmberLanBeacon> = emptyList(),
@@ -319,6 +345,12 @@ class EmberRaceViewModel(
     private var hapticsGlobalEnabled = true
     private lateinit var activeRun: EmberRun
     private var wheelAngles = FloatArray(6)
+    private val prevRenderS = DoubleArray(16)
+    private val prevRenderX = DoubleArray(16)
+    private val prevRenderYaw = DoubleArray(16)
+    private val prevRenderJumpY = DoubleArray(16)
+    @Volatile private var hasPrevRenderPoses = false
+    @Volatile private var lastInterpAlpha = 1.0
     private var onOnlineFinishCallback: ((finishMillis: Long, topSpeedKmh: Int) -> Unit)? = null
     private var activeCareerId: String? = null
     private var activeNightCupStageIdx: Int? = null
@@ -370,6 +402,7 @@ class EmberRaceViewModel(
     private var prevBoostState = false
     private var lastImpactRemaining = 0.0
     private var lastHitTickSeen = -999
+    private var lastAbilityTriggerTickSeen = -999
     private var lastCountdownBeepSec = 0
     private var lastPassedRivalIds = HashSet<Int>()
     private var crashFlashLevel = 0f
@@ -1989,6 +2022,7 @@ class EmberRaceViewModel(
                     trafficDensity = if (isOnline) EmberTrafficDensity.OFF else resolvedTrafficDensity(),
                     patrolAggression = if (isOnline) EmberPatrolAggression.OFF else resolvedPatrolAggression(),
                     enduranceSeed = s.enduranceSeed,
+                    playerAbilityId = s.selectedAbilityId,
                     customPins = customCfg?.customPins ?: emptyList(),
                 )
                 // Side-by-side lane stagger on 1v1 Wi-Fi / Online starts so both real cars are clearly visible immediately
@@ -2031,8 +2065,11 @@ class EmberRaceViewModel(
                 lastLiftSeen = -1
                 lastLandingTickSeen = -1
                 lastHitTickSeen = -999
+                lastAbilityTriggerTickSeen = -999
                 lastCountdownBeepSec = 4
                 lastPassedRivalIds.clear()
+                hasPrevRenderPoses = false
+                lastInterpAlpha = 1.0
                 crashFlashLevel = 0f
                 prevCheckpointCount = 0
                 splitDisplayUntilSec = -1.0
@@ -2414,11 +2451,11 @@ class EmberRaceViewModel(
         val customTrack = customCfg?.let { EmberEngine.transformTrack(EmberEngine.makeTrackFromCustom(it), revFlag, mirFlag) }
         val previewMode = when (mode) {
             EmberMode.TIME, EmberMode.DUEL -> mode
-            EmberMode.COOP_RELAY, EmberMode.SPECTATE_SABOTAGE, EmberMode.DRAG, EmberMode.SPLIT_SCREEN, EmberMode.ELIMINATION, EmberMode.POLICE_CHASE, EmberMode.OFFROAD, EmberMode.DRIFT, EmberMode.BATTLE, EmberMode.OPEN_ROAM, EmberMode.LONG_DRIVE, EmberMode.ENDURANCE, EmberMode.RALLY -> mode
+            EmberMode.COOP_RELAY, EmberMode.SPECTATE_SABOTAGE, EmberMode.DRAG, EmberMode.SPLIT_SCREEN, EmberMode.ELIMINATION, EmberMode.POLICE_CHASE, EmberMode.COP_VS_RACER, EmberMode.OFFROAD, EmberMode.DRIFT, EmberMode.TANDEM_DRIFT, EmberMode.BATTLE, EmberMode.DEMOLITION, EmberMode.OPEN_ROAM, EmberMode.LONG_DRIVE, EmberMode.ENDURANCE, EmberMode.RALLY, EmberMode.TRAFFIC_RUSH, EmberMode.TIME_BOMB, EmberMode.BOSS_RACE -> mode
             else -> EmberMode.RACE
         }
         val resolvedLaps = when {
-            latestSettings.classicHandling || previewMode == EmberMode.DRAG || previewMode == EmberMode.OPEN_ROAM || previewMode == EmberMode.RALLY || previewMode == EmberMode.LONG_DRIVE || previewMode == EmberMode.ENDURANCE || track == EmberEngine.BREAKWATER_TRACK_ID -> 1
+            latestSettings.classicHandling || previewMode == EmberMode.DRAG || previewMode == EmberMode.OPEN_ROAM || previewMode == EmberMode.RALLY || previewMode == EmberMode.LONG_DRIVE || previewMode == EmberMode.ENDURANCE || previewMode == EmberMode.TRAFFIC_RUSH || previewMode == EmberMode.TIME_BOMB || track == EmberEngine.BREAKWATER_TRACK_ID -> 1
             latestSettings.selectedLaps > 0 -> latestSettings.selectedLaps.coerceIn(1, 5)
             else -> EmberEngine.defaultLapsForMode(previewMode)
         }
@@ -2679,7 +2716,9 @@ class EmberRaceViewModel(
                 publishHudLocked(nowNs, force = false)
                 return
             }
-            accumulatorSec += dtClamped
+            val allowSlowMo = !r.classicHandling && !latestSettings.reducedMotion && onlineMatchIdActive == null && uiSnapLan.lanStatus !is EmberLanStatus.ActiveMatch
+            val simScale = if (allowSlowMo && r.slowMoSec > 0.0) 0.38 else 1.0
+            accumulatorSec += dtClamped * simScale
             val manualInput = controlState.snapshot(settings)
             if (activeBendShowcase && (manualInput.turn != 0.0 || manualInput.brake || manualInput.boost)) {
                 activeBendShowcase = false
@@ -2748,6 +2787,16 @@ class EmberRaceViewModel(
                     rewindBuffer.addLast(EmberEngine.captureSnapshot(r))
                     lastSnapshotTick = r.tick
                 }
+
+                for (car in r.cars) {
+                    if (car.index in prevRenderS.indices) {
+                        prevRenderS[car.index] = car.s
+                        prevRenderX[car.index] = car.x
+                        prevRenderYaw[car.index] = car.yaw
+                        prevRenderJumpY[car.index] = car.jumpY
+                    }
+                }
+                hasPrevRenderPoses = true
 
                 EmberEngine.step(r, input1, input2)
                 val player = r.cars[0]
@@ -2841,6 +2890,10 @@ class EmberRaceViewModel(
                 val kmh = (player.v * 3.6).toInt()
                 if (kmh > maxSpeedObservedKmh) maxSpeedObservedKmh = kmh
 
+                if (player.abilityTriggerTick > lastAbilityTriggerTickSeen && player.abilityTriggerTick >= 0) {
+                    lastAbilityTriggerTickSeen = player.abilityTriggerTick
+                    audioEngine.triggerAbilityCue()
+                }
                 if (player.lastHitTick > lastHitTickSeen && player.lastHitTick >= 0) {
                     lastHitTickSeen = player.lastHitTick
                     val sev = player.impactSeverity.toFloat().coerceIn(0.30f, 1.0f)
@@ -2949,6 +3002,7 @@ class EmberRaceViewModel(
                             trafficDensity = r.trafficDensity,
                             patrolAggression = r.patrolAggression,
                             enduranceSeed = latestSettings.enduranceSeed + oldForkIdx,
+                    playerAbilityId = latestSettings.selectedAbilityId,
                         )
                         nextRun.cars[0].apply {
                             s = 28.0
@@ -3036,8 +3090,10 @@ class EmberRaceViewModel(
             )
 
             if (justFinished) {
+                lastInterpAlpha = 1.0
                 onRunFinishedLocked(r, player)
             } else {
+                lastInterpAlpha = (accumulatorSec / EmberEngine.DT).coerceIn(0.0, 1.0)
                 pushRenderSnapshotLocked(isPortrait = false)
                 publishHudLocked(nowNs, force = false)
             }
@@ -3418,20 +3474,26 @@ class EmberRaceViewModel(
         pushRenderSnapshotLocked(isPortrait = false)
     }
 
-    private fun buildRenderPosesLocked(r: EmberRun): List<EmberRenderCarPose> =
-        r.cars.map { c ->
+    private fun buildRenderPosesLocked(r: EmberRun): List<EmberRenderCarPose> {
+        val alpha = if (hasPrevRenderPoses) lastInterpAlpha else 1.0
+        return r.cars.map { c ->
             val isP1 = c.index == 0
             val pScratch = if (isP1) (latestSettings.carWear[c.spec.id]?.scratchPct ?: 0) else 0
+            val canInterp = hasPrevRenderPoses && c.index in prevRenderS.indices && abs(c.s - prevRenderS[c.index]) < 12.0
+            val drawS = if (canInterp) prevRenderS[c.index] + (c.s - prevRenderS[c.index]) * alpha else c.s
+            val drawX = if (canInterp) prevRenderX[c.index] + (c.x - prevRenderX[c.index]) * alpha else c.x
+            val drawYaw = if (canInterp) prevRenderYaw[c.index] + (c.yaw - prevRenderYaw[c.index]) * alpha else c.yaw
+            val drawJumpY = if (canInterp) prevRenderJumpY[c.index] + (c.jumpY - prevRenderJumpY[c.index]) * alpha else c.jumpY
             EmberRenderCarPose(
                 index = c.index,
                 specId = c.spec.id,
-                s = c.s,
-                x = c.x,
-                jumpY = c.jumpY,
+                s = drawS,
+                x = drawX,
+                jumpY = drawJumpY,
                 jumpVz = c.jumpVz,
                 landingComp = c.landingCompSec,
                 v = c.v,
-                yaw = c.yaw,
+                yaw = drawYaw,
                 roll = c.roll,
                 steer = c.steer,
                 brake = c.brake,
@@ -3445,6 +3507,9 @@ class EmberRaceViewModel(
                 lastHitTick = c.lastHitTick,
                 exitBoostFlare = c.exitBoostFlareSec,
                 inTunnel = c.inTunnel,
+                abilityActiveKind = c.abilityActiveKind,
+                abilityActiveSec = c.abilityActiveSec,
+                empSlowSec = c.empSlowSec,
                 wheelAngleRad = wheelAngles[c.index],
                 isGhost = false,
                 isPolice = c.isPolice,
@@ -3461,8 +3526,13 @@ class EmberRaceViewModel(
                 rivalHeat = c.rivalHeat,
                 displayName = if (isP1) "" else (c.rivalName ?: ""),
                 isRemotePlayer = false,
+                health = c.health,
+                tyrePunctured = c.tyrePunctured,
+                engineOverheated = c.engineOverheated,
+                isBoss = c.isBoss,
             )
         }
+    }
 
     private fun pushRenderSnapshotLocked(isPortrait: Boolean) {
         val r = activeRun
@@ -3591,8 +3661,17 @@ class EmberRaceViewModel(
                 slide = 0.0,
                 wheelAngleRad = (r.time * tc.v / 0.365).toFloat(),
                 paintIndex = (tc.colorIndex + 3) % EmberWorldCatalog.paintSwatches.size,
+                trafficKind = tc.kind,
+                isAccident = tc.isAccident,
             )
         }
+        val effectiveTod = if (!r.classicHandling && (r.mode == EmberMode.LONG_DRIVE || r.mode == EmberMode.OPEN_ROAM || r.weather == EmberWeather.DYNAMIC)) {
+            when (((r.time / 65.0).toInt()) % 3) {
+                0 -> r.timeOfDay
+                1 -> EmberTimeOfDay.DUSK
+                else -> EmberTimeOfDay.NIGHT
+            }
+        } else r.timeOfDay
         glRenderer.submitFrame(
             EmberRenderFrame(
                 trackId = r.track,
@@ -3622,7 +3701,7 @@ class EmberRaceViewModel(
                 cameraDistBiasM = latestSettings.cameraDistBiasM,
                 weather = r.weather,
                 sabotageRainActive = r.activeRainSabotageSec > 0.0,
-                timeOfDay = r.timeOfDay,
+                timeOfDay = effectiveTod,
                 colorBlindMode = resolvedColorBlind(),
                 isSplitScreen = r.mode == EmberMode.SPLIT_SCREEN,
                 isPhotoMode = ph == EmberScreenPhase.PHOTO_MODE,
@@ -3645,6 +3724,10 @@ class EmberRaceViewModel(
                 classicHandling = r.classicHandling,
                 trafficCars = trafficPoses,
                 roadblock = r.pursuitState.roadblock,
+                spikeStrip = r.pursuitState.spikeStrip,
+                helicopter = r.pursuitState.helicopter,
+                fallingRocks = r.fallingRocks.toList(),
+                brokenBarrierKeys = r.brokenBarrierKeys.toSet(),
                 forkOffer = r.longDriveActiveFork,
             ),
         )
@@ -3658,6 +3741,7 @@ class EmberRaceViewModel(
             st.brakeHeld != controlState.uiBrakeHeld ||
             st.boostHeld != controlState.uiBoostHeld ||
             st.gasHeld != controlState.uiGasHeld ||
+            st.abilityHeld != controlState.uiAbilityHeld ||
             st.p2LeftHeld != controlState.uiP2LeftHeld ||
             st.p2RightHeld != controlState.uiP2RightHeld
 
@@ -3722,6 +3806,19 @@ class EmberRaceViewModel(
                 brakeHeld = controlState.uiBrakeHeld,
                 boostHeld = controlState.uiBoostHeld,
                 gasHeld = controlState.uiGasHeld,
+                abilityHeld = controlState.uiAbilityHeld,
+                abilitiesEnabled = !r.classicHandling && r.mode != EmberMode.TIME && r.mode != EmberMode.DUEL && r.mode != EmberMode.SPECTATE_SABOTAGE,
+                abilityId = player.abilityId,
+                abilityShortName = com.duelarena.core.EmberDriverAbility.fromId(player.abilityId).shortName,
+                abilityReadyFrac = (1.0 - (player.abilityCooldownSec / com.duelarena.core.EmberDriverAbility.fromId(player.abilityId).cooldownSec)).toFloat().coerceIn(0f, 1f),
+                abilityCooldownSec = kotlin.math.ceil(player.abilityCooldownSec).toInt().coerceAtLeast(0),
+                abilityActiveSec = player.abilityActiveSec.toFloat().coerceAtLeast(0f),
+                abilityAccentHex = com.duelarena.core.EmberDriverAbility.fromId(player.abilityId).accentHex,
+                tandemScore = r.tandemScore,
+                tandemProximity = r.tandemProximity.toFloat(),
+                copBustedCount = r.copBustedCount,
+                copTargetCount = r.copTargetCount,
+                demolitionScore = r.demolitionScore,
                 p2LeftHeld = controlState.uiP2LeftHeld,
                 p2RightHeld = controlState.uiP2RightHeld,
                 p2BrakeHeld = controlState.uiP2BrakeHeld,
@@ -3772,6 +3869,18 @@ class EmberRaceViewModel(
                 } else null,
                 activeNightCupStage = activeNightCupStageIdx,
                 isStuntTrial = r.mode == EmberMode.STUNT_TRIAL || r.track == EmberEngine.STUNT_TRACK_ID,
+                engineTemp = player.engineTemp.toFloat().coerceIn(0f, 1f),
+                engineOverheated = player.engineOverheated,
+                tyrePunctured = player.tyrePunctured,
+                comboMult = player.comboMult,
+                comboPoints = player.comboPoints,
+                timeBombSec = r.timeBombSec.toFloat(),
+                trafficRushSec = r.trafficRushTimerSec.toFloat(),
+                heliActive = r.pursuitState.helicopter.active,
+                heliSpotlightLock = r.pursuitState.spotlightOnPlayer,
+                spikeStripAhead = r.pursuitState.spikeStrip != null && r.pursuitState.spikeStrip?.triggered == false,
+                crackedWindshield = player.health < 0.58,
+                brokenHeadlight = player.health < 0.65,
             )
         }
     }
@@ -3842,7 +3951,12 @@ class EmberRaceViewModel(
             musicIntensity = mus.intensityGain,
         )
 
-        val rainLevel = if (r.activeRainSabotageSec > 0.0 || r.weather == EmberWeather.RAIN) 1f else if (r.weather == EmberWeather.DYNAMIC && player != null && ((player.s / 550.0).toInt() and 1) == 1) 0.7f else 0f
+        val rainLevel = when {
+            r.activeRainSabotageSec > 0.0 || r.weather == EmberWeather.STORM -> 1f
+            r.weather == EmberWeather.RAIN -> 0.85f
+            r.weather == EmberWeather.DYNAMIC && player != null && ((player.s / 550.0).toInt() and 1) == 1 -> 0.7f
+            else -> 0f
+        }
         audioEngine.updateTelemetry(
             activeAndSoundOn = sfxActive && s.sound && activeFocus && !isPausedOrBlocked,
             speedMs = player?.v ?: 0.0,

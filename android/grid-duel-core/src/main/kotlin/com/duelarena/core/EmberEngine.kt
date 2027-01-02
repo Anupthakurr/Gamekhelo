@@ -321,8 +321,8 @@ object EmberEngine {
     fun mix(a: Double, b: Double, t: Double): Double = a + (b - a) * t
 
     fun defaultLapsForMode(mode: EmberMode): Int = when (mode) {
-        EmberMode.DRAG, EmberMode.OPEN_ROAM, EmberMode.RALLY, EmberMode.LONG_DRIVE, EmberMode.ENDURANCE, EmberMode.STUNT_TRIAL -> 1
-        EmberMode.TIME, EmberMode.DUEL, EmberMode.COOP_RELAY -> 2
+        EmberMode.DRAG, EmberMode.OPEN_ROAM, EmberMode.RALLY, EmberMode.LONG_DRIVE, EmberMode.ENDURANCE, EmberMode.STUNT_TRIAL, EmberMode.TRAFFIC_RUSH, EmberMode.TIME_BOMB, EmberMode.TANDEM_DRIFT -> 1
+        EmberMode.TIME, EmberMode.DUEL, EmberMode.COOP_RELAY, EmberMode.BOSS_RACE, EmberMode.COP_VS_RACER, EmberMode.DEMOLITION -> 2
         else -> 3
     }
 
@@ -776,14 +776,15 @@ object EmberEngine {
         patrolAggression: EmberPatrolAggression = EmberPatrolAggression.STANDARD,
         enduranceSeed: Int = 2027,
         customPins: List<EmberCustomFeaturePin> = emptyList(),
+        playerAbilityId: String = EmberDriverAbility.NITRO_SURGE.id,
     ): EmberRun {
         val rawBase = if (mode == EmberMode.STUNT_TRIAL) {
             tracks[STUNT_TRACK_ID]
         } else {
             customTrack ?: tracks.getOrNull(track) ?: error("Invalid Ember track index: $track")
         }
-        val continuousMode = mode == EmberMode.OPEN_ROAM || mode == EmberMode.LONG_DRIVE || mode == EmberMode.ENDURANCE
-        val resolvedLaps = if (classicHandling || mode == EmberMode.DRAG || mode == EmberMode.RALLY || mode == EmberMode.STUNT_TRIAL || continuousMode || rawBase.id == BREAKWATER_TRACK_ID) {
+        val continuousMode = mode == EmberMode.OPEN_ROAM || mode == EmberMode.LONG_DRIVE || mode == EmberMode.ENDURANCE || mode == EmberMode.TRAFFIC_RUSH
+        val resolvedLaps = if (classicHandling || mode == EmberMode.DRAG || mode == EmberMode.RALLY || mode == EmberMode.STUNT_TRIAL || mode == EmberMode.TIME_BOMB || continuousMode || rawBase.id == BREAKWATER_TRACK_ID) {
             1
         } else if (laps > 0) {
             laps.coerceIn(1, 5)
@@ -801,25 +802,31 @@ object EmberEngine {
         val totalDistance = t.len * resolvedLaps
         val clampedLevel = level.coerceIn(0, 2)
         val count = when {
+            mode == EmberMode.BOSS_RACE || mode == EmberMode.TANDEM_DRIFT -> 2
+            mode == EmberMode.COP_VS_RACER || mode == EmberMode.DEMOLITION -> carCount.coerceIn(4, 6)
             mode == EmberMode.SPLIT_SCREEN -> carCount.coerceIn(2, 6)
-            mode == EmberMode.TIME || mode == EmberMode.DUEL || mode == EmberMode.COOP_RELAY || mode == EmberMode.RALLY || mode == EmberMode.ENDURANCE || mode == EmberMode.STUNT_TRIAL -> 1
+            mode == EmberMode.TIME || mode == EmberMode.DUEL || mode == EmberMode.COOP_RELAY || mode == EmberMode.RALLY || mode == EmberMode.ENDURANCE || mode == EmberMode.STUNT_TRIAL || mode == EmberMode.TRAFFIC_RUSH || mode == EmberMode.TIME_BOMB -> 1
             mode == EmberMode.OPEN_ROAM || mode == EmberMode.LONG_DRIVE || mode == EmberMode.SPECTATE_SABOTAGE -> carCount.coerceIn(4, 6)
             else -> carCount.coerceIn(2, 6)
         }
-        val playerSpec = carSpecById(playerCarId)
+        val playerSpec = if (mode == EmberMode.COP_VS_RACER) carSpecById("defender_v8") else carSpecById(playerCarId)
         val aiPool = carCatalog.filter { it.id != playerSpec.id }
         val cars = MutableList(count) { i ->
             val roamPatrolUnit = (mode == EmberMode.OPEN_ROAM || mode == EmberMode.LONG_DRIVE) &&
                 patrolAggression != EmberPatrolAggression.OFF && i == count - 1
-            val policeCar = (mode == EmberMode.POLICE_CHASE && i > 0) || roamPatrolUnit
-            val rivalDriver = if (i > 0 && !policeCar && mode != EmberMode.SPLIT_SCREEN) {
+            val policeCar = (mode == EmberMode.POLICE_CHASE && i > 0) || (mode == EmberMode.COP_VS_RACER && i == 0) || roamPatrolUnit
+            val isBossCar = mode == EmberMode.BOSS_RACE && i == 1
+            val rivalDriver = if (isBossCar) {
+                EmberRivalDriver("rv_boss", "Apex Boss", "bugatti_w16")
+            } else if (i > 0 && !policeCar && mode != EmberMode.SPLIT_SCREEN) {
                 EmberWorldCatalog.aiRivals[(i - 1) % EmberWorldCatalog.aiRivals.size]
             } else {
                 null
             }
-            val heat = rivalDriver?.let { rivalHeats[it.id] ?: 0 } ?: 0
+            val heat = if (isBossCar) 88 else rivalDriver?.let { rivalHeats[it.id] ?: 0 } ?: 0
             val spec = when {
                 i == 0 -> playerSpec
+                isBossCar -> carSpecById("bugatti_w16")
                 policeCar -> carSpecById("defender_v8")
                 !useVariedAi -> carCatalog[0]
                 !classicHandling -> {
@@ -837,6 +844,8 @@ object EmberEngine {
             val tactic = if (i > 0) EmberRivalTactic.entries[(i - 1) % EmberRivalTactic.entries.size] else EmberRivalTactic.SMOOTH_APEX
             spawn(i, spec, isPolice = policeCar, rivalDriver = rivalDriver, rivalHeat = heat).also { car ->
                 car.rivalTactic = tactic
+                car.isBoss = isBossCar
+                car.abilityId = if (i == 0) playerAbilityId else EmberDriverAbility.entries[i % EmberDriverAbility.entries.size].id
                 if (mode == EmberMode.RALLY) {
                     car.nitro = 0.0
                     car.health = (rallyDamage.bodyPct / 100.0).coerceIn(0.35, 1.0)
@@ -847,7 +856,7 @@ object EmberEngine {
                     car.gear = 3
                     car.rpmNorm = 0.56f
                 }
-                if (policeCar) {
+                if (policeCar && mode != EmberMode.COP_VS_RACER) {
                     if (roamPatrolUnit) {
                         car.s = 260.0
                         car.totalRoadS = 260.0
@@ -865,6 +874,16 @@ object EmberEngine {
             cars[0].s = 48.0
             cars[0].totalRoadS = 48.0
             cars[0].x = 0.0
+        } else if (mode == EmberMode.COP_VS_RACER) {
+            cars[0].s = 0.0; cars[0].totalRoadS = 0.0; cars[0].x = 0.0
+            for (i in 1 until cars.size) {
+                cars[i].s = 24.0 + i * 16.0
+                cars[i].totalRoadS = cars[i].s
+                cars[i].x = if (i % 2 == 0) -2.0 else 2.0
+            }
+        } else if (mode == EmberMode.TANDEM_DRIFT && cars.size >= 2) {
+            cars[0].s = 0.0; cars[0].totalRoadS = 0.0; cars[0].x = -1.2
+            cars[1].s = 16.0; cars[1].totalRoadS = 16.0; cars[1].x = 1.0
         } else if (mode == EmberMode.SPLIT_SCREEN || mode == EmberMode.DRAG) {
             cars.forEachIndexed { idx, c ->
                 c.s = (idx / 2) * 8.5
@@ -913,6 +932,20 @@ object EmberEngine {
         }
         val startNode = road[80]
         val endLapNode = road.getOrElse(80 + t.len) { road.last() }
+        val resolvedTrafficDensity = if (mode == EmberMode.TRAFFIC_RUSH) EmberTrafficDensity.HIGH else trafficDensity
+        val mountainRocks = if (!classicHandling && rawBase.id in listOf(1, 2, 3, 4)) {
+            MutableList(4) { ri ->
+                val rs = 420.0 + ri * ((t.len - 620.0).coerceAtLeast(300.0) / 4.0)
+                EmberFallingRock(
+                    id = ri + 1,
+                    s = rs,
+                    x = if (ri % 2 == 0) -2.4 else 2.4,
+                    y = 9.0,
+                    fallVy = 0.0,
+                    active = false,
+                )
+            }
+        } else mutableListOf()
         return EmberRun(
             track = if (mode == EmberMode.STUNT_TRIAL) STUNT_TRACK_ID else track,
             t = t,
@@ -942,16 +975,20 @@ object EmberEngine {
             lapSpanX = endLapNode.x - startNode.x,
             lapSpanZ = endLapNode.z - startNode.z,
             relayHandoverS = totalDistance * 0.50,
-            trafficDensity = trafficDensity,
+            trafficDensity = resolvedTrafficDensity,
             patrolAggression = patrolAggression,
-            trafficCars = if (trafficDensity != EmberTrafficDensity.OFF && mode != EmberMode.DRAG && mode != EmberMode.RALLY && mode != EmberMode.STUNT_TRIAL && rawBase.id != BREAKWATER_TRACK_ID && rawBase.id != STUNT_TRACK_ID) {
-                EmberM3Systems.deterministicTrafficForSeed(enduranceSeed + t.id * 31, trafficDensity, t.len)
+            trafficCars = if (resolvedTrafficDensity != EmberTrafficDensity.OFF && mode != EmberMode.DRAG && mode != EmberMode.RALLY && mode != EmberMode.STUNT_TRIAL && rawBase.id != BREAKWATER_TRACK_ID && rawBase.id != STUNT_TRACK_ID) {
+                EmberM3Systems.deterministicTrafficForSeed(enduranceSeed + t.id * 31, resolvedTrafficDensity, t.len)
             } else mutableListOf(),
             pursuitState = EmberPursuitState(
                 phase = if (mode == EmberMode.POLICE_CHASE) EmberPursuitPhase.INTERCEPT else EmberPursuitPhase.PATROL,
                 heatLevel = if (mode == EmberMode.POLICE_CHASE) 1 else 0,
             ),
             enduranceState = if (mode == EmberMode.ENDURANCE) EmberEnduranceState(seed = enduranceSeed) else null,
+            fallingRocks = mountainRocks,
+            timeBombSec = 22.0,
+            trafficRushTimerSec = 90.0,
+            copTargetCount = if (mode == EmberMode.COP_VS_RACER) max(1, cars.size - 1) else 0,
         )
     }
 
@@ -1042,12 +1079,43 @@ object EmberEngine {
         val accel = if (braking) 0.0 else sat(inputs.gas)
         val outOfFuel = r.simWearEnabled && p.fuel <= 0.01
         val boostAllowed = r.mode != EmberMode.RALLY
-        val nitro = boostAllowed && inputs.boost && !braking && !inputs.handbrake && !outOfFuel && p.nitro > 0.001 && v > 9.0 && p.cool <= 0.0
+        val v3Check = !r.classicHandling
+        val nitro = boostAllowed && inputs.boost && !braking && !inputs.handbrake && !outOfFuel && p.nitro > 0.001 && v > 9.0 && p.cool <= 0.0 && (!v3Check || !p.engineOverheated)
+        val wasBoosting = p.boost
 
         p.steer += (steer - p.steer) * (1.0 - exp(-(if (steer == 0.0) 13.0 else rate) * DT))
         p.brake = braking
         p.boost = nitro
         p.surge += ((if (nitro) 1.0 else 0.0) - p.surge) * 7.0 * DT
+
+        if (v3Check) {
+            if (nitro) {
+                // Perfect Nitro Timing: triggering boost right after an upshift or clean jump landing!
+                if (!wasBoosting && p.lastShiftOrLandTick >= 0 && (r.tick - p.lastShiftOrLandTick) <= 42) {
+                    p.lastShiftOrLandTick = -999
+                    p.nitro = min(1.0, p.nitro + 0.10)
+                    p.v = min(74.0, p.v + 3.2)
+                    p.exitBoostFlareSec = max(p.exitBoostFlareSec, 0.55)
+                    addCombo(r, p, 120, isUser, "PERFECT NITRO! +120")
+                }
+                p.engineTemp = min(1.0, p.engineTemp + 0.24 * DT)
+                if (p.engineTemp >= 1.0 && !p.engineOverheated) {
+                    p.engineOverheated = true
+                    if (isUser) {
+                        r.calloutText = "ENGINE OVERHEATED!"
+                        r.calloutTick = r.tick
+                    }
+                }
+            } else {
+                val coolRate = if (p.engineOverheated) 0.26 else 0.22
+                p.engineTemp = max(0.0, p.engineTemp - coolRate * DT)
+                if (p.engineOverheated && p.engineTemp <= 0.40) p.engineOverheated = false
+            }
+            if (p.comboTimerSec > 0.0) {
+                p.comboTimerSec = max(0.0, p.comboTimerSec - DT)
+                if (p.comboTimerSec <= 0.0) p.comboMult = 1
+            }
+        }
 
         val hasTurboMech = "mech_turbo" in r.mechanicIds
         val hasAeroMech = "mech_aero" in r.mechanicIds
@@ -1099,6 +1167,7 @@ object EmberEngine {
                 if (inputs.shiftUp && g < 6) {
                     g++
                     p.gearShiftTick = r.tick
+                    p.lastShiftOrLandTick = r.tick
                 } else if (inputs.shiftDown && g > 1) {
                     g--
                     p.gearShiftTick = r.tick
@@ -1108,7 +1177,10 @@ object EmberEngine {
                 val mSpan = when (g) { 1 -> 17.5; 2 -> 16.5; 3 -> 16.5; 4 -> 17.0; 5 -> 17.5; else -> 20.0 }
                 p.rpmNorm = clamp(0.22 + ((v - mLow) / mSpan) * 0.74, 0.18, 1.00).toFloat()
             } else {
-                if (autoGear > p.gear && v > 12.0 && accel > 0.2) p.gearShiftTick = r.tick
+                if (autoGear > p.gear && v > 12.0 && accel > 0.2) {
+                    p.gearShiftTick = r.tick
+                    p.lastShiftOrLandTick = r.tick
+                }
                 p.gear = autoGear
                 val gearLow = when (autoGear) { 1 -> 0.0; 2 -> 13.5; 3 -> 25.0; 4 -> 37.0; else -> 50.0 }
                 val gearSpan = when (autoGear) { 1 -> 16.0; 2 -> 14.5; 3 -> 14.5; 4 -> 15.5; else -> 21.0 }
@@ -1147,22 +1219,38 @@ object EmberEngine {
                     surfaceSlip = max(surfaceSlip, 0.28 * (1.0 - spec.offroadShield))
                     extraDrag = max(extraDrag, 2.5 * (1.0 - spec.offroadShield))
                 }
-                EmberFeatureKind.CHICANE_BARRIER -> if (p.jumpY <= 0.45 && p.impact <= 0.0) {
-                    val away = if (p.x >= f.x) 1.0 else -1.0
-                    p.v *= (0.76 + 0.14 * spec.offroadShield)
-                    p.lat = away * max(3.4, abs(p.lat) * 0.5 + 2.5)
-                    p.x = clamp(f.x + away * (f.halfW + 1.02), -5.2, 5.2)
-                    p.impact = 0.45
-                    p.impactSeverity = 0.85
-                    p.lastHitLocalX = 0.0
-                    p.lastHitLocalS = 2.25
-                    p.lastHitTick = r.tick
-                    p.lastHitIsCar = false
-                    p.effect = 0.32
-                    if (isUser) p.wallScrapes += 4
-                    if (r.simWearEnabled || r.mode == EmberMode.BATTLE || r.mode == EmberMode.POLICE_CHASE) {
-                        val wearResist = (if (hasRestorerMech) 0.65 else 1.0) * (1.0 - r.upgrades.armor * 0.12)
-                        p.health = max(0.25, p.health - 0.12 * wearResist * (1.0 - spec.offroadShield * 0.5))
+                EmberFeatureKind.CHICANE_BARRIER -> if (p.jumpY <= 0.45 && p.impact <= 0.0 && f.s !in r.brokenBarrierKeys) {
+                    val hasShield = v3 && p.abilityActiveSec > 0.0 && p.abilityActiveKind == EmberDriverAbility.SHIELD_PULSE.id
+                    if (hasShield || (v3 && p.v > 24.0)) {
+                        // Destructible barrier: high-speed smash or Shield Pulse shatters barrier into flying debris!
+                        r.brokenBarrierKeys.add(f.s)
+                        if (!hasShield) p.v *= (0.88 + 0.06 * spec.offroadShield)
+                        p.impact = if (hasShield) 0.08 else 0.22
+                        p.impactSeverity = if (hasShield) 0.35 else 0.50
+                        p.lastHitLocalX = clamp(p.x - f.x, -0.9, 0.9)
+                        p.lastHitLocalS = 2.25
+                        p.lastHitTick = r.tick
+                        p.lastHitIsCar = false
+                        p.effect = 0.42
+                        addCombo(r, p, 100, isUser, if (hasShield) "SHIELD SMASH +100" else "BARRIER SMASH +100")
+                    } else {
+                        val away = if (p.x >= f.x) 1.0 else -1.0
+                        p.v *= (0.76 + 0.14 * spec.offroadShield)
+                        p.lat = away * max(3.4, abs(p.lat) * 0.5 + 2.5)
+                        p.x = clamp(f.x + away * (f.halfW + 1.02), -5.2, 5.2)
+                        p.impact = 0.45
+                        p.impactSeverity = 0.85
+                        p.lastHitLocalX = 0.0
+                        p.lastHitLocalS = 2.25
+                        p.lastHitTick = r.tick
+                        p.lastHitIsCar = false
+                        p.effect = 0.32
+                        if (v3) r.slowMoSec = max(r.slowMoSec, 0.45)
+                        if (isUser) p.wallScrapes += 4
+                        if (r.simWearEnabled || r.mode == EmberMode.BATTLE || r.mode == EmberMode.POLICE_CHASE) {
+                            val wearResist = (if (hasRestorerMech) 0.65 else 1.0) * (1.0 - r.upgrades.armor * 0.12)
+                            p.health = max(0.25, p.health - 0.12 * wearResist * (1.0 - spec.offroadShield * 0.5))
+                        }
                     }
                 }
                 EmberFeatureKind.JUMP_RAMP -> if (abs(p.x - f.x) <= f.halfW + 0.25 && ds >= 0.0) {
@@ -1197,10 +1285,13 @@ object EmberEngine {
                 EmberFeatureKind.PIT_LANE -> {
                     inPitLane = true
                     val pitSpeedMult = if (hasPitMech) 1.65 else 1.0
-                    if (p.tyreHealth < 0.99 || p.health < 0.99) p.pitStopsCompleted++
+                    if (p.tyreHealth < 0.99 || p.health < 0.99 || p.tyrePunctured) p.pitStopsCompleted++
                     p.health = min(1.0, p.health + DT * 0.75 * pitSpeedMult)
                     p.tyreHealth = min(1.0, p.tyreHealth + DT * 0.85 * pitSpeedMult)
                     p.fuel = min(1.0, p.fuel + DT * 0.90 * pitSpeedMult)
+                    p.tyrePunctured = false
+                    p.engineTemp = max(0.0, p.engineTemp - DT * 0.85)
+                    p.engineOverheated = false
                 }
                 EmberFeatureKind.COLLECTIBLE -> {
                     val fid = f.s.toInt()
@@ -1230,10 +1321,10 @@ object EmberEngine {
                     p.landingWasClean = stableLanding
                     if (stableLanding) {
                         p.nitro = min(1.0, p.nitro + cfg.rampCleanChargeGain)
+                        if (v3) p.lastShiftOrLandTick = r.tick
                         if (isUser) {
                             val pct = kotlin.math.round(cfg.rampCleanChargeGain * 100.0).toInt()
-                            r.calloutText = "CLEAN LANDING +$pct%"
-                            r.calloutTick = r.tick
+                            addCombo(r, p, 140, true, "CLEAN LANDING +$pct%")
                         }
                     } else {
                         p.v *= cfg.rampRoughSpeedKeep
@@ -1284,13 +1375,24 @@ object EmberEngine {
             null
         }
         val sabotageRain = if (r.activeRainSabotageSec > 0.0) 0.24 else 0.0
-        val weatherWet = max(
+        val shieldOn = v3 && p.abilityActiveSec > 0.0 && p.abilityActiveKind == EmberDriverAbility.SHIELD_PULSE.id
+        val gripLockOn = v3 && p.abilityActiveSec > 0.0 && p.abilityActiveKind == EmberDriverAbility.GRIP_LOCK.id
+        val turboDraftOn = v3 && p.abilityActiveSec > 0.0 && p.abilityActiveKind == EmberDriverAbility.TURBO_DRAFT.id
+        if (v3 && p.empSlowSec > 0.0) p.empSlowSec = max(0.0, p.empSlowSec - DT)
+        if (v3 && r.mode == EmberMode.DRAG && isUser && !r.dragPerfectLaunchAwarded && r.time in 0.12..0.85 && accel > 0.8 && inputs.boost) {
+            r.dragPerfectLaunchAwarded = true
+            p.nitro = min(1.0, p.nitro + 0.15)
+            p.v = min(74.0, p.v + 2.8)
+            addCombo(r, p, 180, true, "PERFECT LAUNCH! +15%")
+        }
+        val surfaceSlipEff = if (gripLockOn) 0.0 else surfaceSlip
+        val weatherWet = (if (gripLockOn) 0.0 else max(
             sabotageRain,
             when (r.weather) {
                 EmberWeather.DYNAMIC -> if (((p.s / 550.0).toInt() % 2) == 1) 0.24 else 0.04
                 else -> r.weather.wetFactor
             },
-        ) * (1.0 - spec.offroadShield * 0.85) * (if (v3 && fourWheelSample != null && fourWheelSample.wetness < 0.45) 0.72 else 1.0)
+        )) * (1.0 - spec.offroadShield * 0.85) * (if (v3 && fourWheelSample != null && fourWheelSample.wetness < 0.45) 0.72 else 1.0)
         if (r.simWearEnabled && !inPitLane) {
             p.fuel = max(0.0, p.fuel - DT * (0.0045 + 0.004 * accel + (if (nitro) 0.006 else 0.0)))
             val tyreMult = if (hasPitMech) 0.55 else 1.0
@@ -1314,8 +1416,7 @@ object EmberEngine {
                     if (r.nearMissKeys.add(nmKey)) {
                         p.nearMisses++
                         p.nitro = min(1.0, p.nitro + 0.14)
-                        r.calloutText = "NEAR MISS +14% NITRO!"
-                        r.calloutTick = r.tick
+                        addCombo(r, p, 150, true, "NEAR MISS +14% NITRO!")
                     }
                 }
             }
@@ -1328,7 +1429,7 @@ object EmberEngine {
         val off = if (onShortcut || airborne) 0.0 else rawOff * (1.0 - spec.offroadShield * 0.72)
         val kitGrip = if (isUser) r.bodyKit.gripBonus + r.upgrades.grip * 0.025 + (if (hasAeroMech) 0.04 else 0.0) else 0.0
         val tuneGrip = if (isUser) r.tuning.suspension * 0.035 else 0.0
-        val driftModeSlip = if (r.mode == EmberMode.DRIFT) 0.86 else 1.0
+        val driftModeSlip = if (r.mode == EmberMode.DRIFT || r.mode == EmberMode.TANDEM_DRIFT) 0.86 else 1.0
 
         // Upgrade handling: Brake-tap-to-drift (<= 245ms release or tap) + 0.9s assisted slide + countersteer recovery
         if (v3) {
@@ -1395,7 +1496,7 @@ object EmberEngine {
         } else 1.0
         val handbrakeGrip = if (handbrakeActive) 0.56 else 1.0
         val gripBase = (if (braking || handbrakeActive) 17.2 else 14.8) * p.tyreHealth * (if (v3) p.driftGripFactor else 1.0) * frictionCircle * handbrakeGrip
-        val grip = gripBase * (spec.gripMult + kitGrip + tuneGrip) * compoundGrip * rallyDiffGrip * driftModeSlip * (1.0 - surfaceSlip) * (1.0 - weatherWet)
+        val grip = gripBase * (spec.gripMult + kitGrip + tuneGrip) * compoundGrip * rallyDiffGrip * driftModeSlip * (1.0 - surfaceSlipEff) * (1.0 - weatherWet)
         val airFactor = if (airborne) cfg.airSteerFactor else 1.0
         val help = inputs.assist * (if (airborne) airFactor else 1.0) * (if (r.mode == EmberMode.RALLY) 0.45 else 1.0)
         val assist = clamp(lateralDemand * help, -grip, grip)
@@ -1418,9 +1519,10 @@ object EmberEngine {
         }
 
         val windForce = if (r.activeWindSabotageSec > 0.0 && !airborne) r.windDir * 5.8 else 0.0
+        val puncturePull = if (v3 && p.tyrePunctured && !airborne) 1.85 else 0.0
         val restoring = if (isUser) -p.x * 0.42 else 0.0
         val latDamp = if (airborne) 3.4 else if (braking) 2.05 else if (v3 && p.driftActive) 2.28 else 2.68
-        p.lat += (lateralForce - lateralDemand + restoring + windForce - p.lat * latDamp) * DT
+        p.lat += (lateralForce - lateralDemand + restoring + windForce + puncturePull - p.lat * latDamp) * DT
         val latBound = min(13.0, v * 0.60)
         p.lat = clamp(p.lat, -latBound, latBound)
         p.x += p.lat * DT
@@ -1428,19 +1530,21 @@ object EmberEngine {
         val kitSpeed = if (isUser) r.bodyKit.speedBonus + r.upgrades.engine * 0.015 + (if (hasAeroMech) 0.025 else 0.0) else 0.0
         val tuneSpeed = if (isUser) r.tuning.gearRatio * 0.025 else 0.0
         val tuneAccel = if (isUser) -r.tuning.gearRatio * 0.025 + r.upgrades.engine * 0.015 + (if (hasTurboMech) 0.025 else 0.0) else 0.0
-        val damageMult = if (r.simWearEnabled || r.mode == EmberMode.BATTLE) (0.78 + 0.22 * p.health) else 1.0
-        val draftBonus = if (drafting) 1.06 else 1.0
+        val punctureSpeedMult = if (v3 && p.tyrePunctured) 0.78 else 1.0
+        val damageMult = (if (r.simWearEnabled || r.mode == EmberMode.BATTLE) (0.78 + 0.22 * p.health) else 1.0) * punctureSpeedMult
+        val empMult = if (v3 && p.empSlowSec > 0.0) 0.72 else 1.0
+        val draftBonus = if (drafting || turboDraftOn) 1.09 else 1.0
         val fuelCapMult = if (outOfFuel) 0.55 else 1.0
-        val topNormal = if (isBreakwater) {
+        val topNormal = (if (isBreakwater) {
             (cfg.cruiseTopSpeedKmh / 3.6) * clamp(0.97 + (spec.topSpeedMult - 1.0) * 0.45, 0.96, 1.04) * (1.0 + kitSpeed * 0.5 + tuneSpeed * 0.5) * damageMult * draftBonus * fuelCapMult
         } else {
             58.0 * (spec.topSpeedMult + kitSpeed + tuneSpeed) * damageMult * draftBonus * fuelCapMult
-        }
-        val topBoost = if (isBreakwater) {
+        }) * empMult
+        val topBoost = (if (isBreakwater) {
             (cfg.boostTopSpeedKmh / 3.6) * clamp(0.98 + (spec.topSpeedMult - 1.0) * 0.35, 0.97, 1.03) * (1.0 + kitSpeed * 0.4 + tuneSpeed * 0.4) * (if (onBoostPad) 1.04 else 1.0) * draftBonus
         } else {
             71.0 * (spec.topSpeedMult + kitSpeed + tuneSpeed) * (if (onBoostPad) 1.05 else 1.0) * draftBonus
-        }
+        }) * empMult
         val draftDrag = if (drafting) 0.72 else 1.0
         val drag = (0.00273 / (spec.topSpeedMult * spec.topSpeedMult)) * v * v * draftDrag
         val boostThrust = (if (isBreakwater) 21.8 else 17.0) * (spec.accelMult + tuneAccel) * (0.92 + 0.08 * spec.nitroMult)
@@ -1588,8 +1692,8 @@ object EmberEngine {
             if (p.s >= s2 && p.sectorSplitsMs.size == 1) p.sectorSplitsMs += kotlin.math.round(r.time * 1000.0).toLong()
         }
 
-        // Open Roam, Long Drive & Endurance endlessly wrap cleanly without terminating!
-        val isContinuousLoop = r.mode == EmberMode.OPEN_ROAM || r.mode == EmberMode.LONG_DRIVE || r.mode == EmberMode.ENDURANCE
+        // Open Roam, Long Drive, Endurance & Traffic Rush endlessly wrap cleanly without terminating!
+        val isContinuousLoop = r.mode == EmberMode.OPEN_ROAM || r.mode == EmberMode.LONG_DRIVE || r.mode == EmberMode.ENDURANCE || r.mode == EmberMode.TRAFFIC_RUSH
         if (isContinuousLoop && p.s >= r.t.len - 20.0) {
             p.s -= (r.t.len - 20.0)
         } else if (!isContinuousLoop && p.finish == 0.0 && p.s >= finishDist) {
@@ -1632,8 +1736,9 @@ object EmberEngine {
             EmberRivalTactic.STRAIGHTLINE_SAVER -> 1.15
         }
         val policePassive = p.isPolice && r.mode != EmberMode.POLICE_CHASE && r.pursuitState.phase == EmberPursuitPhase.PATROL
-        val policeBoost = if (policePassive) -14.0 else if (r.mode == EmberMode.POLICE_CHASE) r.patrolAggression.speedBonusMs.coerceAtLeast(3.5) else r.patrolAggression.speedBonusMs
-        val top = (if (p.isPolice) baseTop + policeBoost else baseTop) + rivalBonusTop + tacticPaceMod
+        val policeBoost = if (policePassive) -14.0 else if (r.mode == EmberMode.POLICE_CHASE) (r.patrolAggression.speedBonusMs.coerceAtLeast(3.5) + (r.pursuitState.heatLevel - 1) * 1.15) else r.patrolAggression.speedBonusMs
+        val bossBonus = if (p.isBoss) 3.4 else 0.0
+        val top = (if (p.isPolice) baseTop + policeBoost else baseTop) + rivalBonusTop + tacticPaceMod + bossBonus
 
         // Occasional deterministic human-like mistake on Rookie; tight pro discipline on Sport/Pro
         val errorWave = sin(p.s * 0.031 + i * 2.1) * cos(r.time * 0.43 + i)
@@ -1658,8 +1763,9 @@ object EmberEngine {
         }
         val apexPull = if (!r.classicHandling && tactic == EmberRivalTactic.SMOOTH_APEX) 136.0 else 105.0
         var lane = if (p.isPolice && !policePassive && !player.eliminated && player.finish == 0.0 && abs(player.s - p.s) < 60.0) {
-            // Police interceptors match player lateral lane to intercept & box!
-            clamp(player.x + (if (i % 2 == 0) -0.9 else 0.9), -4.5, 4.5)
+            // Police interception & boxing-in tactics: flank left/right or block front lane at heat >= 2
+            val boxAheadOffset = if (r.pursuitState.heatLevel >= 2 && i == 1) 0.0 else if (i % 2 == 0) -2.15 else 2.15
+            clamp(player.x + boxAheadOffset, -4.5, 4.5)
         } else if (!p.isPolice && p.rivalHeat >= 50 && abs(player.s - p.s) < 22.0 && player.finish == 0.0 && r.mode != EmberMode.SPECTATE_SABOTAGE) {
             // Heated rival / Nemesis defends inside apex and challenges player aggressively!
             clamp(player.x + (if (i % 2 == 0) -1.25 else 1.25), -4.2, 4.2)
@@ -1759,8 +1865,9 @@ object EmberEngine {
             }
             drive(r, p, controls[i])
         }
-        val isLoopingMode = r.mode == EmberMode.OPEN_ROAM || r.mode == EmberMode.LONG_DRIVE || r.mode == EmberMode.ENDURANCE
+        val isLoopingMode = r.mode == EmberMode.OPEN_ROAM || r.mode == EmberMode.LONG_DRIVE || r.mode == EmberMode.ENDURANCE || r.mode == EmberMode.TRAFFIC_RUSH
         val wrapLen = max(100.0, (r.t.len - 20.0))
+        if (r.slowMoSec > 0.0) r.slowMoSec = max(0.0, r.slowMoSec - DT)
         val carLen = if (r.classicHandling) 4.24 else 4.62
         val carWid = if (r.classicHandling) 2.02 else 2.12
         val jumpClearance = if (r.classicHandling) 0.50 else 1.25
@@ -1846,12 +1953,27 @@ object EmberEngine {
                                     r.calloutTick = r.tick
                                 }
                             }
-                            if (passIdx == 0 && r.mode == EmberMode.BATTLE && trail.index == 0) {
-                                lead.health = max(0.0, lead.health - 0.35)
-                                if (lead.health <= 0.0 && !lead.eliminated) {
-                                    lead.eliminated = true
-                                    a.takedowns++
-                                    r.calloutText = "TAKEDOWN KNOCKOUT!"
+                            if (passIdx == 0 && (r.mode == EmberMode.BATTLE || r.mode == EmberMode.DEMOLITION || r.mode == EmberMode.COP_VS_RACER) && (a.index == 0 || b.index == 0)) {
+                                val rival = if (a.index == 0) b else a
+                                val dmg = when (r.mode) {
+                                    EmberMode.DEMOLITION -> 0.42
+                                    EmberMode.COP_VS_RACER -> 0.50
+                                    else -> 0.35
+                                }
+                                if (r.mode == EmberMode.DEMOLITION) r.demolitionScore += 180
+                                rival.health = max(0.0, rival.health - dmg)
+                                if (rival.health <= 0.0 && !rival.eliminated) {
+                                    rival.eliminated = true
+                                    r.cars[0].takedowns++
+                                    if (r.mode == EmberMode.COP_VS_RACER) {
+                                        r.copBustedCount++
+                                        r.calloutText = "RACER BUSTED (${r.copBustedCount}/${r.copTargetCount})!"
+                                    } else if (r.mode == EmberMode.DEMOLITION) {
+                                        r.demolitionScore += 500
+                                        r.calloutText = "WRECK TAKEDOWN +500!"
+                                    } else {
+                                        r.calloutText = "TAKEDOWN KNOCKOUT!"
+                                    }
                                     r.calloutTick = r.tick
                                 }
                             }
@@ -1913,13 +2035,27 @@ object EmberEngine {
                                     r.calloutTick = r.tick
                                 }
                             }
-                            if (passIdx == 0 && r.mode == EmberMode.BATTLE && (a.index == 0 || b.index == 0)) {
+                            if (passIdx == 0 && (r.mode == EmberMode.BATTLE || r.mode == EmberMode.DEMOLITION || r.mode == EmberMode.COP_VS_RACER) && (a.index == 0 || b.index == 0)) {
                                 val rival = if (a.index == 0) b else a
-                                rival.health = max(0.0, rival.health - 0.28)
+                                val dmg = when (r.mode) {
+                                    EmberMode.DEMOLITION -> 0.34
+                                    EmberMode.COP_VS_RACER -> 0.40
+                                    else -> 0.28
+                                }
+                                if (r.mode == EmberMode.DEMOLITION) r.demolitionScore += 120
+                                rival.health = max(0.0, rival.health - dmg)
                                 if (rival.health <= 0.0 && !rival.eliminated) {
                                     rival.eliminated = true
                                     r.cars[0].takedowns++
-                                    r.calloutText = "SIDE-SLAM TAKEDOWN!"
+                                    if (r.mode == EmberMode.COP_VS_RACER) {
+                                        r.copBustedCount++
+                                        r.calloutText = "RACER BUSTED (${r.copBustedCount}/${r.copTargetCount})!"
+                                    } else if (r.mode == EmberMode.DEMOLITION) {
+                                        r.demolitionScore += 450
+                                        r.calloutText = "SIDE-SLAM WRECK +450!"
+                                    } else {
+                                        r.calloutText = "SIDE-SLAM TAKEDOWN!"
+                                    }
                                     r.calloutTick = r.tick
                                 }
                             }
@@ -1951,23 +2087,37 @@ object EmberEngine {
             }
         }
 
-        // Pursuit State Machine + Traffic Vehicles + Endurance + Long Drive + Impromptu Duel
+        // Pursuit State Machine + Traffic Vehicles (lane changes + class sizes) + Spike Strips + Falling Rocks + Time Bomb / Traffic Rush
         val you = r.cars[0]
         var hitTrafficOrCop = false
+        if (!r.classicHandling && r.trafficCars.isNotEmpty()) {
+            EmberM3Systems.stepTrafficLaneChanges(r.trafficCars, r.t.len, DT)
+        }
         for (tc in r.trafficCars) {
             tc.bumpCooldownSec = max(0.0, tc.bumpCooldownSec - DT)
-            tc.s += if (tc.oncoming) -tc.v * DT else tc.v * DT
-            if (tc.s >= r.t.len - 20.0) tc.s -= (r.t.len - 20.0)
-            if (tc.s < 20.0) tc.s += (r.t.len - 20.0)
-            if (you.finish == 0.0 && you.jumpY < 1.30) {
-                val tcLen = if (tc.isSuv) 4.80 else 4.65
-                val tcWid = 2.15
+            if (!tc.isAccident) {
+                tc.s += if (tc.oncoming) -tc.v * DT else tc.v * DT
+                if (tc.s >= r.t.len - 20.0) tc.s -= (r.t.len - 20.0)
+                if (tc.s < 20.0) tc.s += (r.t.len - 20.0)
+            }
+            if (you.finish == 0.0 && you.jumpY < tc.kind.heightM * 0.92) {
+                val tcLen = tc.kind.lengthM
+                val tcWid = tc.kind.widthM
                 var tDs = tc.s - you.s
                 if (isLoopingMode) {
                     if (tDs > wrapLen * 0.5) tDs -= wrapLen
                     if (tDs < -wrapLen * 0.5) tDs += wrapLen
                 }
                 val tDx = tc.x - you.x
+                // Near-miss combo against civilian traffic!
+                if (!r.classicHandling && abs(tDs) < 2.2 && abs(tDx) in (tcWid + 0.05)..(tcWid + 1.15) && you.v > 24.0) {
+                    val tnmKey = 9000000 + tc.id * 1000 + (you.totalRoadS / 60.0).toInt()
+                    if (r.nearMissKeys.add(tnmKey)) {
+                        you.nearMisses++
+                        you.nitro = min(1.0, you.nitro + 0.12)
+                        addCombo(r, you, if (tc.oncoming) 200 else 130, true, if (tc.oncoming) "ONCOMING NEAR MISS!" else "TRAFFIC NEAR MISS!")
+                    }
+                }
                 if (abs(tDs) < tcLen && abs(tDx) < tcWid) {
                     val pushSide = if (tDx == 0.0) (if (you.x >= 0.0) -1.0 else 1.0) else -sign(tDx)
                     if (tcLen - abs(tDs) < tcWid - abs(tDx)) {
@@ -1983,7 +2133,7 @@ object EmberEngine {
                     }
                     if (tc.bumpCooldownSec <= 0.0) {
                         tc.bumpCooldownSec = 0.65
-                        val sev = if (tc.oncoming) 1.0 else clamp(you.v / 55.0 + 0.35, 0.45, 0.95)
+                        val sev = if (tc.oncoming || tc.kind == EmberTrafficKind.BUS || tc.kind == EmberTrafficKind.TRUCK) 1.0 else clamp(you.v / 55.0 + 0.35, 0.45, 0.95)
                         you.v = max(6.0, you.v * (if (tc.oncoming) 0.38 else 0.56))
                         you.lat = clamp(you.lat + pushSide * (2.6 + 2.8 * sev), -7.5, 7.5)
                         you.yaw = clamp(you.yaw + pushSide * (0.08 + 0.12 * sev), -0.45, 0.45)
@@ -1995,12 +2145,102 @@ object EmberEngine {
                         you.effect = 0.52
                         you.wallScrapes += 2
                         you.cornerDisqualified = true
+                        if (!r.classicHandling && sev >= 0.72) {
+                            r.slowMoSec = max(r.slowMoSec, 0.55)
+                            you.comboMult = 1
+                            you.comboTimerSec = 0.0
+                        }
+                        if (r.simWearEnabled || r.mode == EmberMode.BATTLE || r.mode == EmberMode.POLICE_CHASE) {
+                            you.health = max(0.20, you.health - 0.12 * sev)
+                        }
                         r.enduranceHitInSector = true
                         hitTrafficOrCop = true
-                        r.calloutText = "TRAFFIC IMPACT!"
+                        r.calloutText = if (tc.isAccident) "ACCIDENT WRECK HIT!" else "${tc.kind.label.uppercase()} IMPACT!"
                         r.calloutTick = r.tick
                     }
                 }
+            }
+        }
+
+        // Mountain Falling Rocks (active when player approaches)
+        if (!r.classicHandling && r.fallingRocks.isNotEmpty() && you.finish == 0.0) {
+            for (rk in r.fallingRocks) {
+                val distAhead = rk.s - you.s
+                if (!rk.active && distAhead in 18.0..125.0) {
+                    rk.active = true
+                    rk.y = 8.5
+                    rk.fallVy = -1.5
+                }
+                if (rk.active) {
+                    if (rk.y > 0.0) {
+                        rk.fallVy -= 19.0 * DT
+                        rk.y = max(0.0, rk.y + rk.fallVy * DT)
+                    }
+                    if (abs(rk.s - you.s) < 2.2 && abs(rk.x - you.x) < 1.85 && rk.y < 1.65 && you.jumpY < 1.35 && you.impact <= 0.0) {
+                        val rockShield = you.abilityActiveSec > 0.0 && you.abilityActiveKind == EmberDriverAbility.SHIELD_PULSE.id
+                        if (rockShield) {
+                            rk.active = false
+                            addCombo(r, you, 110, true, "SHIELD DEFLECTED ROCK!")
+                        } else {
+                            you.v = max(8.0, you.v * 0.62)
+                            you.impact = 0.48
+                            you.impactSeverity = 0.85
+                            you.lastHitLocalX = clamp(rk.x - you.x, -0.9, 0.9)
+                            you.lastHitLocalS = 2.2
+                            you.lastHitTick = r.tick
+                            you.lastHitIsCar = false
+                            r.slowMoSec = max(r.slowMoSec, 0.45)
+                            you.comboMult = 1
+                            r.calloutText = "FALLING ROCK HIT!"
+                            r.calloutTick = r.tick
+                            if (r.simWearEnabled || r.mode == EmberMode.POLICE_CHASE || r.mode == EmberMode.BATTLE) {
+                                you.health = max(0.22, you.health - 0.14)
+                            }
+                        }
+                    }
+                    if (you.s > rk.s + 24.0) rk.active = false
+                }
+            }
+        }
+
+        // Police Spike Strip puncture check (Shield Pulse ignores spikes!)
+        val activeSpike = r.pursuitState.spikeStrip
+        val hasPlayerShield = you.abilityActiveSec > 0.0 && you.abilityActiveKind == EmberDriverAbility.SHIELD_PULSE.id
+        if (activeSpike != null && !activeSpike.triggered && !r.classicHandling && !hasPlayerShield && you.jumpY < 0.25 && abs(you.s - activeSpike.s) < 1.4 && abs(you.x - activeSpike.laneX) < activeSpike.halfW) {
+            activeSpike.triggered = true
+            you.tyrePunctured = true
+            you.tyreHealth = max(0.45, you.tyreHealth - 0.35)
+            you.v *= 0.84
+            you.impact = max(you.impact, 0.35)
+            you.impactSeverity = 0.65
+            r.calloutText = "SPIKE STRIP! FLAT TYRE — USE PIT LANE"
+            r.calloutTick = r.tick
+        }
+
+        // Time Bomb mode (refills +12s every 450m gate; 0s detonates)
+        if (r.mode == EmberMode.TIME_BOMB && !r.done) {
+            r.timeBombSec = max(0.0, r.timeBombSec - DT)
+            val gateIdx = (you.totalRoadS / 450.0).toInt()
+            if (gateIdx > 0 && gateIdx * 450 > (you.totalRoadS - max(0.0, you.v * DT)).toInt()) {
+                r.timeBombSec = min(35.0, r.timeBombSec + 12.0)
+                r.calloutText = "CHECKPOINT +12s!"
+                r.calloutTick = r.tick
+            }
+            if (r.timeBombSec <= 0.0) {
+                r.busted = true
+                r.done = true
+                r.calloutText = "TIME BOMB DETONATED!"
+                r.calloutTick = r.tick
+            }
+        }
+
+        // Traffic Rush mode (90s high-density score rush)
+        if (r.mode == EmberMode.TRAFFIC_RUSH && !r.done) {
+            r.trafficRushTimerSec = max(0.0, r.trafficRushTimerSec - DT)
+            if (r.trafficRushTimerSec <= 0.0) {
+                r.done = true
+                r.calloutText = "TRAFFIC RUSH COMPLETE · ${you.comboPoints} PTS"
+                r.calloutTick = r.tick
             }
         }
 
@@ -2020,7 +2260,8 @@ object EmberEngine {
                 you.lastHitIsCar = false
                 you.effect = 0.48
                 you.wallScrapes += 2
-                r.pursuitState.heatLevel = min(3, r.pursuitState.heatLevel + 1)
+                r.pursuitState.heatLevel = min(5, r.pursuitState.heatLevel + 1)
+                if (!r.classicHandling) r.slowMoSec = max(r.slowMoSec, 0.50)
                 r.calloutText = "ROADBLOCK IMPACT!"
                 r.calloutTick = r.tick
             }
@@ -2126,6 +2367,82 @@ object EmberEngine {
             r.longDriveActiveFork = if (you.s in (offer.triggerS - 220.0)..(offer.triggerS + 45.0)) offer else null
         }
 
+        // Driver-Specific Special Abilities (Beach Buggy Racing 2 style; replaces machine guns!)
+        val abilitiesEnabled = !r.classicHandling && r.mode != EmberMode.TIME && r.mode != EmberMode.DUEL && r.mode != EmberMode.SPECTATE_SABOTAGE
+        if (abilitiesEnabled) {
+            for (car in r.cars) {
+                car.abilityCooldownSec = max(0.0, car.abilityCooldownSec - DT)
+                car.abilityActiveSec = max(0.0, car.abilityActiveSec - DT)
+                if (car.abilityActiveSec <= 0.0) car.abilityActiveKind = ""
+                if (car.eliminated || car.finish > 0.0) continue
+                val isHuman = car.index == 0
+                val trigger = isHuman && userInput.ability && car.abilityCooldownSec <= 0.0
+                if (trigger) {
+                    val ab = EmberDriverAbility.fromId(car.abilityId)
+                    car.abilityCooldownSec = ab.cooldownSec
+                    car.abilityActiveSec = ab.durationSec
+                    car.abilityActiveKind = ab.id
+                    car.abilityTriggerTick = r.tick
+                    when (ab) {
+                        EmberDriverAbility.NITRO_SURGE -> {
+                            car.nitro = min(1.0, car.nitro + 0.40)
+                            car.v = min(74.0, car.v + 5.5)
+                            car.cool = 0.0
+                            car.exitBoostFlareSec = 0.70
+                            r.calloutText = "NITRO SURGE!"
+                        }
+                        EmberDriverAbility.SHIELD_PULSE -> {
+                            r.calloutText = "SHIELD PULSE ACTIVE!"
+                        }
+                        EmberDriverAbility.EMP_SHOCK -> {
+                            var hitCount = 0
+                            for (other in r.cars) {
+                                if (other === car || other.eliminated) continue
+                                if (abs(other.s - car.s) <= 45.0) {
+                                    other.empSlowSec = 3.5
+                                    other.v = max(12.0, other.v * 0.74)
+                                    other.impact = max(other.impact, 0.20)
+                                    hitCount++
+                                }
+                            }
+                            if (hitCount > 0) addCombo(r, car, 90 * hitCount, false, null)
+                            r.calloutText = if (hitCount > 0) "EMP HIT $hitCount CAR${if (hitCount > 1) "S" else ""}!" else "EMP SHOCKWAVE!"
+                        }
+                        EmberDriverAbility.REPAIR_NANOS -> {
+                            car.health = min(1.0, car.health + 0.35)
+                            car.tyreHealth = min(1.0, car.tyreHealth + 0.40)
+                            car.tyrePunctured = false
+                            car.engineTemp = max(0.0, car.engineTemp - 0.65)
+                            car.engineOverheated = false
+                            r.calloutText = "NANO REPAIR COMPLETE!"
+                        }
+                        EmberDriverAbility.GRIP_LOCK -> {
+                            r.calloutText = "GRIP LOCK ENGAGED!"
+                        }
+                        EmberDriverAbility.TURBO_DRAFT -> {
+                            car.nitro = min(1.0, car.nitro + 0.16)
+                            r.calloutText = "TURBO DRAFT ENGAGED!"
+                        }
+                    }
+                    r.calloutTick = r.tick
+                }
+            }
+        }
+
+        // Tandem Drift scoring: staying 6..26m behind the lead drift car while sliding multiplies score!
+        if (r.mode == EmberMode.TANDEM_DRIFT && r.cars.size >= 2) {
+            val lead = r.cars[1]
+            val gap = lead.s - you.s
+            val inZone = gap in 6.0..26.0 && abs(lead.x - you.x) < 4.5
+            r.tandemProximity = if (inZone) (1.0 - abs(gap - 14.0) / 14.0).coerceIn(0.2, 1.0) else 0.0
+            if (inZone && you.slide > 0.20 && you.v > 14.0) {
+                val tandemMult = 1.5 + r.tandemProximity * 1.5
+                r.tandemScore += (you.slide * (you.v / 15.0) * tandemMult * DT * 60.0).toInt().coerceAtLeast(1)
+            }
+        } else {
+            r.tandemProximity = 0.0
+        }
+
         r.tick++
         r.time = r.tick * DT
         // Co-op Relay Pit Lane Handover at mid-track bay
@@ -2150,10 +2467,24 @@ object EmberEngine {
             if (ahead) rank++
         }
         r.place = rank
-        if (r.mode == EmberMode.SPECTATE_SABOTAGE) {
-            if (r.cars.all { it.finish > 0.0 || it.eliminated }) r.done = true
-        } else if (r.mode != EmberMode.OPEN_ROAM && r.mode != EmberMode.LONG_DRIVE && r.mode != EmberMode.ENDURANCE && you.finish > 0.0) {
+        if (r.mode == EmberMode.COP_VS_RACER && r.copTargetCount > 0 && r.copBustedCount >= r.copTargetCount) {
             r.done = true
+            r.calloutText = "ALL RACERS BUSTED! VICTORY!"
+            r.calloutTick = r.tick
+        } else if (r.mode == EmberMode.SPECTATE_SABOTAGE) {
+            if (r.cars.all { it.finish > 0.0 || it.eliminated }) r.done = true
+        } else if (r.mode != EmberMode.OPEN_ROAM && r.mode != EmberMode.LONG_DRIVE && r.mode != EmberMode.ENDURANCE && r.mode != EmberMode.TRAFFIC_RUSH && you.finish > 0.0) {
+            r.done = true
+        }
+    }
+
+    private fun addCombo(r: EmberRun, car: EmberCar, basePts: Int, showCallout: Boolean, label: String?) {
+        car.comboPoints += basePts * car.comboMult
+        car.comboTimerSec = 4.2
+        car.comboMult = min(5, car.comboMult + 1)
+        if (showCallout && label != null) {
+            r.calloutText = if (car.comboMult > 1) "$label · x${car.comboMult}" else label
+            r.calloutTick = r.tick
         }
     }
 
@@ -2283,8 +2614,12 @@ object EmberEngine {
         if (ax > 4.55) {
             return EmberSurfaceSample(EmberSurfaceMaterial.SHOULDER, wetness = 0.20, waterDepth = 0.0, gripMult = 0.72, dragAdd = 1.8)
         }
+        if (weather == EmberWeather.SNOW) {
+            return EmberSurfaceSample(EmberSurfaceMaterial.SNOW, wetness = 0.55, waterDepth = 0.0, gripMult = 0.66, dragAdd = 1.8)
+        }
         val stormActive = activeRainSabotageSec > 0.0 ||
             weather == EmberWeather.RAIN ||
+            weather == EmberWeather.STORM ||
             (weather == EmberWeather.DYNAMIC && ((u / 550.0).toInt() and 1) == 1)
         val fogMoist = if (weather == EmberWeather.FOG) 0.22 else 0.0
         if (!stormActive && activeFeature != EmberFeatureKind.WET_SLICK) {
@@ -2292,16 +2627,16 @@ object EmberEngine {
         }
         // In wet conditions, road crown (|x| < 1.15m) sheds water & stays duller while outer tracks collect puddles
         val onCrown = ax < 1.15
-        val trackWet = if (onCrown) 0.36 else 0.84
+        val trackWet = if (weather == EmberWeather.STORM) 0.96 else if (onCrown) 0.36 else 0.84
         val puddleWave = sin(u * 0.115 + (if (x >= 0.0) 1.4 else -0.7)) * cos(u * 0.043)
-        val inPuddle = activeFeature == EmberFeatureKind.WET_SLICK || (!onCrown && ax in 1.30..4.35 && puddleWave > 0.48)
+        val inPuddle = activeFeature == EmberFeatureKind.WET_SLICK || weather == EmberWeather.STORM && puddleWave > 0.22 || (!onCrown && ax in 1.30..4.35 && puddleWave > 0.48)
         val depth = when {
             activeFeature == EmberFeatureKind.WET_SLICK -> 0.45
-            inPuddle -> clamp((puddleWave - 0.48) * 1.15, 0.18, 0.54)
+            inPuddle -> clamp((puddleWave - 0.22) * 1.15, 0.18, 0.62)
             else -> 0.0
         }
         val mat = if (depth > 0.05) EmberSurfaceMaterial.PUDDLE else EmberSurfaceMaterial.WET_ASPHALT
-        val baseGrip = if (mat == EmberSurfaceMaterial.PUDDLE) 0.88 else if (onCrown) 0.96 else 0.92
+        val baseGrip = if (weather == EmberWeather.STORM) 0.78 else if (mat == EmberSurfaceMaterial.PUDDLE) 0.88 else if (onCrown) 0.96 else 0.92
         return EmberSurfaceSample(
             material = mat,
             wetness = trackWet,
@@ -2516,6 +2851,15 @@ data class EmberRoadFeature(
     val kind: EmberFeatureKind,
 )
 
+data class EmberFallingRock(
+    val id: Int,
+    val s: Double,
+    val x: Double,
+    var y: Double = 8.5,
+    var fallVy: Double = 0.0,
+    var active: Boolean = false,
+)
+
 enum class EmberMode(val wireName: String, val label: String, val description: String) {
     RACE("race", "QUICK RACE", "Battle 2–6 AI drivers across mountain courses."),
     CAREER("career", "CAREER", "Progress through curated championship events & rewards."),
@@ -2528,8 +2872,14 @@ enum class EmberMode(val wireName: String, val label: String, val description: S
     DRIFT("drift", "DRIFT", "Extra slip angle — build high-speed drift chains."),
     DRAG("drag", "DRAG 1KM", "Flat-out 1,000m quarter-mile launch & nitro timing battle."),
     OFFROAD("offroad", "OFF-ROAD", "Gravel slides, ramps & boulders — 4x4 Thar/SUV paradise."),
-    POLICE_CHASE("police", "POLICE CHASE", "Outrun relentless interceptors to the safe finish line."),
+    POLICE_CHASE("police", "POLICE CHASE", "Outrun 5-star interceptors, spike strips & chopper pursuit."),
+    COP_VS_RACER("cop_vs_racer", "COP VS RACER", "Drive the Police Interceptor — ram & bust fleeing street racers!"),
     BATTLE("battle", "BATTLE", "Ram rivals off-line to score Takedown Knockouts."),
+    DEMOLITION("demolition", "DEMOLITION", "Full-contact wreckfest — massive ram shockwaves & smash scores."),
+    TANDEM_DRIFT("tandem_drift", "TANDEM DRIFT", "Shadow the lead drift car within 6–26m for x3.0 tandem combos."),
+    TRAFFIC_RUSH("traffic_rush", "TRAFFIC RUSH", "90s dense highway blitz — trucks, buses & near-miss combos."),
+    TIME_BOMB("time_bomb", "TIME BOMB", "Hit 450m checkpoints for +12s before the bomb detonates."),
+    BOSS_RACE("boss_race", "BOSS RACING", "1v1 duel against the Apex Boss W16 hypercar."),
     OPEN_ROAM("roam", "FREE ROAM", "Endless looping highway with impromptu street duels & stars."),
     LONG_DRIVE("long_drive", "LONG DRIVE", "Connected region cruise with road forks & scenic viewpoints."),
     ENDURANCE("endurance", "ENDURANCE", "60s seeded clock · hit sector gates before time runs out."),
@@ -2580,6 +2930,7 @@ data class EmberInput(
     val handbrake: Boolean = false,
     val shiftUp: Boolean = false,
     val shiftDown: Boolean = false,
+    val ability: Boolean = false,
 )
 
 data class EmberCar(
@@ -2666,6 +3017,20 @@ data class EmberCar(
     var throttleLiftTick: Int = -999,
     var gearShiftTick: Int = -999,
     var bridgeJointTick: Int = -999,
+    var abilityId: String = EmberDriverAbility.NITRO_SURGE.id,
+    var abilityCooldownSec: Double = 0.0,
+    var abilityActiveSec: Double = 0.0,
+    var abilityActiveKind: String = "",
+    var abilityTriggerTick: Int = -999,
+    var empSlowSec: Double = 0.0,
+    var engineTemp: Double = 0.0,
+    var engineOverheated: Boolean = false,
+    var tyrePunctured: Boolean = false,
+    var comboMult: Int = 1,
+    var comboPoints: Int = 0,
+    var comboTimerSec: Double = 0.0,
+    var lastShiftOrLandTick: Int = -999,
+    var isBoss: Boolean = false,
     val checkpointTimesMs: MutableList<Long> = mutableListOf(),
     val sectorSplitsMs: MutableList<Long> = mutableListOf(),
 )
@@ -2704,6 +3069,17 @@ data class EmberRun(
     val pursuitState: EmberPursuitState = EmberPursuitState(),
     val enduranceState: EmberEnduranceState? = null,
     val roamDuel: EmberRoamDuelState = EmberRoamDuelState(),
+    val brokenBarrierKeys: MutableSet<Double> = HashSet(),
+    val fallingRocks: MutableList<EmberFallingRock> = mutableListOf(),
+    var timeBombSec: Double = 22.0,
+    var trafficRushTimerSec: Double = 90.0,
+    var slowMoSec: Double = 0.0,
+    var tandemScore: Int = 0,
+    var tandemProximity: Double = 0.0,
+    var copBustedCount: Int = 0,
+    var copTargetCount: Int = 0,
+    var demolitionScore: Int = 0,
+    var dragPerfectLaunchAwarded: Boolean = false,
     var longDriveTotalDistM: Int = 0,
     var longDriveForkIndex: Int = 0,
     var longDriveActiveFork: EmberForkOffer? = null,

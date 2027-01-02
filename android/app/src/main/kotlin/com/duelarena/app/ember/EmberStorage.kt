@@ -146,6 +146,9 @@ data class EmberSettings(
     val nightCupWins: Int = 0,
     // M4 Isolated Stunt Trial PB
     val stuntBestTimeMs: Long = 0L,
+    // 20-Feature Expansion: Special Abilities & Classic Car Restoration
+    val selectedAbilityId: String = "nitro_surge",
+    val barnFindStages: Map<String, Int> = emptyMap(),
 )
 
 class EmberStorage(private val context: Context) {
@@ -269,6 +272,8 @@ class EmberStorage(private val context: Context) {
         val nightCupPoints: Int = 0,
         val nightCupWins: Int = 0,
         val stuntBestTimeMs: Long = 0L,
+        val selectedAbilityId: String = "nitro_surge",
+        val barnFindStages: Map<String, Int> = emptyMap(),
     )
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -432,6 +437,8 @@ class EmberStorage(private val context: Context) {
             nightCupPoints = m2Ext.nightCupPoints,
             nightCupWins = m2Ext.nightCupWins,
             stuntBestTimeMs = m2Ext.stuntBestTimeMs,
+            selectedAbilityId = m2Ext.selectedAbilityId,
+            barnFindStages = m2Ext.barnFindStages,
         )
     }
 
@@ -671,6 +678,8 @@ class EmberStorage(private val context: Context) {
                     nightCupPoints = next.nightCupPoints,
                     nightCupWins = next.nightCupWins,
                     stuntBestTimeMs = next.stuntBestTimeMs,
+                    selectedAbilityId = next.selectedAbilityId,
+                    barnFindStages = next.barnFindStages,
                 ),
             )
         }

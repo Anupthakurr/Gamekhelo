@@ -206,6 +206,7 @@ fun EmberPassHost(
             else -> 0.78f
         }
         glView.setRenderScale(scale)
+        glView.setTargetFrameRate(if (ui.settings.fps30Cap) 30f else 60f)
     }
     LaunchedEffect(ui.settings.fps30Cap, ui.phase) {
         glView.renderMode = if (ui.settings.fps30Cap) {
@@ -560,6 +561,7 @@ private class EmberGlSurfaceView(
     private val vm: EmberRaceViewModel,
 ) : GLSurfaceView(context) {
     private var renderScale = 0.78f
+    private var targetFps = 60f
     private var layoutW = 0
     private var layoutH = 0
     private var appliedW = 0
@@ -572,6 +574,27 @@ private class EmberGlSurfaceView(
         isFocusable = true
         isFocusableInTouchMode = true
         preserveEGLContextOnPause = true
+    }
+
+    fun setTargetFrameRate(fps: Float) {
+        targetFps = fps
+        applyFrameRateHint()
+    }
+
+    private fun applyFrameRateHint() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            runCatching {
+                holder.surface?.takeIf { it.isValid }?.setFrameRate(
+                    targetFps,
+                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                )
+            }
+        }
+    }
+
+    override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, w: Int, h: Int) {
+        super.surfaceChanged(holder, format, w, h)
+        applyFrameRateHint()
     }
 
     fun setRenderScale(scale: Float) {
@@ -627,6 +650,9 @@ private class EmberGlSurfaceView(
             }
             KeyEvent.KEYCODE_X, KeyEvent.KEYCODE_BUTTON_X -> {
                 controlState.setKeyState(handbrake = true); return true
+            }
+            KeyEvent.KEYCODE_F, KeyEvent.KEYCODE_BUTTON_R2 -> {
+                controlState.setKeyState(ability = true); return true
             }
             KeyEvent.KEYCODE_B -> {
                 controlState.setKeyState(lookBack = true); return true
@@ -690,6 +716,9 @@ private class EmberGlSurfaceView(
             }
             KeyEvent.KEYCODE_X, KeyEvent.KEYCODE_BUTTON_X -> {
                 controlState.setKeyState(handbrake = false); return true
+            }
+            KeyEvent.KEYCODE_F, KeyEvent.KEYCODE_BUTTON_R2 -> {
+                controlState.setKeyState(ability = false); return true
             }
             KeyEvent.KEYCODE_B -> {
                 controlState.setKeyState(lookBack = false); return true
@@ -1539,6 +1568,28 @@ private fun EmberHudOverlay(
             EmberCarNameTagsOverlay(nameTags = nameTags)
         }
 
+        // Subtle cracked-windshield fracture lines when vehicle health drops below 58%
+        if (ui.crackedWindshield && !isSplit && !isReplay) {
+            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val crackColor = Color.White.copy(alpha = 0.28f)
+                val cx = w * 0.22f
+                val cy = h * 0.19f
+                val rays = listOf(
+                    Offset(cx + w * 0.08f, cy + h * 0.16f),
+                    Offset(cx - w * 0.14f, cy + h * 0.12f),
+                    Offset(cx + w * 0.16f, cy - h * 0.04f),
+                    Offset(cx + w * 0.03f, cy - h * 0.14f),
+                    Offset(cx - w * 0.08f, cy + h * 0.26f),
+                )
+                for (end in rays) {
+                    drawLine(crackColor, Offset(cx, cy), end, strokeWidth = 1.6f)
+                }
+                drawCircle(crackColor, radius = 28f, center = Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2f))
+            }
+        }
+
         // Subtle screen-edge crash vignette flash (suppressed under reducedMotion / reducedFlashes)
         if (ui.crashFlash > 0.02f && !ui.settings.reducedMotion && !ui.settings.reducedFlashes) {
             val edgeAlpha = (ui.crashFlash * 0.42f).coerceIn(0f, 0.42f)
@@ -1700,8 +1751,14 @@ private fun EmberHudOverlay(
                                 ui.mode == EmberMode.TIME -> if (ui.isTotdRun) "DAILY" else "TIME"
                                 ui.mode == EmberMode.DRIFT -> "${ui.driftScore} PTS"
                                 ui.mode == EmberMode.ELIMINATION -> "${ui.place}/${ui.totalCars} · ${ui.elimCountdownSec ?: 15}s"
-                                ui.mode == EmberMode.POLICE_CHASE -> "${ui.pursuitPhase.label} H${ui.pursuitHeat}"
+                                ui.mode == EmberMode.POLICE_CHASE -> "${ui.pursuitPhase.label} ${"★".repeat(ui.pursuitHeat.coerceIn(0, 5))}"
+                                ui.mode == EmberMode.COP_VS_RACER -> "BUST ${ui.copBustedCount}/${ui.copTargetCount}"
                                 ui.mode == EmberMode.BATTLE -> "${ui.place}/${ui.totalCars} · KO ${ui.takedowns}"
+                                ui.mode == EmberMode.DEMOLITION -> "WRECK ${ui.demolitionScore} · KO ${ui.takedowns}"
+                                ui.mode == EmberMode.TANDEM_DRIFT -> "TANDEM ${ui.tandemScore}"
+                                ui.mode == EmberMode.TRAFFIC_RUSH -> "RUSH ${"%.0f".format(ui.trafficRushSec)}s"
+                                ui.mode == EmberMode.TIME_BOMB -> "BOMB ${"%.1f".format(ui.timeBombSec)}s"
+                                ui.mode == EmberMode.BOSS_RACE -> "BOSS ${ui.place}/2"
                                 ui.mode == EmberMode.OPEN_ROAM -> "ROAM"
                                 ui.mode == EmberMode.LONG_DRIVE -> "CRUISE"
                                 ui.mode == EmberMode.ENDURANCE -> "⏳ ${"%.1f".format(ui.enduranceClockSec)}s"
@@ -1779,11 +1836,26 @@ private fun EmberHudOverlay(
                 if (ui.mode == EmberMode.ENDURANCE) {
                     Text("DIST ${ui.enduranceDistM}M · CLEAN ${ui.enduranceCleanSectors}", fontFamily = BarlowCondensed, fontSize = 13.sp, color = EmberPalette.Amber, modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.85f)).padding(horizontal = 6.dp, vertical = 2.dp))
                 }
+                if (ui.comboMult > 1 || ui.comboPoints > 0) {
+                    Text("COMBO x${ui.comboMult} · ${ui.comboPoints}", fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFFFFD43B), modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.88f)).border(1.dp, EmberPalette.Amber).padding(horizontal = 6.dp, vertical = 2.dp))
+                }
+                if (ui.engineOverheated) {
+                    Text("ENGINE HOT!", fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFFFF7A66), modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.90f)).border(1.dp, EmberPalette.Red).padding(horizontal = 6.dp, vertical = 2.dp))
+                } else if (ui.engineTemp > 0.65f) {
+                    Text("TEMP ${(ui.engineTemp * 100).toInt()}%", fontFamily = BarlowCondensed, fontSize = 13.sp, color = EmberPalette.Amber, modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.85f)).padding(horizontal = 6.dp, vertical = 2.dp))
+                }
+                if (ui.tyrePunctured) {
+                    Text("FLAT TYRE · PIT", fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFFFF944D), modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.90f)).border(1.dp, EmberPalette.Amber).padding(horizontal = 6.dp, vertical = 2.dp))
+                }
                 if (ui.pursuitPhase != EmberPursuitPhase.PATROL) {
-                    val pText = when (ui.pursuitPhase) {
-                        EmberPursuitPhase.COOLDOWN -> "EVADING ${"%.1f".format(ui.pursuitCooldownSec)}s"
-                        EmberPursuitPhase.ROADBLOCK -> "ROADBLOCK · HEAT ${ui.pursuitHeat}"
-                        else -> "${ui.pursuitPhase.label} · HEAT ${ui.pursuitHeat} (${ui.bustedPct}% PIN)"
+                    val stars = "★".repeat(ui.pursuitHeat.coerceIn(0, 5)) + "☆".repeat((5 - ui.pursuitHeat.coerceIn(0, 5)))
+                    val pText = when {
+                        ui.pursuitPhase == EmberPursuitPhase.COOLDOWN && ui.heliSpotlightLock -> "$stars · HELI LOCK!"
+                        ui.pursuitPhase == EmberPursuitPhase.COOLDOWN -> "$stars · EVADE ${"%.1f".format(ui.pursuitCooldownSec)}s"
+                        ui.spikeStripAhead -> "$stars · SPIKE STRIP"
+                        ui.pursuitPhase == EmberPursuitPhase.ROADBLOCK -> "$stars · ROADBLOCK"
+                        ui.heliActive -> "$stars · CHOPPER"
+                        else -> "$stars (${ui.bustedPct}% PIN)"
                     }
                     Text(pText, fontFamily = BarlowCondensed, fontSize = 13.sp, color = Color(0xFF8CC4FF), modifier = Modifier.background(EmberPalette.Dark.copy(alpha = 0.88f)).border(1.dp, Color(0xFF288CFF)).padding(horizontal = 6.dp, vertical = 2.dp))
                 }
@@ -1915,18 +1987,20 @@ private fun EmberHudOverlay(
                         }
                     }
                     if (featAlert != null) {
-                        val isBoost = featAlert.contains("NITRO") || featAlert.contains("AIRTIME") || featAlert.contains("STAR") || featAlert.contains("EXIT BOOST") || featAlert.contains("CLEAN LANDING")
-                        val isWarn = featAlert.contains("BARRIER") || featAlert.contains("BUST") || featAlert.contains("ELIM") || featAlert.contains("ROUGH")
+                        val isBoost = featAlert.contains("NITRO") || featAlert.contains("AIRTIME") || featAlert.contains("STAR") || featAlert.contains("EXIT BOOST") || featAlert.contains("CLEAN LANDING") || featAlert.contains("LAUNCH") || featAlert.contains("REPAIR") || featAlert.contains("BUSTED")
+                        val isWarn = featAlert.contains("BARRIER") || featAlert.contains("BUST") || featAlert.contains("ELIM") || featAlert.contains("ROUGH") || featAlert.contains("HOT")
                         Box(
                             modifier = Modifier
+                                .widthIn(max = if (isLandscape) 248.dp else 300.dp)
                                 .background(EmberPalette.Dark.copy(alpha = 0.88f))
                                 .border(1.dp, if (isWarn) EmberPalette.Red else if (isBoost) EmberPalette.Amber else Color(0xFF70AEC4))
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
                         ) {
                             Text(
                                 text = featAlert,
                                 fontFamily = BarlowCondensed,
-                                fontSize = 15.sp,
+                                fontSize = 13.sp,
+                                maxLines = 1,
                                 color = if (isWarn) EmberPalette.BrakePeach else if (isBoost) EmberPalette.Amber else Color(0xFF9CE8FF),
                             )
                         }
@@ -2123,8 +2197,27 @@ private fun EmberHudOverlay(
                         opacity = tl.opacity,
                     )
                 }
-                if (ui.mode != EmberMode.RALLY || !ui.settings.autoThrottle) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (ui.abilitiesEnabled || ui.mode != EmberMode.RALLY || !ui.settings.autoThrottle) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (ui.abilitiesEnabled) {
+                            val abReady = ui.abilityCooldownSec <= 0
+                            val abAccent = Color(ui.abilityAccentHex)
+                            EmberTouchPedal(
+                                buttonId = "ability",
+                                label = when {
+                                    ui.abilityActiveSec > 0f -> "ON"
+                                    abReady -> "★"
+                                    else -> "${ui.abilityCooldownSec}s"
+                                },
+                                subLabel = ui.abilityShortName,
+                                held = ui.abilityHeld || ui.abilityActiveSec > 0f,
+                                accentColor = if (abReady || ui.abilityActiveSec > 0f) abAccent else Color(0xFF7A8594),
+                                sizeDp = (rawPedalDp * 0.84f).coerceIn(48f, 76f).dp,
+                                controlState = controlState,
+                                ringFraction = ui.abilityReadyFrac,
+                                opacity = tl.opacity,
+                            )
+                        }
                         if (ui.mode != EmberMode.RALLY) {
                             EmberTouchPedal(
                                 buttonId = "boost",

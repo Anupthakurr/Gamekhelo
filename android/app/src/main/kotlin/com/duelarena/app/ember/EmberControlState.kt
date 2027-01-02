@@ -20,6 +20,7 @@ class EmberControlState {
     private val gasPointers = HashSet<Int>()
     private val handbrakePointers = HashSet<Int>()
     private val lookBackPointers = HashSet<Int>()
+    private val abilityPointers = HashSet<Int>()
 
     // Virtual analogue stick state (touch X in -1..+1)
     private var analogStickPointerId: Int? = null
@@ -39,6 +40,7 @@ class EmberControlState {
     private var keyGas = false
     private var keyHandbrake = false
     private var keyLookBack = false
+    private var keyAbility = false
     private var p2KeyLeft = false
     private var p2KeyRight = false
     private var p2KeyBrake = false
@@ -50,6 +52,7 @@ class EmberControlState {
     private var padBrake = false
     private var padBoost = false
     private var padHandbrake = false
+    private var padAbility = false
 
     // Buffered short-tap, release, and edge shift tracking
     private var nanoClock: () -> Long = { System.nanoTime() }
@@ -77,6 +80,7 @@ class EmberControlState {
     @Volatile var uiGasHeld: Boolean = false; private set
     @Volatile var uiHandbrakeHeld: Boolean = false; private set
     @Volatile var uiLookBackHeld: Boolean = false; private set
+    @Volatile var uiAbilityHeld: Boolean = false; private set
     @Volatile var uiAnalogSteer: Float = 0f; private set
     @Volatile var uiP2LeftHeld: Boolean = false; private set
     @Volatile var uiP2RightHeld: Boolean = false; private set
@@ -95,6 +99,7 @@ class EmberControlState {
                 "gas" -> gasPointers
                 "handbrake" -> handbrakePointers
                 "look_back" -> lookBackPointers
+                "ability" -> abilityPointers
                 "p2_left" -> p2LeftPointers
                 "p2_right" -> p2RightPointers
                 "p2_brake" -> p2BrakePointers
@@ -173,6 +178,7 @@ class EmberControlState {
         boost: Boolean? = null,
         handbrake: Boolean? = null,
         lookBack: Boolean? = null,
+        ability: Boolean? = null,
         p2Left: Boolean? = null,
         p2Right: Boolean? = null,
         p2Brake: Boolean? = null,
@@ -186,6 +192,7 @@ class EmberControlState {
             if (boost != null) keyBoost = boost
             if (handbrake != null) keyHandbrake = handbrake
             if (lookBack != null) keyLookBack = lookBack
+            if (ability != null) keyAbility = ability
             if (p2Left != null) p2KeyLeft = p2Left
             if (p2Right != null) p2KeyRight = p2Right
             if (p2Brake != null) p2KeyBrake = p2Brake
@@ -238,6 +245,7 @@ class EmberControlState {
             gasPointers.clear()
             handbrakePointers.clear()
             lookBackPointers.clear()
+            abilityPointers.clear()
             analogStickPointerId = null
             analogStickValue = 0f
             p2LeftPointers.clear()
@@ -245,9 +253,9 @@ class EmberControlState {
             p2BrakePointers.clear()
             p2BoostPointers.clear()
             keyLeft = false; keyRight = false; keyGas = false; keyBrake = false; keyBoost = false
-            keyHandbrake = false; keyLookBack = false
+            keyHandbrake = false; keyLookBack = false; keyAbility = false
             p2KeyLeft = false; p2KeyRight = false; p2KeyBrake = false; p2KeyBoost = false
-            padSteer = 0f; padGas = 0f; padBrake = false; padBoost = false; padHandbrake = false
+            padSteer = 0f; padGas = 0f; padBrake = false; padBoost = false; padHandbrake = false; padAbility = false
             brakeDownAtNs = 0L; p2BrakeDownAtNs = 0L
             pendingBrakePress = false; pendingBrakeReleasedTap = false
             pendingP2BrakePress = false; pendingP2BrakeReleasedTap = false
@@ -265,6 +273,7 @@ class EmberControlState {
         uiGasHeld = gasPointers.isNotEmpty() || keyGas || padGas > 0.12f
         uiHandbrakeHeld = handbrakePointers.isNotEmpty() || keyHandbrake || padHandbrake
         uiLookBackHeld = lookBackPointers.isNotEmpty() || keyLookBack
+        uiAbilityHeld = abilityPointers.isNotEmpty() || keyAbility || padAbility
         uiAnalogSteer = analogStickValue
         uiP2LeftHeld = p2LeftPointers.isNotEmpty() || p2KeyLeft
         uiP2RightHeld = p2RightPointers.isNotEmpty() || p2KeyRight
@@ -336,6 +345,7 @@ class EmberControlState {
                 handbrake = handbrake,
                 shiftUp = shiftUpEdge,
                 shiftDown = shiftDownEdge,
+                ability = abilityPointers.isNotEmpty() || keyAbility || padAbility,
             )
         }
     }

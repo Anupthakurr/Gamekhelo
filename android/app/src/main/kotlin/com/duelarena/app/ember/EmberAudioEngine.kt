@@ -86,6 +86,8 @@ class EmberAudioEngine(context: Context) {
     @Volatile private var collisionImpactSeverity = 0.7f
     @Volatile private var collisionIsCarHit = true
     @Volatile private var kerbClickSamples = 0
+    @Volatile private var abilitySamples = 0
+    @Volatile private var abilityPhase = 0.0
 
     @Volatile private var ttsReady = false
     @Volatile private var lastCommentMs = 0L
@@ -220,6 +222,13 @@ class EmberAudioEngine(context: Context) {
 
     fun triggerSelectCue() {
         playCue("select", 0.45f * volEnvironment, allowOutsideActiveDrive = true)
+    }
+
+    fun triggerAbilityCue() {
+        if (!audible) return
+        abilitySamples = (sampleRate * 0.19).toInt()
+        playCue("boost_on", 0.55f * volEnvironment, rate = 1.25f)
+        if (!reducedMotion) pulse(22L, 185)
     }
 
     fun triggerExitBoostAward() {
@@ -628,6 +637,13 @@ class EmberAudioEngine(context: Context) {
                         val thumpF = 34.0 + 36.0 * frac
                         thumpPhase += (2.0 * PI * thumpF) / sampleRate
                         collisionFx += sin(thumpPhase).toFloat() * 0.35f * frac * frac
+                    }
+                    if (abilitySamples > 0) {
+                        val frac = abilitySamples / (sampleRate * 0.19f)
+                        abilitySamples--
+                        val hz = 420.0 + (1.0 - frac) * 580.0
+                        abilityPhase += (2.0 * PI * hz) / sampleRate
+                        collisionFx += sin(abilityPhase).toFloat() * 0.24f * frac
                     }
                     val collisionSample = collisionFx * sCollisionVol
 

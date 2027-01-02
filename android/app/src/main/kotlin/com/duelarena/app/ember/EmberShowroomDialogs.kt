@@ -178,7 +178,7 @@ internal fun EmberGarageLobbyOverlay(
             }
             Spacer(Modifier.height(4.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                listOf("TUNE", "TEAM", "LIVERY").forEachIndexed { idx, label ->
+                listOf("TUNE", "TEAM", "LIVERY", "CLASSIC").forEachIndexed { idx, label ->
                     val tabId = idx + 3
                     EmberSlantedTab(
                         label = label,
@@ -354,6 +354,27 @@ internal fun EmberGarageLobbyOverlay(
                             EmberDriverOutfit.entries.forEach { out ->
                                 val sel = ui.settings.outfitId == out.id
                                 EmberSlantedTab(out.label, selected = sel, onClick = { onUpdateSettings { it.copy(outfitId = out.id) } }, modifier = Modifier.height(38.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text("SPECIAL DRIVER ABILITY (HUD BUTTON / F / R2)", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                        com.duelarena.core.EmberDriverAbility.entries.forEach { ab ->
+                            val sel = ui.settings.selectedAbilityId == ab.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (sel) Color(0xFF1A2937) else Color(0xFF223441))
+                                    .border(if (sel) 2.dp else 1.dp, if (sel) Color(ab.accentHex) else Color(0x33FFF1D4))
+                                    .clickable { onUpdateSettings { it.copy(selectedAbilityId = ab.id) } }
+                                    .padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ab.label.uppercase(), fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(ab.accentHex))
+                                    Text("${ab.description} · CD ${ab.cooldownSec.toInt()}s", fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFEBC294))
+                                }
+                                Text(if (sel) "ACTIVE" else "EQUIP", fontFamily = BarlowCondensed, fontSize = 15.sp, color = if (sel) Color(ab.accentHex) else Color(0xFFFFF1D4))
                             }
                         }
                     }
@@ -540,6 +561,88 @@ internal fun EmberGarageLobbyOverlay(
                                     onEquipLivery(liv)
                                     statusMsg = "Applied '${liv.title}' (+25 CR creator reward triggered)!"
                                 }, modifier = Modifier.height(36.dp))
+                            }
+                        }
+                    }
+
+                    6 -> {
+                        Text("BARN-FIND CLASSIC CAR RESTORATION", fontFamily = BarlowCondensed, fontSize = 17.sp, color = Color(0xFFFFD06F))
+                        Text(
+                            "Restore forgotten icons stage by stage using race credits. Completing Stage 4 unlocks the car!",
+                            fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFEBC294),
+                        )
+                        EmberWorldCatalog.barnFinds.forEach { bf ->
+                            val done = (ui.settings.barnFindStages[bf.carId] ?: 0).coerceIn(0, bf.stages.size)
+                            val complete = bf.isComplete(done)
+                            val nextStage = bf.nextStage(done)
+                            val spec = EmberEngine.carSpecById(bf.carId)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (complete) Color(0xFF172B24) else Color(0xFF223441))
+                                    .border(1.dp, if (complete) Color(0xFF66D19E) else Color(0x44FFD06F))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${bf.title.uppercase()} · ${spec.name}", fontFamily = BarlowCondensed, fontSize = 19.sp, color = Color(0xFFFFF1D4))
+                                        Text(bf.eraNote, fontFamily = DmSans, fontSize = 11.sp, color = Color(0xFFEBC294))
+                                    }
+                                    Text(
+                                        if (complete) "RESTORED ★" else "$done / ${bf.stages.size}",
+                                        fontFamily = BarlowCondensed, fontSize = 17.sp,
+                                        color = if (complete) Color(0xFF66D19E) else Color(0xFFFFD06F),
+                                    )
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    bf.stages.forEachIndexed { sIdx, st ->
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(8.dp)
+                                                .background(if (sIdx < done) Color(0xFF66D19E) else Color(0xFF14202B)),
+                                        )
+                                    }
+                                }
+                                if (nextStage != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("Next: ${nextStage.label} (${nextStage.costCredits} CR)", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFFFFF1D4))
+                                        EmberSlantedTab(
+                                            label = "RESTORE (${nextStage.costCredits} CR)",
+                                            selected = ui.settings.credits >= nextStage.costCredits,
+                                            onClick = {
+                                                val ok = onPurchaseOrSelectPart(nextStage.costCredits) { s ->
+                                                    val nextDone = done + 1
+                                                    val nextMap = s.barnFindStages + (bf.carId to nextDone)
+                                                    val nextUnlocked = if (nextDone >= bf.stages.size) s.unlockedCarIds + bf.carId else s.unlockedCarIds
+                                                    s.copy(
+                                                        barnFindStages = nextMap,
+                                                        unlockedCarIds = nextUnlocked,
+                                                        selectedCarId = if (nextDone >= bf.stages.size) bf.carId else s.selectedCarId,
+                                                    )
+                                                }
+                                                statusMsg = if (ok) {
+                                                    if (done + 1 >= bf.stages.size) "${spec.name} FULLY RESTORED & UNLOCKED!"
+                                                    else "Completed ${nextStage.label}!"
+                                                } else {
+                                                    "Need ${nextStage.costCredits} CR for ${nextStage.label}."
+                                                }
+                                            },
+                                            modifier = Modifier.height(34.dp),
+                                        )
+                                    }
+                                } else {
+                                    Text("Showroom condition · Unlocked in Garage", fontFamily = DmSans, fontSize = 12.sp, color = Color(0xFF66D19E))
+                                }
                             }
                         }
                     }

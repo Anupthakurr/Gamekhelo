@@ -1325,4 +1325,163 @@ class EmberPhysicsTest {
         assertTrue("Player must separate behind peer >= 4.62m (was ${152.5 - local.s})", 152.5 - local.s >= 4.61)
         assertTrue("Peer collision must trigger crash feedback", local.lastHitIsCar && local.impact > 0.3 && local.v < 36.0)
     }
+
+    @Test
+    fun `special abilities cop vs racer tandem drift demolition drag launch and barn finds`() {
+        // 1. Nitro Surge, Shield Pulse (blocks spike strip + rock), EMP Shock, Nano Repair
+        val rn = EmberEngine.newRun(2, EmberMode.RACE, classicHandling = false, playerAbilityId = EmberDriverAbility.NITRO_SURGE.id)
+        val p = rn.cars[0]
+        p.nitro = 0.25; p.v = 30.0
+        EmberEngine.step(rn, EmberInput(gas = 1.0, ability = true))
+        assertTrue("Nitro Surge must boost nitro & start cooldown", p.nitro >= 0.64 && p.abilityCooldownSec > 10.0)
+
+        p.abilityId = EmberDriverAbility.EMP_SHOCK.id; p.abilityCooldownSec = 0.0
+        rn.cars[1].s = p.s + 18.0; rn.cars[1].v = 48.0
+        EmberEngine.step(rn, EmberInput(gas = 1.0, ability = true))
+        assertTrue("EMP Shockwave must slow nearby rival", rn.cars[1].empSlowSec > 2.5 && rn.cars[1].v < 40.0)
+
+        p.abilityId = EmberDriverAbility.REPAIR_NANOS.id; p.abilityCooldownSec = 0.0
+        p.health = 0.45; p.tyrePunctured = true; p.engineOverheated = true; p.engineTemp = 0.95
+        EmberEngine.step(rn, EmberInput(gas = 1.0, ability = true))
+        assertTrue("Nano Repair must heal HP, fix flat tyre & cool engine", p.health >= 0.78 && !p.tyrePunctured && !p.engineOverheated)
+
+        p.abilityId = EmberDriverAbility.SHIELD_PULSE.id; p.abilityCooldownSec = 0.0
+        EmberEngine.step(rn, EmberInput(gas = 1.0, ability = true))
+        rn.pursuitState.spikeStrip = EmberSpikeStrip(s = p.s + 0.5, laneX = p.x, halfW = 2.0)
+        EmberEngine.step(rn, EmberInput(gas = 1.0))
+        assertFalse("Shield Pulse must prevent spike strip puncture", p.tyrePunctured)
+
+        // 2. Cop vs Racer mode: player is Police Interceptor and busts fleeing racers by ramming
+        val cop = EmberEngine.newRun(0, EmberMode.COP_VS_RACER, carCount = 4, classicHandling = false)
+        assertTrue("Player must be Police in COP_VS_RACER", cop.cars[0].isPolice)
+        assertEquals(3, cop.copTargetCount)
+        val fleeing = cop.cars[1]
+        fleeing.health = 0.30; fleeing.s = 50.0; fleeing.x = 0.0; fleeing.v = 20.0
+        cop.cars[0].s = 47.0; cop.cars[0].x = 0.0; cop.cars[0].v = 55.0
+        EmberEngine.step(cop, EmberInput(gas = 1.0))
+        assertTrue("Ramming low-HP fleeing racer must bust them", fleeing.eliminated && cop.copBustedCount >= 1)
+
+        // 3. Tandem Drift mode: drifting in formation behind lead car builds tandemScore
+        val td = EmberEngine.newRun(1, EmberMode.TANDEM_DRIFT, classicHandling = false)
+        assertEquals(2, td.cars.size)
+        repeat(10) {
+            td.cars[0].s = 100.0; td.cars[1].s = 114.0
+            td.cars[0].x = 0.0; td.cars[1].x = 0.5
+            td.cars[0].v = 34.0; td.cars[0].slide = 0.65
+            EmberEngine.step(td, EmberInput(gas = 1.0, turn = 0.6, handbrake = true))
+        }
+        assertTrue("Tandem drifting behind lead car must earn tandem score (got ${td.tandemScore})", td.tandemScore > 0)
+
+        // 4. Demolition mode: heavy contact awards demolitionScore
+        val demo = EmberEngine.newRun(0, EmberMode.DEMOLITION, carCount = 4, classicHandling = false)
+        demo.cars[0].s = 80.0; demo.cars[0].x = 0.0; demo.cars[0].v = 52.0
+        demo.cars[1].s = 83.2; demo.cars[1].x = 0.0; demo.cars[1].v = 18.0
+        EmberEngine.step(demo, EmberInput(gas = 1.0))
+        assertTrue("Demolition collision must award wreck points (got ${demo.demolitionScore})", demo.demolitionScore >= 120)
+
+        // 5. Drag Perfect Launch bonus
+        val drag = EmberEngine.newRun(0, EmberMode.DRAG, classicHandling = false)
+        drag.tick = 24; drag.time = 24 * EmberEngine.DT
+        drag.cars[0].nitro = 0.50; drag.cars[0].v = 15.0
+        EmberEngine.step(drag, EmberInput(gas = 1.0, boost = true))
+        assertTrue("Drag launch in window must grant Perfect Launch", drag.dragPerfectLaunchAwarded)
+
+        // 6. Classic Car Restoration catalog has 3 barn-find projects with 4 stages each
+        assertEquals(3, EmberWorldCatalog.barnFinds.size)
+        assertTrue(EmberWorldCatalog.barnFinds.all { it.stages.size == 4 && !it.isComplete(3) && it.isComplete(4) })
+    }
+
+    @Test
+    fun `ten pillar upgrades pursuit traffic destructibles weather engine combos and new modes`() {
+        // 1. Wanted Level 1..5, Spike Strip puncture, Helicopter spotlight stalling cooldown
+        val ps = EmberPursuitState(phase = EmberPursuitPhase.INTERCEPT, heatLevel = 1)
+        for (i in 0 until 54 * 20) {
+            EmberM3Systems.stepPursuit(
+                state = ps,
+                aggression = EmberPatrolAggression.AGGRESSIVE,
+                playerSpeedMs = 48.0,
+                playerS = 100.0 + i * 2.0,
+                policeDistancesM = listOf(22.0),
+                playerBumpedCop = false,
+                seedTick = i * 3,
+                dt = 0.05,
+                alwaysChaseMode = true,
+            )
+        }
+        assertEquals("Pursuit must escalate to 5-star Wanted level", 5, ps.heatLevel)
+        assertTrue("Helicopter must deploy at heat >= 3", ps.helicopter.active)
+        assertTrue("Spike strip must deploy at heat >= 2", ps.spikeStrip != null)
+        ps.phase = EmberPursuitPhase.COOLDOWN
+        ps.cooldownSec = 0.0
+        ps.helicopter.active = true
+        ps.helicopter.spotlightOnPlayer = true
+        EmberM3Systems.stepPursuit(ps, EmberPatrolAggression.STANDARD, 35.0, ps.helicopter.s, listOf(250.0), false, 10, 0.5, alwaysChaseMode = false)
+        assertEquals("Helicopter spotlight lock must stall escape cooldown", 0.0, ps.cooldownSec, 1e-6)
+
+        // 2. Engine overheat + Perfect Nitro Timing bonus + Combo multiplier
+        val rn = EmberEngine.newRun(0, EmberMode.RACE, classicHandling = false)
+        val p = rn.cars[0]
+        p.v = 36.0; p.nitro = 1.0; p.lastShiftOrLandTick = rn.tick
+        EmberEngine.step(rn, EmberInput(gas = 1.0, boost = true))
+        assertTrue("Perfect nitro must add combo points and boost multiplier", p.comboPoints >= 120 && p.comboMult >= 2)
+        var sawOverheat = false
+        repeat(600) {
+            p.nitro = 1.0; p.cool = 0.0; p.v = 45.0
+            EmberEngine.step(rn, EmberInput(gas = 1.0, boost = true))
+            if (p.engineOverheated) sawOverheat = true
+        }
+        assertTrue("Sustained boost must overheat engine", sawOverheat)
+        repeat(420) { EmberEngine.step(rn, EmberInput(gas = 1.0, boost = false)) }
+        assertFalse("Releasing boost must cool engine below overheat threshold", p.engineOverheated)
+
+        // 3. Dynamic Traffic variety (Truck, Bus, Ambulance, Accident) + lane change
+        val traffic = EmberM3Systems.deterministicTrafficForSeed(77, EmberTrafficDensity.HIGH, 3000)
+        assertTrue("High traffic must include trucks", traffic.any { it.kind == EmberTrafficKind.TRUCK })
+        assertTrue("High traffic must include buses", traffic.any { it.kind == EmberTrafficKind.BUS })
+        assertTrue("High traffic must include ambulance", traffic.any { it.kind == EmberTrafficKind.AMBULANCE })
+        assertTrue("High traffic must include an accident wreck", traffic.any { it.isAccident })
+        val blocker = traffic.first { !it.oncoming && !it.isAccident }
+        val follower = traffic.firstOrNull { !it.oncoming && !it.isAccident && it !== blocker }
+        if (follower != null) {
+            blocker.s = follower.s + 14.0
+            blocker.x = follower.x
+            blocker.targetLaneX = follower.x
+            blocker.v = 6.0
+            follower.v = 24.0
+            follower.laneChangeTimerSec = 0.0
+            val startX = follower.x
+            repeat(20) { EmberM3Systems.stepTrafficLaneChanges(traffic, 3000, 0.05) }
+            assertTrue("Follower must smoothly change lane around slower car", abs(follower.x - startX) > 0.25)
+        }
+
+        // 4. Destructible Barrier shatter at high speed + Mountain Falling Rocks
+        val rd = EmberEngine.newRun(2, EmberMode.RACE, hazardsEnabled = true, classicHandling = false)
+        assertTrue("Mountain tracks must initialize falling rocks", rd.fallingRocks.isNotEmpty())
+        val bar = rd.features.first { it.kind == EmberFeatureKind.CHICANE_BARRIER }
+        rd.cars[0].s = bar.s + 0.5; rd.cars[0].x = bar.x; rd.cars[0].v = 48.0; rd.cars[0].impact = 0.0
+        EmberEngine.step(rd, EmberInput(gas = 1.0))
+        assertTrue("High-speed barrier hit must shatter it into brokenBarrierKeys", bar.s in rd.brokenBarrierKeys)
+
+        // 5. Weather STORM & SNOW grip vs clear asphalt
+        val bw = EmberEngine.tracks[EmberEngine.BREAKWATER_TRACK_ID]
+        val dryGrip = EmberEngine.surfaceSampleAt(bw, 300.0, 2.0, EmberWeather.CLEAR).gripMult
+        val stormGrip = EmberEngine.surfaceSampleAt(bw, 300.0, 2.0, EmberWeather.STORM).gripMult
+        val snowGrip = EmberEngine.surfaceSampleAt(bw, 300.0, 2.0, EmberWeather.SNOW).gripMult
+        assertTrue("Storm grip must be lower than dry ($stormGrip vs $dryGrip)", stormGrip < dryGrip)
+        assertTrue("Snow grip must be icy ($snowGrip vs $dryGrip)", snowGrip <= 0.68)
+
+        // 6. New Modes: TRAFFIC_RUSH, TIME_BOMB, BOSS_RACE
+        val rush = EmberEngine.newRun(0, EmberMode.TRAFFIC_RUSH, classicHandling = false)
+        assertTrue("Traffic Rush must force dense traffic", rush.trafficCars.size >= 6)
+        val bomb = EmberEngine.newRun(0, EmberMode.TIME_BOMB, classicHandling = false)
+        val t0 = bomb.timeBombSec
+        EmberEngine.step(bomb, EmberInput(gas = 1.0))
+        assertTrue("Time Bomb must tick down", bomb.timeBombSec < t0)
+        bomb.timeBombSec = 0.005
+        EmberEngine.step(bomb, EmberInput(gas = 0.0))
+        assertTrue("Time Bomb reaching 0 must end run as busted", bomb.done && bomb.busted)
+        val boss = EmberEngine.newRun(0, EmberMode.BOSS_RACE, classicHandling = false)
+        assertEquals("Boss Race must be 1v1", 2, boss.cars.size)
+        assertTrue("Opponent must be flagged as boss", boss.cars[1].isBoss)
+    }
 }

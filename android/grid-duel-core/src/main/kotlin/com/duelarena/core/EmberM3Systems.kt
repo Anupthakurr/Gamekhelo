@@ -55,16 +55,47 @@ data class EmberRoadblock(
     val passed: Boolean = false,
 )
 
+data class EmberSpikeStrip(
+    val s: Double,
+    val laneX: Double,
+    val halfW: Double = 2.05,
+    var triggered: Boolean = false,
+)
+
+data class EmberHeliState(
+    var s: Double = 0.0,
+    var x: Double = 0.0,
+    var altM: Double = 16.5,
+    var active: Boolean = false,
+    var spotlightOnPlayer: Boolean = false,
+)
+
 data class EmberPursuitState(
     var phase: EmberPursuitPhase = EmberPursuitPhase.PATROL,
-    var heatLevel: Int = 0, // 0..3
+    var heatLevel: Int = 0, // 0..5
     var awareness: Double = 0.0, // 0..1 triggers DETECTION -> INTERCEPT
     var pinSec: Double = 0.0, // 0..2.5 triggers BUSTED
     var cooldownSec: Double = 0.0, // 0..8.0 clear -> EVADED
     var nearestUnitDistM: Double = 999.0,
     var roadblock: EmberRoadblock? = null,
+    var spikeStrip: EmberSpikeStrip? = null,
+    var helicopter: EmberHeliState = EmberHeliState(),
+    var spotlightOnPlayer: Boolean = false,
     var evadesCompleted: Int = 0,
+    var pursuitDurationSec: Double = 0.0,
 )
+
+enum class EmberTrafficKind(
+    val label: String,
+    val lengthM: Double,
+    val widthM: Double,
+    val heightM: Double,
+) {
+    SEDAN("Sedan", 4.65, 2.15, 1.38),
+    TRUCK("Truck", 7.80, 2.45, 2.85),
+    BUS("Bus", 9.60, 2.52, 3.15),
+    AMBULANCE("Ambulance", 5.45, 2.22, 2.35),
+}
 
 data class EmberTrafficVehicle(
     val id: Int,
@@ -75,6 +106,10 @@ data class EmberTrafficVehicle(
     val colorIndex: Int,
     val isSuv: Boolean,
     var bumpCooldownSec: Double = 0.0,
+    val kind: EmberTrafficKind = if (isSuv) EmberTrafficKind.TRUCK else EmberTrafficKind.SEDAN,
+    var targetLaneX: Double = x,
+    var isAccident: Boolean = false,
+    var laneChangeTimerSec: Double = 0.0,
 )
 
 @Serializable
@@ -250,6 +285,10 @@ object EmberM3Systems {
             state.pinSec = 0.0
             state.cooldownSec = 0.0
             state.roadblock = null
+            state.spikeStrip = null
+            state.helicopter.active = false
+            state.spotlightOnPlayer = false
+            state.pursuitDurationSec = 0.0
             return
         }
         val minCopDist = policeDistancesM.minOrNull() ?: 999.0
@@ -259,6 +298,10 @@ object EmberM3Systems {
 
         when (state.phase) {
             EmberPursuitPhase.PATROL -> {
+                state.helicopter.active = false
+                state.spotlightOnPlayer = false
+                state.spikeStrip = null
+                state.pursuitDurationSec = 0.0
                 val offense = (playerSpeedMs > 34.0 && anyVisual) || playerBumpedCop || alwaysChaseMode
                 if (offense) {
                     state.awareness = min(1.0, state.awareness + aggression.detectionRate.coerceAtLeast(0.5) * dt * 1.8)
@@ -286,10 +329,22 @@ object EmberM3Systems {
             }
 
             EmberPursuitPhase.INTERCEPT, EmberPursuitPhase.ROADBLOCK -> {
+                state.pursuitDurationSec += dt
                 if (playerBumpedCop) {
-                    state.heatLevel = min(3, state.heatLevel + 1)
-                } else if (minCopDist < 28.0 && state.heatLevel < 2 && playerSpeedMs > 42.0) {
-                    state.heatLevel = 2
+                    state.heatLevel = min(5, state.heatLevel + 1)
+                } else {
+                    val timeHeat = when {
+                        state.pursuitDurationSec >= 52.0 -> 5
+                        state.pursuitDurationSec >= 36.0 -> 4
+                        state.pursuitDurationSec >= 22.0 -> 3
+                        state.pursuitDurationSec >= 10.0 -> 2
+                        else -> 1
+                    }
+                    if (timeHeat > state.heatLevel && (alwaysChaseMode || minCopDist < 75.0)) {
+                        state.heatLevel = timeHeat
+                    } else if (minCopDist < 28.0 && state.heatLevel < 2 && playerSpeedMs > 42.0) {
+                        state.heatLevel = 2
+                    }
                 }
                 if (state.roadblock == null && state.heatLevel >= aggression.roadblockThreshold) {
                     val rbS = playerS + 175.0
@@ -308,6 +363,39 @@ object EmberM3Systems {
                     state.roadblock = null
                     state.phase = EmberPursuitPhase.INTERCEPT
                 }
+                // Deploy Spike Strips at Wanted Heat >= 2 ahead of the player
+                if (state.spikeStrip == null && state.heatLevel >= 2 && (activeRb == null || abs(activeRb.s - (playerS + 128.0)) > 55.0)) {
+                    val stripLane = when ((seedTick / 90) % 3) {
+                        0 -> -2.2
+                        1 -> 0.0
+                        else -> 2.2
+                    }
+                    state.spikeStrip = EmberSpikeStrip(s = playerS + 128.0, laneX = stripLane, halfW = 1.95)
+                }
+                val activeSpike = state.spikeStrip
+                if (activeSpike != null && playerS > activeSpike.s + 16.0) {
+                    state.spikeStrip = null
+                }
+                // Deploy Pursuit Helicopter at Wanted Heat >= 3 (spotlight stalls escape cooldown!)
+                if (state.heatLevel >= 3) {
+                    val heli = state.helicopter
+                    if (!heli.active) {
+                        heli.active = true
+                        heli.s = playerS - 35.0
+                        heli.x = sin(seedTick * 0.05) * 4.0
+                        heli.altM = 16.5
+                    }
+                    val targetHeliS = playerS + 26.0 + sin(state.pursuitDurationSec * 0.85) * 18.0
+                    heli.s += (targetHeliS - heli.s) * min(1.0, dt * 1.45)
+                    val targetHeliX = sin(state.pursuitDurationSec * 1.1) * 5.2
+                    heli.x += (targetHeliX - heli.x) * min(1.0, dt * 1.8)
+                    val lockDist = abs(heli.s - playerS)
+                    heli.spotlightOnPlayer = lockDist < 42.0 && abs(heli.x) < 4.5
+                    state.spotlightOnPlayer = heli.spotlightOnPlayer
+                } else {
+                    state.helicopter.active = false
+                    state.spotlightOnPlayer = false
+                }
                 if (anyCloseBox && playerSpeedMs < 9.8) {
                     state.pinSec += dt
                     if (state.pinSec >= 2.5) {
@@ -323,21 +411,35 @@ object EmberM3Systems {
             }
 
             EmberPursuitPhase.COOLDOWN -> {
+                val heli = state.helicopter
+                val heliLocked = heli.active && heli.spotlightOnPlayer
+                if (heli.active) {
+                    heli.s += (playerS + 14.0 - heli.s) * min(1.0, dt * 0.8)
+                    heli.spotlightOnPlayer = abs(heli.s - playerS) < 34.0 && playerSpeedMs < 56.0
+                    state.spotlightOnPlayer = heli.spotlightOnPlayer
+                }
                 if (minCopDist < 95.0) {
                     state.phase = EmberPursuitPhase.INTERCEPT
                     state.cooldownSec = 0.0
-                } else {
+                } else if (!heliLocked) {
                     state.cooldownSec += dt
                     if (state.cooldownSec >= 8.0) {
                         state.phase = EmberPursuitPhase.EVADED
                         state.evadesCompleted++
                         state.heatLevel = 0
                         state.roadblock = null
+                        state.spikeStrip = null
+                        state.helicopter.active = false
+                        state.spotlightOnPlayer = false
+                        state.pursuitDurationSec = 0.0
                     }
                 }
             }
 
-            EmberPursuitPhase.EVADED, EmberPursuitPhase.BUSTED -> Unit
+            EmberPursuitPhase.EVADED, EmberPursuitPhase.BUSTED -> {
+                state.helicopter.active = false
+                state.spotlightOnPlayer = false
+            }
         }
     }
 
@@ -434,18 +536,76 @@ object EmberM3Systems {
             val oncoming = (i % 3) == 1
             val laneX = if (oncoming) -2.35 else if (i % 2 == 0) 2.25 else 0.45
             val offsetS = 140.0 + i * max(58.0, (trackLen - 220.0) / count) + ((h % 35).toDouble())
-            val spd = if (oncoming) 16.0 + (h % 7) else 19.0 + (h % 9)
+            val kind = when {
+                i == count - 1 && count >= 4 -> EmberTrafficKind.AMBULANCE
+                i % 5 == 3 -> EmberTrafficKind.BUS
+                i % 4 == 0 -> EmberTrafficKind.TRUCK
+                else -> EmberTrafficKind.SEDAN
+            }
+            val isAccident = i == 5 && count >= 6 && !oncoming && kind == EmberTrafficKind.SEDAN
+            val baseSpd = when {
+                isAccident -> 0.0
+                kind == EmberTrafficKind.AMBULANCE -> 30.0 + (h % 5)
+                kind == EmberTrafficKind.BUS -> 14.5 + (h % 4)
+                kind == EmberTrafficKind.TRUCK -> 15.5 + (h % 5)
+                oncoming -> 16.0 + (h % 7)
+                else -> 19.0 + (h % 9)
+            }
             out += EmberTrafficVehicle(
                 id = i + 1,
                 s = offsetS % max(300, trackLen - 40),
                 x = laneX,
-                v = spd,
+                v = baseSpd,
                 oncoming = oncoming,
                 colorIndex = (h % 5).toInt(),
-                isSuv = (i % 4) == 0,
+                isSuv = kind == EmberTrafficKind.TRUCK || kind == EmberTrafficKind.BUS,
+                kind = kind,
+                targetLaneX = laneX,
+                isAccident = isAccident,
+                laneChangeTimerSec = 2.0 + (i % 4) * 1.3,
             )
         }
         return out
+    }
+
+    /** Realistic smooth lane-changing logic for civilian vehicles around slower or accident cars. */
+    fun stepTrafficLaneChanges(
+        trafficCars: List<EmberTrafficVehicle>,
+        trackLen: Int,
+        dt: Double,
+    ) {
+        val wrap = max(100.0, trackLen - 20.0)
+        for (tc in trafficCars) {
+            if (tc.isAccident) continue
+            tc.laneChangeTimerSec = max(0.0, tc.laneChangeTimerSec - dt)
+            if (!tc.oncoming && tc.laneChangeTimerSec <= 0.0) {
+                var blockedBy = false
+                for (other in trafficCars) {
+                    if (other === tc || other.oncoming) continue
+                    var ds = other.s - tc.s
+                    if (ds > wrap * 0.5) ds -= wrap
+                    if (ds < -wrap * 0.5) ds += wrap
+                    if (ds in 2.0..28.0 && abs(other.x - tc.targetLaneX) < 1.65 && other.v < tc.v - 1.0) {
+                        blockedBy = true
+                        break
+                    }
+                }
+                if (blockedBy) {
+                    tc.targetLaneX = if (tc.targetLaneX > 1.2) 0.40 else 2.30
+                    tc.laneChangeTimerSec = 2.6
+                } else if (tc.kind == EmberTrafficKind.AMBULANCE && tc.targetLaneX > 1.0) {
+                    tc.targetLaneX = 0.25
+                    tc.laneChangeTimerSec = 3.2
+                } else {
+                    tc.laneChangeTimerSec = 1.4
+                }
+            }
+            val dx = tc.targetLaneX - tc.x
+            if (abs(dx) > 0.02) {
+                val maxLatStep = (if (tc.kind == EmberTrafficKind.AMBULANCE) 2.2 else 1.25) * dt
+                tc.x += dx.coerceIn(-maxLatStep, maxLatStep)
+            }
+        }
     }
 
     fun snapPinToRoad(rawStationM: Int, rawLaneX: Float, kindName: String, trackLen: Int): EmberCustomFeaturePin {
