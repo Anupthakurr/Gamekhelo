@@ -887,7 +887,11 @@ fun OnlineHubScreen(
                                 "ONLINE" -> "No other players online right now."
                                 "FOLLOWING" -> "You aren't following anyone yet. Tap Follow on any player!"
                                 "FOLLOWERS" -> "No followers yet. Share DuelArena with friends!"
-                                else -> "No other players yet. Share DuelArena with a friend to play together!"
+                                else -> if (ui.blockedPlayers.isNotEmpty()) {
+                                    "${ui.blockedPlayers.size} blocked player(s) hidden. You can unblock them in Profile."
+                                } else {
+                                    "No other players yet. Share DuelArena with a friend to play together!"
+                                }
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = PrintColors.Muted,

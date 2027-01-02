@@ -215,11 +215,11 @@ class OnlineViewModel(
                         }
                         prefs.saveOnlineSession(resolvedProf.userId, resolvedProf.displayName, existing.token)
                         _ui.update { it.copy(profile = resolvedProf, displayName = resolvedProf.displayName, isBusy = false) }
+                        refreshPlayers()
+                        refreshBlockedPlayers()
                         val wsNow = api.wsState.value
                         if (wsNow !is SocketConnectionState.Connected && wsNow !is SocketConnectionState.Connecting) {
                             api.connectWebSocket(existing.token)
-                        } else {
-                            refreshPlayers()
                         }
                     }
                     is ApiOutcome.Unavailable -> {
@@ -976,6 +976,7 @@ class OnlineViewModel(
                     )
                 }
                 refreshPlayers()
+                refreshBlockedPlayers()
             }
             "invite_state" -> {
                 val incoming = env.incomingInvites.orEmpty()
