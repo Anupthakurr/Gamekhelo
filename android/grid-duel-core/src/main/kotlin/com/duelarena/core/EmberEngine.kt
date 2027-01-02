@@ -1118,6 +1118,7 @@ object EmberEngine {
 
         p.cool = max(0.0, p.cool - DT)
         p.impact = max(0.0, p.impact - DT)
+        p.impactSeverity = max(0.0, p.impactSeverity - DT * 2.2)
         p.effect = max(0.0, p.effect - DT)
 
         // Track surface / hazard / shortcut / pit / collectible detection along s & x
@@ -1152,6 +1153,11 @@ object EmberEngine {
                     p.lat = away * max(3.4, abs(p.lat) * 0.5 + 2.5)
                     p.x = clamp(f.x + away * (f.halfW + 1.02), -5.2, 5.2)
                     p.impact = 0.45
+                    p.impactSeverity = 0.85
+                    p.lastHitLocalX = 0.0
+                    p.lastHitLocalS = 2.25
+                    p.lastHitTick = r.tick
+                    p.lastHitIsCar = false
                     p.effect = 0.32
                     if (isUser) p.wallScrapes += 4
                     if (r.simWearEnabled || r.mode == EmberMode.BATTLE || r.mode == EmberMode.POLICE_CHASE) {
@@ -1461,6 +1467,11 @@ object EmberEngine {
             if (p.impact <= 0.0 && abs(p.lat) > 0.9) {
                 p.v *= 0.84
                 p.impact = 0.38
+                p.impactSeverity = clamp(abs(p.lat) / 6.5, 0.28, 0.82)
+                p.lastHitLocalX = side * 1.05
+                p.lastHitLocalS = 0.0
+                p.lastHitTick = r.tick
+                p.lastHitIsCar = false
                 p.effect = 0.28
                 p.cornerDisqualified = true
                 if (isUser) p.wallScrapes += 2
@@ -1748,78 +1759,169 @@ object EmberEngine {
             }
             drive(r, p, controls[i])
         }
-        for (ai in r.cars.indices) {
-            val a = r.cars[ai]
-            if (a.finish > 0.0 || a.eliminated || a.jumpY > 0.5) continue
-            for (bi in (ai + 1) until r.cars.size) {
-                val b = r.cars[bi]
-                if (b.finish > 0.0 || b.eliminated || b.jumpY > 0.5) continue
-                val ds = b.s - a.s
-                val dx = b.x - a.x
-                if (abs(ds) >= 4.24 || abs(dx) >= 2.02) continue
-                val f = if (dx == 0.0) 1.0 else sign(dx)
-                if (4.24 - abs(ds) < 2.02 - abs(dx)) {
-                    val lead = if (ds >= 0.0) b else a
-                    val trail = if (lead === a) b else a
-                    val rel = max(0.0, trail.v - lead.v)
-                    trail.v = max(0.0, trail.v - rel * 0.72)
-                    lead.v += 0.28 * rel
-                    trail.s = lead.s - 4.245
-                    a.cornerDisqualified = true; b.cornerDisqualified = true
-                    a.carBumpCooldown = 0.45; b.carBumpCooldown = 0.45
-                    if (rel > 2.0) {
-                        a.effect = 0.2
-                        b.effect = 0.2
-                        if (a.index == 0 || b.index == 0) {
-                            val rival = if (a.index == 0) b else a
-                            r.cars[0].wallScrapes += 2
-                            r.cars[0].rivalBumps++
-                            rival.bumpedByPlayerCount++
-                            if (rival.rivalName != null && rival.bumpedByPlayerCount == 1 && r.mode != EmberMode.SPECTATE_SABOTAGE) {
-                                r.calloutText = "${rival.rivalName!!.uppercase()} REMEMBERS THAT BUMP!"
-                                r.calloutTick = r.tick
-                            }
-                        }
-                        if (r.mode == EmberMode.BATTLE && trail.index == 0) {
-                            lead.health = max(0.0, lead.health - 0.35)
-                            if (lead.health <= 0.0 && !lead.eliminated) {
-                                lead.eliminated = true
-                                a.takedowns++
-                                r.calloutText = "TAKEDOWN KNOCKOUT!"
-                                r.calloutTick = r.tick
-                            }
-                        }
+        val isLoopingMode = r.mode == EmberMode.OPEN_ROAM || r.mode == EmberMode.LONG_DRIVE || r.mode == EmberMode.ENDURANCE
+        val wrapLen = max(100.0, (r.t.len - 20.0))
+        val carLen = if (r.classicHandling) 4.24 else 4.62
+        val carWid = if (r.classicHandling) 2.02 else 2.12
+        val jumpClearance = if (r.classicHandling) 0.50 else 1.25
+        val passCount = if (r.classicHandling) 1 else 2
+
+        for (passIdx in 0 until passCount) {
+            for (ai in r.cars.indices) {
+                val a = r.cars[ai]
+                if (a.finish > 0.0 || a.eliminated) continue
+                for (bi in (ai + 1) until r.cars.size) {
+                    val b = r.cars[bi]
+                    if (b.finish > 0.0 || b.eliminated) continue
+                    if (r.classicHandling) {
+                        if (a.jumpY > jumpClearance || b.jumpY > jumpClearance) continue
+                    } else if (abs(a.jumpY - b.jumpY) > jumpClearance) {
+                        continue
                     }
-                } else {
-                    val diff = (2.025 - abs(dx)) / 2.0
-                    a.x = clamp(a.x - f * diff, -5.35, 5.35)
-                    b.x = clamp(b.x + f * diff, -5.35, 5.35)
-                    a.cornerDisqualified = true; b.cornerDisqualified = true
-                    a.carBumpCooldown = 0.45; b.carBumpCooldown = 0.45
-                    if ((a.lat - b.lat) * f > 0.0) {
-                        val avg = (a.lat + b.lat) / 2.0
-                        a.lat = avg - f * 1.25
-                        b.lat = avg + f * 1.25
-                        a.effect = 0.15
-                        b.effect = 0.15
-                        if (a.index == 0 || b.index == 0) {
-                            val rival = if (a.index == 0) b else a
-                            r.cars[0].wallScrapes += 1
-                            r.cars[0].rivalBumps++
-                            rival.bumpedByPlayerCount++
-                            if (rival.rivalName != null && rival.bumpedByPlayerCount == 1 && r.mode != EmberMode.SPECTATE_SABOTAGE) {
-                                r.calloutText = "${rival.rivalName!!.uppercase()} REMEMBERS THAT BUMP!"
-                                r.calloutTick = r.tick
+                    var ds = b.s - a.s
+                    if (isLoopingMode) {
+                        if (ds > wrapLen * 0.5) ds -= wrapLen
+                        if (ds < -wrapLen * 0.5) ds += wrapLen
+                    }
+                    val dx = b.x - a.x
+                    if (abs(ds) >= carLen || abs(dx) >= carWid) continue
+                    val f = if (dx == 0.0) 1.0 else sign(dx)
+                    val penLong = carLen - abs(ds)
+                    val penLat = carWid - abs(dx)
+                    val useLong = if (r.classicHandling) penLong < penLat else (penLong <= penLat || (abs(dx) < 0.65 && abs(ds) > 1.8))
+                    if (useLong) {
+                        val lead = if (ds >= 0.0) b else a
+                        val trail = if (lead === a) b else a
+                        val rel = max(0.0, trail.v - lead.v)
+                        if (r.classicHandling) {
+                            trail.v = max(0.0, trail.v - rel * 0.72)
+                            lead.v += 0.28 * rel
+                            trail.s = lead.s - 4.245
+                        } else {
+                            // Real solid momentum exchange + slight deflection & chassis jolt so rear-ends feel weighty
+                            val hitLoss = max(rel * 0.78, if (passIdx == 0) 2.2 else 0.0)
+                            trail.v = max(0.0, trail.v - hitLoss)
+                            lead.v = min(71.0, lead.v + rel * 0.34)
+                            val prevTrailS = trail.s
+                            val targetTrailS = lead.s - (carLen + 0.025)
+                            if (isLoopingMode || lead.s >= carLen + 0.025) {
+                                trail.s = if (isLoopingMode) targetTrailS else max(0.0, targetTrailS)
+                            } else {
+                                trail.s = 0.0
+                                lead.s = carLen + 0.025
+                            }
+                            trail.totalRoadS += (trail.s - prevTrailS)
+                            val kickSide = if (dx == 0.0) (if ((r.tick and 1) == 0) -1.0 else 1.0) else -sign(dx)
+                            val sev = clamp(rel / 20.0 + 0.22, 0.25, 1.0)
+                            if (passIdx == 0 && (r.tick - trail.lastHitTick >= 18 || rel > 4.5)) {
+                                trail.lat = clamp(trail.lat + kickSide * (1.2 + 2.2 * sev), -7.5, 7.5)
+                                lead.lat = clamp(lead.lat - kickSide * (0.8 + 1.4 * sev), -7.5, 7.5)
+                                trail.yaw = clamp(trail.yaw + kickSide * (0.04 + 0.09 * sev), -0.45, 0.45)
+                                lead.yaw = clamp(lead.yaw - kickSide * (0.03 + 0.06 * sev), -0.45, 0.45)
+                                trail.roll = clamp(trail.roll - kickSide * (0.08 + 0.14 * sev), -0.35, 0.35)
+                                lead.roll = clamp(lead.roll + kickSide * (0.06 + 0.10 * sev), -0.35, 0.35)
+                                trail.impact = max(trail.impact, 0.36 + 0.28 * sev)
+                                lead.impact = max(lead.impact, 0.28 + 0.24 * sev)
+                                trail.impactSeverity = max(trail.impactSeverity, sev)
+                                lead.impactSeverity = max(lead.impactSeverity, sev * 0.85)
+                                trail.effect = max(trail.effect, 0.32 + 0.32 * sev)
+                                lead.effect = max(lead.effect, 0.24 + 0.26 * sev)
+                                val hitLat = clamp(dx * 0.48, -0.95, 0.95)
+                                trail.lastHitLocalX = hitLat; trail.lastHitLocalS = 2.25; trail.lastHitTick = r.tick; trail.lastHitIsCar = true
+                                lead.lastHitLocalX = -hitLat; lead.lastHitLocalS = -2.25; lead.lastHitTick = r.tick; lead.lastHitIsCar = true
                             }
                         }
-                        if (r.mode == EmberMode.BATTLE && (a.index == 0 || b.index == 0)) {
-                            val rival = if (a.index == 0) b else a
-                            rival.health = max(0.0, rival.health - 0.28)
-                            if (rival.health <= 0.0 && !rival.eliminated) {
-                                rival.eliminated = true
-                                r.cars[0].takedowns++
-                                r.calloutText = "SIDE-SLAM TAKEDOWN!"
-                                r.calloutTick = r.tick
+                        a.cornerDisqualified = true; b.cornerDisqualified = true
+                        a.carBumpCooldown = 0.45; b.carBumpCooldown = 0.45
+                        if (rel > 2.0) {
+                            a.effect = max(a.effect, 0.2)
+                            b.effect = max(b.effect, 0.2)
+                            if (passIdx == 0 && (a.index == 0 || b.index == 0)) {
+                                val rival = if (a.index == 0) b else a
+                                r.cars[0].wallScrapes += 2
+                                r.cars[0].rivalBumps++
+                                rival.bumpedByPlayerCount++
+                                if (rival.rivalName != null && rival.bumpedByPlayerCount == 1 && r.mode != EmberMode.SPECTATE_SABOTAGE) {
+                                    r.calloutText = "${rival.rivalName!!.uppercase()} REMEMBERS THAT BUMP!"
+                                    r.calloutTick = r.tick
+                                }
+                            }
+                            if (passIdx == 0 && r.mode == EmberMode.BATTLE && trail.index == 0) {
+                                lead.health = max(0.0, lead.health - 0.35)
+                                if (lead.health <= 0.0 && !lead.eliminated) {
+                                    lead.eliminated = true
+                                    a.takedowns++
+                                    r.calloutText = "TAKEDOWN KNOCKOUT!"
+                                    r.calloutTick = r.tick
+                                }
+                            }
+                        }
+                    } else {
+                        val halfPush = ((if (r.classicHandling) 2.025 else (carWid + 0.015)) - abs(dx)) / 2.0
+                        if (r.classicHandling) {
+                            a.x = clamp(a.x - f * halfPush, -5.35, 5.35)
+                            b.x = clamp(b.x + f * halfPush, -5.35, 5.35)
+                        } else {
+                            // Redistribute guardrail-clamped overflow onto the other car so pinned cars NEVER overlap!
+                            val targetA = a.x - f * halfPush
+                            val targetB = b.x + f * halfPush
+                            var newA = clamp(targetA, -5.35, 5.35)
+                            var newB = clamp(targetB, -5.35, 5.35)
+                            val remA = targetA - newA
+                            val remB = targetB - newB
+                            if (abs(remA) > 1e-5) newB = clamp(newB - remA, -5.35, 5.35)
+                            if (abs(remB) > 1e-5) newA = clamp(newA - remB, -5.35, 5.35)
+                            a.x = newA
+                            b.x = newB
+                        }
+                        a.cornerDisqualified = true; b.cornerDisqualified = true
+                        a.carBumpCooldown = 0.45; b.carBumpCooldown = 0.45
+                        val latClosing = (a.lat - b.lat) * f
+                        if (latClosing > 0.0 || (!r.classicHandling && passIdx == 0 && abs(a.x - b.x) < carWid - 0.01)) {
+                            val avg = (a.lat + b.lat) / 2.0
+                            val bounce = if (r.classicHandling) 1.25 else max(1.8, abs(latClosing) * 0.65 + 1.5)
+                            a.lat = clamp(avg - f * bounce, -7.5, 7.5)
+                            b.lat = clamp(avg + f * bounce, -7.5, 7.5)
+                            a.effect = max(a.effect, 0.15)
+                            b.effect = max(b.effect, 0.15)
+                            if (!r.classicHandling && passIdx == 0) {
+                                val sev = clamp(abs(latClosing) / 6.0 + 0.25, 0.25, 0.92)
+                                val dragMult = 1.0 - 0.055 * sev
+                                a.v = max(0.0, a.v * dragMult)
+                                b.v = max(0.0, b.v * dragMult)
+                                if (r.tick - a.lastHitTick >= 18 || latClosing > 2.2) {
+                                    a.yaw = clamp(a.yaw - f * (0.04 + 0.07 * sev), -0.45, 0.45)
+                                    b.yaw = clamp(b.yaw + f * (0.04 + 0.07 * sev), -0.45, 0.45)
+                                    a.roll = clamp(a.roll + f * (0.09 + 0.13 * sev), -0.35, 0.35)
+                                    b.roll = clamp(b.roll - f * (0.09 + 0.13 * sev), -0.35, 0.35)
+                                    a.impact = max(a.impact, 0.30 + 0.24 * sev)
+                                    b.impact = max(b.impact, 0.30 + 0.24 * sev)
+                                    a.impactSeverity = max(a.impactSeverity, sev)
+                                    b.impactSeverity = max(b.impactSeverity, sev)
+                                    val contactS = clamp(ds * 0.45, -1.8, 1.8)
+                                    a.lastHitLocalX = f * 1.04; a.lastHitLocalS = contactS; a.lastHitTick = r.tick; a.lastHitIsCar = true
+                                    b.lastHitLocalX = -f * 1.04; b.lastHitLocalS = -contactS; b.lastHitTick = r.tick; b.lastHitIsCar = true
+                                }
+                            }
+                            if (passIdx == 0 && (a.index == 0 || b.index == 0)) {
+                                val rival = if (a.index == 0) b else a
+                                r.cars[0].wallScrapes += 1
+                                r.cars[0].rivalBumps++
+                                rival.bumpedByPlayerCount++
+                                if (rival.rivalName != null && rival.bumpedByPlayerCount == 1 && r.mode != EmberMode.SPECTATE_SABOTAGE) {
+                                    r.calloutText = "${rival.rivalName!!.uppercase()} REMEMBERS THAT BUMP!"
+                                    r.calloutTick = r.tick
+                                }
+                            }
+                            if (passIdx == 0 && r.mode == EmberMode.BATTLE && (a.index == 0 || b.index == 0)) {
+                                val rival = if (a.index == 0) b else a
+                                rival.health = max(0.0, rival.health - 0.28)
+                                if (rival.health <= 0.0 && !rival.eliminated) {
+                                    rival.eliminated = true
+                                    r.cars[0].takedowns++
+                                    r.calloutText = "SIDE-SLAM TAKEDOWN!"
+                                    r.calloutTick = r.tick
+                                }
                             }
                         }
                     }
@@ -1857,25 +1959,66 @@ object EmberEngine {
             tc.s += if (tc.oncoming) -tc.v * DT else tc.v * DT
             if (tc.s >= r.t.len - 20.0) tc.s -= (r.t.len - 20.0)
             if (tc.s < 20.0) tc.s += (r.t.len - 20.0)
-            if (tc.bumpCooldownSec <= 0.0 && you.finish == 0.0 && you.jumpY < 0.5 && abs(you.s - tc.s) < 4.2 && abs(you.x - tc.x) < 1.95) {
-                tc.bumpCooldownSec = 0.85
-                you.v = max(12.0, you.v * 0.62)
-                you.effect = 0.25
-                you.wallScrapes += 2
-                you.cornerDisqualified = true
-                r.enduranceHitInSector = true
-                hitTrafficOrCop = true
-                r.calloutText = "TRAFFIC IMPACT!"
-                r.calloutTick = r.tick
+            if (you.finish == 0.0 && you.jumpY < 1.30) {
+                val tcLen = if (tc.isSuv) 4.80 else 4.65
+                val tcWid = 2.15
+                var tDs = tc.s - you.s
+                if (isLoopingMode) {
+                    if (tDs > wrapLen * 0.5) tDs -= wrapLen
+                    if (tDs < -wrapLen * 0.5) tDs += wrapLen
+                }
+                val tDx = tc.x - you.x
+                if (abs(tDs) < tcLen && abs(tDx) < tcWid) {
+                    val pushSide = if (tDx == 0.0) (if (you.x >= 0.0) -1.0 else 1.0) else -sign(tDx)
+                    if (tcLen - abs(tDs) < tcWid - abs(tDx)) {
+                        val prevS = you.s
+                        you.s = max(0.0, if (tDs >= 0.0) tc.s - (tcLen + 0.04) else tc.s + (tcLen + 0.04))
+                        you.totalRoadS += (you.s - prevS)
+                        you.lastHitLocalS = if (tDs >= 0.0) 2.25 else -2.25
+                        you.lastHitLocalX = clamp(tDx * 0.45, -0.95, 0.95)
+                    } else {
+                        you.x = clamp(tc.x + pushSide * (tcWid + 0.03), -5.35, 5.35)
+                        you.lastHitLocalX = -pushSide * 1.04
+                        you.lastHitLocalS = clamp(tDs * 0.4, -1.8, 1.8)
+                    }
+                    if (tc.bumpCooldownSec <= 0.0) {
+                        tc.bumpCooldownSec = 0.65
+                        val sev = if (tc.oncoming) 1.0 else clamp(you.v / 55.0 + 0.35, 0.45, 0.95)
+                        you.v = max(6.0, you.v * (if (tc.oncoming) 0.38 else 0.56))
+                        you.lat = clamp(you.lat + pushSide * (2.6 + 2.8 * sev), -7.5, 7.5)
+                        you.yaw = clamp(you.yaw + pushSide * (0.08 + 0.12 * sev), -0.45, 0.45)
+                        you.roll = clamp(you.roll - pushSide * (0.14 + 0.16 * sev), -0.35, 0.35)
+                        you.impact = max(you.impact, 0.55)
+                        you.impactSeverity = max(you.impactSeverity, sev)
+                        you.lastHitTick = r.tick
+                        you.lastHitIsCar = true
+                        you.effect = 0.52
+                        you.wallScrapes += 2
+                        you.cornerDisqualified = true
+                        r.enduranceHitInSector = true
+                        hitTrafficOrCop = true
+                        r.calloutText = "TRAFFIC IMPACT!"
+                        r.calloutTick = r.tick
+                    }
+                }
             }
         }
 
         val activeRb = r.pursuitState.roadblock
-        if (activeRb != null && you.jumpY < 0.7 && abs(you.s - activeRb.s) < 3.0) {
-            val hitBarrier = abs(you.x - activeRb.leftUnitX) < 1.65 || abs(you.x - activeRb.rightUnitX) < 1.65
+        if (activeRb != null && you.jumpY < 1.1 && abs(you.s - activeRb.s) < 3.0) {
+            val hitBarrier = abs(you.x - activeRb.leftUnitX) < 1.72 || abs(you.x - activeRb.rightUnitX) < 1.72
             if (hitBarrier) {
-                you.v = max(10.0, you.v * 0.50)
-                you.effect = 0.30
+                val prevS = you.s
+                you.s = min(you.s, activeRb.s - 3.05)
+                you.totalRoadS += (you.s - prevS)
+                you.v = max(6.0, you.v * 0.46)
+                you.impact = max(you.impact, 0.60)
+                you.impactSeverity = 0.95
+                you.lastHitLocalX = 0.0
+                you.lastHitLocalS = 2.25
+                you.lastHitTick = r.tick
+                you.lastHitIsCar = false
+                you.effect = 0.48
                 you.wallScrapes += 2
                 r.pursuitState.heatLevel = min(3, r.pursuitState.heatLevel + 1)
                 r.calloutText = "ROADBLOCK IMPACT!"
@@ -2012,6 +2155,89 @@ object EmberEngine {
         } else if (r.mode != EmberMode.OPEN_ROAM && r.mode != EmberMode.LONG_DRIVE && r.mode != EmberMode.ENDURANCE && you.finish > 0.0) {
             r.done = true
         }
+    }
+
+    /**
+     * Resolves solid contact between the local player car and an authoritative remote online/LAN peer
+     * without mutating the remote peer's position. Keeps multiplayer cars from ghosting through each other.
+     */
+    fun resolveRemotePeerCollision(
+        r: EmberRun,
+        player: EmberCar,
+        peerS: Double,
+        peerX: Double,
+        peerV: Double,
+        peerJumpY: Double,
+    ): Boolean {
+        if (player.finish > 0.0 || player.eliminated || r.mode == EmberMode.SPECTATE_SABOTAGE) return false
+        if (abs(player.jumpY - peerJumpY) > 1.25) return false
+        val carLen = 4.62
+        val carWid = 2.12
+        val ds = peerS - player.s
+        val dx = peerX - player.x
+        if (abs(ds) >= carLen || abs(dx) >= carWid) return false
+        val penLong = carLen - abs(ds)
+        val penLat = carWid - abs(dx)
+        if (penLong <= penLat || (abs(dx) < 0.65 && abs(ds) > 1.8)) {
+            val prevS = player.s
+            if (ds >= 0.0) {
+                val rel = max(0.0, player.v - peerV)
+                player.s = max(0.0, peerS - (carLen + 0.025))
+                player.v = max(0.0, player.v - max(rel * 0.78, 2.0))
+                player.lastHitLocalS = 2.25
+                if (r.tick - player.lastHitTick >= 18 || rel > 4.0) {
+                    val sev = clamp(rel / 20.0 + 0.25, 0.28, 1.0)
+                    val kick = if (dx >= 0.0) -1.0 else 1.0
+                    player.lat = clamp(player.lat + kick * (1.2 + 2.0 * sev), -7.5, 7.5)
+                    player.yaw = clamp(player.yaw + kick * (0.05 + 0.09 * sev), -0.45, 0.45)
+                    player.roll = clamp(player.roll - kick * (0.09 + 0.14 * sev), -0.35, 0.35)
+                    player.impact = max(player.impact, 0.38 + 0.28 * sev)
+                    player.impactSeverity = max(player.impactSeverity, sev)
+                    player.effect = max(player.effect, 0.35 + 0.30 * sev)
+                    player.lastHitLocalX = clamp(dx * 0.48, -0.95, 0.95)
+                    player.lastHitTick = r.tick
+                    player.lastHitIsCar = true
+                    player.rivalBumps++
+                }
+            } else {
+                val rel = max(0.0, peerV - player.v)
+                player.s = peerS + (carLen + 0.025)
+                player.v = min(71.0, player.v + rel * 0.34)
+                player.lastHitLocalS = -2.25
+                if (r.tick - player.lastHitTick >= 18 || rel > 4.0) {
+                    val sev = clamp(rel / 20.0 + 0.22, 0.25, 0.90)
+                    player.impact = max(player.impact, 0.32 + 0.24 * sev)
+                    player.impactSeverity = max(player.impactSeverity, sev)
+                    player.effect = max(player.effect, 0.28 + 0.24 * sev)
+                    player.lastHitLocalX = clamp(dx * 0.48, -0.95, 0.95)
+                    player.lastHitTick = r.tick
+                    player.lastHitIsCar = true
+                    player.rivalBumps++
+                }
+            }
+            player.totalRoadS += (player.s - prevS)
+        } else {
+            val pushAway = if (dx == 0.0) (if (player.x >= 0.0) -1.0 else 1.0) else -sign(dx)
+            player.x = clamp(peerX + pushAway * (carWid + 0.025), -5.35, 5.35)
+            player.lat = clamp(pushAway * max(2.2, abs(player.lat) * 0.65 + 1.8), -7.5, 7.5)
+            if (r.tick - player.lastHitTick >= 18) {
+                val sev = clamp(abs(player.lat) / 6.0 + 0.28, 0.28, 0.90)
+                player.v = max(0.0, player.v * (1.0 - 0.06 * sev))
+                player.yaw = clamp(player.yaw + pushAway * (0.05 + 0.08 * sev), -0.45, 0.45)
+                player.roll = clamp(player.roll - pushAway * (0.10 + 0.14 * sev), -0.35, 0.35)
+                player.impact = max(player.impact, 0.34 + 0.26 * sev)
+                player.impactSeverity = max(player.impactSeverity, sev)
+                player.effect = max(player.effect, 0.30 + 0.26 * sev)
+                player.lastHitLocalX = -pushAway * 1.04
+                player.lastHitLocalS = clamp(ds * 0.45, -1.8, 1.8)
+                player.lastHitTick = r.tick
+                player.lastHitIsCar = true
+                player.rivalBumps++
+            }
+        }
+        player.cornerDisqualified = true
+        player.carBumpCooldown = 0.45
+        return true
     }
 
     /** Formats seconds into `M:SS.mmm` using integer milliseconds to eliminate rounding ambiguity. */
@@ -2373,6 +2599,11 @@ data class EmberCar(
     var heat: Double = 0.0,
     var finish: Double = 0.0,
     var impact: Double = 0.0,
+    var impactSeverity: Double = 0.0,
+    var lastHitLocalX: Double = 0.0,
+    var lastHitLocalS: Double = 0.0,
+    var lastHitTick: Int = -999,
+    var lastHitIsCar: Boolean = false,
     var cool: Double = 0.0,
     var slide: Double = 0.0,
     var effect: Double = 0.0,

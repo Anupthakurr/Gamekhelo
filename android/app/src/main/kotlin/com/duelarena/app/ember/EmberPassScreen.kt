@@ -1472,6 +1472,21 @@ private fun EmberHudOverlay(
             EmberCarNameTagsOverlay(nameTags = nameTags)
         }
 
+        // Subtle screen-edge crash vignette flash (suppressed under reducedMotion / reducedFlashes)
+        if (ui.crashFlash > 0.02f && !ui.settings.reducedMotion && !ui.settings.reducedFlashes) {
+            val edgeAlpha = (ui.crashFlash * 0.42f).coerceIn(0f, 0.42f)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(Color.Transparent, Color.Transparent, Color(0xFFFF3A18).copy(alpha = edgeAlpha)),
+                            radius = if (isLandscape) 1250f else 950f,
+                        ),
+                    ),
+            )
+        }
+
         // Light top & bottom gradient scrims keeping road & ground shadows unobstructed
         Box(
             modifier = Modifier
@@ -1536,6 +1551,61 @@ private fun EmberHudOverlay(
             }
         }
 
+        val topActionsRow: @Composable () -> Unit = {
+            Row(horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 5.dp)) {
+                if (ui.canRewind) {
+                    EmberHudCircleButton(desc = "Rewind last crash", onClick = onRewind) {
+                        Text("<<${ui.rewindsLeft}", fontFamily = BarlowCondensed, fontSize = 13.sp, color = EmberPalette.Amber)
+                    }
+                }
+                EmberHudCircleButton(desc = if (ui.settings.sound) "Mute audio" else "Unmute audio", onClick = onToggleSound) {
+                    Text(if (ui.settings.sound) "VOL" else "MUTE", fontFamily = BarlowCondensed, fontSize = 12.sp, color = if (ui.settings.sound) EmberPalette.Cream else EmberPalette.BrakePeach)
+                }
+                if (ui.settings.localMusicTracks.isNotEmpty() && !isReplay) {
+                    EmberHudCircleButton(desc = "Next song", onClick = onNextTrack) {
+                        Text("♪>>", fontFamily = BarlowCondensed, fontSize = 12.sp, color = EmberPalette.Amber)
+                    }
+                }
+                EmberHudCircleButton(desc = "Cycle camera angle", onClick = onCycleCam) {
+                    val camShort = when (ui.settings.cameraMode) {
+                        "CLOSE" -> "NEAR"
+                        "FAR" -> "FAR"
+                        "COCKPIT" -> "COCK"
+                        "HOOD" -> "HOOD"
+                        "BUMPER" -> "BUMP"
+                        else -> ui.settings.cameraMode.take(4)
+                    }
+                    Text(camShort, fontFamily = BarlowCondensed, fontSize = 12.sp, color = EmberPalette.Amber)
+                }
+                if (!isReplay) {
+                    EmberTouchPedal(
+                        buttonId = "look_back",
+                        label = "LOOK",
+                        subLabel = null,
+                        held = ui.lookBackHeld,
+                        accentColor = EmberPalette.Cream,
+                        sizeDp = 44.dp,
+                        controlState = controlState,
+                        opacity = tl.opacity,
+                    )
+                }
+                EmberHudCircleButton(desc = "Hide HUD overlay", onClick = onToggleHudHidden) {
+                    Text("HUD", fontFamily = BarlowCondensed, fontSize = 11.sp, color = EmberPalette.Cream)
+                }
+                if (ui.isFinishReplay) {
+                    EmberSlantedTab("SKIP >>", selected = true, onClick = onSkipFinishReplay, modifier = Modifier.height(48.dp))
+                } else if (isReplay || ui.mode == EmberMode.OPEN_ROAM || ui.mode == EmberMode.LONG_DRIVE) {
+                    EmberHudCircleButton(desc = "Exit session", onClick = onExitFreeRoamOrReplay) {
+                        Text("END", fontFamily = BarlowCondensed, fontSize = 12.sp, color = EmberPalette.BrakePeach)
+                    }
+                } else {
+                    EmberHudCircleButton(desc = "Pause race", onClick = onPause) {
+                        Text("II", fontFamily = BarlowCondensed, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = EmberPalette.Cream)
+                    }
+                }
+            }
+        }
+
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (isLandscape) 6.dp else 10.dp),
         ) {
@@ -1587,63 +1657,19 @@ private fun EmberHudOverlay(
 
                 if (isLandscape) {
                     progressCanvas(Modifier.weight(1f).padding(horizontal = 16.dp))
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (ui.canRewind) {
-                        EmberHudCircleButton(desc = "Rewind last crash", onClick = onRewind) {
-                            Text("<<${ui.rewindsLeft}", fontFamily = BarlowCondensed, fontSize = 13.sp, color = EmberPalette.Amber)
-                        }
-                    }
-                    EmberHudCircleButton(desc = if (ui.settings.sound) "Mute audio" else "Unmute audio", onClick = onToggleSound) {
-                        Text(if (ui.settings.sound) "VOL" else "MUTE", fontFamily = BarlowCondensed, fontSize = 12.sp, color = if (ui.settings.sound) EmberPalette.Cream else EmberPalette.BrakePeach)
-                    }
-                    if (ui.settings.localMusicTracks.isNotEmpty() && !isReplay) {
-                        EmberHudCircleButton(desc = "Next song", onClick = onNextTrack) {
-                            Text("♪>>", fontFamily = BarlowCondensed, fontSize = 12.sp, color = EmberPalette.Amber)
-                        }
-                    }
-                    EmberHudCircleButton(desc = "Cycle camera angle", onClick = onCycleCam) {
-                        val camShort = when (ui.settings.cameraMode) {
-                            "CLOSE" -> "NEAR"
-                            "FAR" -> "FAR"
-                            "COCKPIT" -> "COCK"
-                            "HOOD" -> "HOOD"
-                            "BUMPER" -> "BUMP"
-                            else -> ui.settings.cameraMode.take(4)
-                        }
-                        Text(camShort, fontFamily = BarlowCondensed, fontSize = 12.sp, color = EmberPalette.Amber)
-                    }
-                    if (!isReplay) {
-                        EmberTouchPedal(
-                            buttonId = "look_back",
-                            label = "LOOK",
-                            subLabel = null,
-                            held = ui.lookBackHeld,
-                            accentColor = EmberPalette.Cream,
-                            sizeDp = 44.dp,
-                            controlState = controlState,
-                            opacity = tl.opacity,
-                        )
-                    }
-                    EmberHudCircleButton(desc = "Hide HUD overlay", onClick = onToggleHudHidden) {
-                        Text("HUD", fontFamily = BarlowCondensed, fontSize = 11.sp, color = EmberPalette.Cream)
-                    }
-                    if (ui.isFinishReplay) {
-                        EmberSlantedTab("SKIP >>", selected = true, onClick = onSkipFinishReplay, modifier = Modifier.height(48.dp))
-                    } else if (isReplay || ui.mode == EmberMode.OPEN_ROAM || ui.mode == EmberMode.LONG_DRIVE) {
-                        EmberHudCircleButton(desc = "Exit session", onClick = onExitFreeRoamOrReplay) {
-                            Text("END", fontFamily = BarlowCondensed, fontSize = 12.sp, color = EmberPalette.BrakePeach)
-                        }
-                    } else {
-                        EmberHudCircleButton(desc = "Pause race", onClick = onPause) {
-                            Text("II", fontFamily = BarlowCondensed, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = EmberPalette.Cream)
-                        }
-                    }
+                    topActionsRow()
                 }
             }
 
             if (!isLandscape) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    topActionsRow()
+                }
                 Spacer(Modifier.height(6.dp))
                 progressCanvas(Modifier.fillMaxWidth().padding(horizontal = 4.dp))
             }
@@ -1885,36 +1911,40 @@ private fun EmberHudOverlay(
             }
         }
 
-        // Speedometer, Gear Indicator & Nitro Meter: sits cleanly between bottom pedals
+        // Speedometer, Gear Indicator & Nitro Meter: sits cleanly below the rear license plate & between bottom pedals
         val speedSizeScale = when (tl.speedoSize) { 0 -> 0.84f; 2 -> 1.18f; else -> 1.0f }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = if (isLandscape) 12.dp else 86.dp),
+                .padding(bottom = if (isLandscape) 6.dp else 86.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     text = "${ui.speedKmh}",
                     fontFamily = BarlowCondensed,
-                    fontSize = ((if (isLandscape) 42 else 54) * speedSizeScale).sp,
+                    fontSize = ((if (isLandscape) 34 else 52) * speedSizeScale).sp,
                     fontStyle = FontStyle.Italic,
                     color = Color(0xFFFFFAF0),
-                    lineHeight = ((if (isLandscape) 42 else 54) * speedSizeScale).sp,
+                    lineHeight = ((if (isLandscape) 32 else 50) * speedSizeScale).sp,
                 )
                 Spacer(Modifier.width(5.dp))
-                Column(modifier = Modifier.padding(bottom = 6.dp)) {
-                    Text(
-                        text = "${if (ui.manualShiftActive) "M" else "G"}${ui.gear}",
-                        fontFamily = BarlowCondensed,
-                        fontSize = 14.sp,
-                        color = EmberPalette.Amber,
-                    )
+                Row(
+                    modifier = Modifier.padding(bottom = if (isLandscape) 3.dp else 6.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Text(
                         text = "KM/H",
                         fontFamily = BarlowCondensed,
-                        fontSize = if (isLandscape) 14.sp else 16.sp,
+                        fontSize = if (isLandscape) 12.sp else 16.sp,
                         color = EmberPalette.Cream,
+                    )
+                    Text(
+                        text = "${if (ui.manualShiftActive) "M" else "G"}${ui.gear}",
+                        fontFamily = BarlowCondensed,
+                        fontSize = if (isLandscape) 12.sp else 14.sp,
+                        color = EmberPalette.Amber,
                     )
                 }
             }
@@ -2683,22 +2713,22 @@ private fun EmberMusicTransportCard(
             Text(note, fontFamily = DmSans, fontSize = 11.sp, color = EmberPalette.Amber)
         }
         Spacer(Modifier.height(6.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            EmberSlantedTab("SYNTH", selected = !s.useCustomMusic, onClick = { onToggleMusicSource(false) }, modifier = Modifier.weight(1f).height(32.dp))
-            EmberSlantedTab("MY SONGS (${s.localMusicTracks.size})", selected = s.useCustomMusic, onClick = { onToggleMusicSource(true) }, modifier = Modifier.weight(1.2f).height(32.dp))
-            EmberSlantedTab("+ PICK", selected = false, onClick = onPickLocalSongs, modifier = Modifier.weight(0.9f).height(32.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            EmberSlantedTab("SYNTH", selected = !s.useCustomMusic, onClick = { onToggleMusicSource(false) }, modifier = Modifier.weight(0.95f).height(34.dp))
+            EmberSlantedTab("SONGS (${s.localMusicTracks.size})", selected = s.useCustomMusic, onClick = { onToggleMusicSource(true) }, modifier = Modifier.weight(1.15f).height(34.dp))
+            EmberSlantedTab("+ PICK", selected = false, onClick = onPickLocalSongs, modifier = Modifier.weight(0.9f).height(34.dp))
         }
         Spacer(Modifier.height(6.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            EmberSlantedTab("<< PREV", selected = false, onClick = onPrevTrack, modifier = Modifier.weight(1f).height(32.dp))
-            EmberSlantedTab(if (s.musicShuffle) "SHUF:ON" else "SHUF", selected = s.musicShuffle, onClick = onToggleShuffle, modifier = Modifier.weight(0.95f).height(32.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            EmberSlantedTab("PREV", selected = false, onClick = onPrevTrack, modifier = Modifier.weight(0.95f).height(34.dp))
+            EmberSlantedTab(if (s.musicShuffle) "SHF:ON" else "SHUF", selected = s.musicShuffle, onClick = onToggleShuffle, modifier = Modifier.weight(0.95f).height(34.dp))
             val rptShort = when (EmberRepeatMode.fromName(s.musicRepeatMode)) {
                 EmberRepeatMode.ALL -> "RPT:ALL"
                 EmberRepeatMode.ONE -> "RPT:1"
                 EmberRepeatMode.OFF -> "RPT:OFF"
             }
-            EmberSlantedTab(rptShort, selected = s.musicRepeatMode != EmberRepeatMode.OFF.name, onClick = onCycleRepeat, modifier = Modifier.weight(1f).height(32.dp))
-            EmberSlantedTab("NEXT >>", selected = false, onClick = onNextTrack, modifier = Modifier.weight(1f).height(32.dp))
+            EmberSlantedTab(rptShort, selected = s.musicRepeatMode != EmberRepeatMode.OFF.name, onClick = onCycleRepeat, modifier = Modifier.weight(1.05f).height(34.dp))
+            EmberSlantedTab("NEXT", selected = false, onClick = onNextTrack, modifier = Modifier.weight(0.95f).height(34.dp))
         }
         if (showPlaylistItems && s.localMusicTracks.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
@@ -2767,66 +2797,115 @@ private fun EmberPauseDialog(
     onCycleRepeat: () -> Unit,
 ) {
     val track = EmberEngine.tracks[ui.trackIndex]
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0x9E091321))
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(20.dp),
+            .padding(14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 400.dp)
-                .fillMaxWidth()
-                .background(Color(0xFC0C1825))
-                .border(1.dp, EmberPalette.Cream.copy(alpha = 0.25f))
-                .verticalScroll(rememberScrollState())
-                .padding(22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(Modifier.fillMaxWidth().height(4.dp).background(EmberPalette.Red))
-            Spacer(Modifier.height(12.dp))
-            Text("${track.name.uppercase()}  /  ${"%.2f".format(track.len / 1000.0)} KM", fontFamily = BarlowCondensed, fontSize = 16.sp, color = EmberPalette.Amber)
-            Text("PAUSED", fontFamily = BarlowCondensed, fontSize = 44.sp, color = EmberPalette.Cream)
-            Text(
-                "Pit lanes repair damage, tyres & fuel. Near misses charge nitro.",
-                fontFamily = DmSans,
-                fontSize = 13.sp,
-                color = EmberPalette.Amber,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(10.dp))
-            EmberMusicTransportCard(
-                ui = ui,
-                showPlaylistItems = false,
-                onPickLocalSongs = onPickLocalSongs,
-                onToggleMusicSource = onToggleMusicSource,
-                onPrevTrack = onPrevTrack,
-                onNextTrack = onNextTrack,
-                onToggleShuffle = onToggleShuffle,
-                onCycleRepeat = onCycleRepeat,
-            )
-            Spacer(Modifier.height(12.dp))
-            EmberActionButton("RESUME", accent = true, onClick = onResume, modifier = Modifier.fillMaxWidth().height(48.dp))
-            Spacer(Modifier.height(8.dp))
-            EmberActionButton("PHOTO MODE", accent = false, onClick = onPhotoMode, modifier = Modifier.fillMaxWidth().height(48.dp))
-            Spacer(Modifier.height(8.dp))
-            EmberActionButton("CONTROLS & AUDIO", accent = false, onClick = onControls, modifier = Modifier.fillMaxWidth().height(48.dp))
-            if (!ui.isOnlineSprint) {
-                Spacer(Modifier.height(8.dp))
-                EmberActionButton("RESTART RUN", accent = false, onClick = onRestart, modifier = Modifier.fillMaxWidth().height(48.dp))
-                Spacer(Modifier.height(8.dp))
-                EmberActionButton("CHANGE RACE", accent = false, onClick = onChangeRace, modifier = Modifier.fillMaxWidth().height(48.dp))
+        val isLand = maxWidth > maxHeight
+        val actionColumn: @Composable (Modifier) -> Unit = { mod ->
+            Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(if (isLand) 6.dp else 8.dp)) {
+                val btnH = if (isLand) 42.dp else 48.dp
+                EmberActionButton("RESUME", accent = true, onClick = onResume, modifier = Modifier.fillMaxWidth().height(btnH))
+                EmberActionButton("PHOTO MODE", accent = false, onClick = onPhotoMode, modifier = Modifier.fillMaxWidth().height(btnH))
+                EmberActionButton("CONTROLS & AUDIO", accent = false, onClick = onControls, modifier = Modifier.fillMaxWidth().height(btnH))
+                if (!ui.isOnlineSprint) {
+                    EmberActionButton("RESTART RUN", accent = false, onClick = onRestart, modifier = Modifier.fillMaxWidth().height(btnH))
+                    EmberActionButton("CHANGE RACE", accent = false, onClick = onChangeRace, modifier = Modifier.fillMaxWidth().height(btnH))
+                }
+                EmberActionButton(
+                    if (ui.isOnlineSprint) "RETURN TO LOBBY" else "EXIT TO ARENA",
+                    accent = false,
+                    onClick = onExitArena,
+                    modifier = Modifier.fillMaxWidth().height(btnH),
+                )
             }
-            Spacer(Modifier.height(8.dp))
-            EmberActionButton(
-                if (ui.isOnlineSprint) "RETURN TO LOBBY" else "EXIT TO ARENA",
-                accent = false,
-                onClick = onExitArena,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-            )
+        }
+        if (isLand) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth()
+                    .background(Color(0xFC0C1825))
+                    .border(1.dp, EmberPalette.Cream.copy(alpha = 0.25f))
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+            ) {
+                Box(Modifier.fillMaxWidth().height(4.dp).background(EmberPalette.Red))
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1.1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text("${track.name.uppercase()}  /  ${"%.2f".format(track.len / 1000.0)} KM", fontFamily = BarlowCondensed, fontSize = 15.sp, color = EmberPalette.Amber)
+                        Text("PAUSED", fontFamily = BarlowCondensed, fontSize = 36.sp, color = EmberPalette.Cream, lineHeight = 36.sp)
+                        Text(
+                            "Pit lanes repair damage, tyres & fuel. Near misses charge nitro.",
+                            fontFamily = DmSans,
+                            fontSize = 12.sp,
+                            color = EmberPalette.Amber,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        EmberMusicTransportCard(
+                            ui = ui,
+                            showPlaylistItems = false,
+                            onPickLocalSongs = onPickLocalSongs,
+                            onToggleMusicSource = onToggleMusicSource,
+                            onPrevTrack = onPrevTrack,
+                            onNextTrack = onNextTrack,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                        )
+                    }
+                    actionColumn(Modifier.weight(0.95f))
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 400.dp)
+                    .fillMaxWidth()
+                    .background(Color(0xFC0C1825))
+                    .border(1.dp, EmberPalette.Cream.copy(alpha = 0.25f))
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.fillMaxWidth().height(4.dp).background(EmberPalette.Red))
+                Spacer(Modifier.height(10.dp))
+                Text("${track.name.uppercase()}  /  ${"%.2f".format(track.len / 1000.0)} KM", fontFamily = BarlowCondensed, fontSize = 16.sp, color = EmberPalette.Amber)
+                Text("PAUSED", fontFamily = BarlowCondensed, fontSize = 42.sp, color = EmberPalette.Cream)
+                Text(
+                    "Pit lanes repair damage, tyres & fuel. Near misses charge nitro.",
+                    fontFamily = DmSans,
+                    fontSize = 13.sp,
+                    color = EmberPalette.Amber,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(10.dp))
+                EmberMusicTransportCard(
+                    ui = ui,
+                    showPlaylistItems = false,
+                    onPickLocalSongs = onPickLocalSongs,
+                    onToggleMusicSource = onToggleMusicSource,
+                    onPrevTrack = onPrevTrack,
+                    onNextTrack = onNextTrack,
+                    onToggleShuffle = onToggleShuffle,
+                    onCycleRepeat = onCycleRepeat,
+                )
+                Spacer(Modifier.height(12.dp))
+                actionColumn(Modifier.fillMaxWidth())
+            }
         }
     }
 }

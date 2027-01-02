@@ -70,6 +70,9 @@ class EmberAudioEngine(context: Context) {
     @Volatile private var liftBurbleSamples = 0
     @Volatile private var landingThumpSamples = 0
     @Volatile private var collisionImpactSamples = 0
+    @Volatile private var collisionImpactTotalSamples = 1
+    @Volatile private var collisionImpactSeverity = 0.7f
+    @Volatile private var collisionIsCarHit = true
     @Volatile private var kerbClickSamples = 0
 
     @Volatile private var ttsReady = false
@@ -179,9 +182,33 @@ class EmberAudioEngine(context: Context) {
         pulse(14L, 125)
     }
 
-    fun triggerCollisionHaptic() {
-        collisionImpactSamples = (sampleRate * 0.150).toInt()
-        pulse(36L, 210)
+    fun triggerCollisionHaptic(severity: Float = 0.75f, isCarHit: Boolean = true) {
+        val sev = severity.coerceIn(0.25f, 1.0f)
+        val durSec = if (isCarHit) (0.19f + sev * 0.14f) else (0.14f + sev * 0.08f)
+        val total = (sampleRate * durSec).toInt().coerceAtLeast(1)
+        collisionImpactSeverity = sev
+        collisionIsCarHit = isCarHit
+        collisionImpactTotalSamples = total
+        collisionImpactSamples = total
+        if (!hapticsAllowed) return
+        val vib = vibrator ?: return
+        if (!vib.hasVibrator()) return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val peak = if (reducedMotion) (90 + (sev * 35f).toInt()) else (155 + (sev * 100f).toInt()).coerceIn(1, 255)
+                if (isCarHit && !reducedMotion && sev >= 0.45f) {
+                    val mid = (peak * 0.62f).toInt().coerceIn(1, 255)
+                    val timings = longArrayOf(0L, 42L, 26L, (30L + (sev * 34f).toLong()))
+                    val amps = intArrayOf(0, peak, 20, mid)
+                    vib.vibrate(VibrationEffect.createWaveform(timings, amps, -1))
+                } else {
+                    vib.vibrate(VibrationEffect.createOneShot((28L + (sev * 28f).toLong()), peak))
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                vib.vibrate((34L + (sev * 36f).toLong()))
+            }
+        }
     }
 
     fun triggerFinishHaptic() {
@@ -427,13 +454,23 @@ class EmberAudioEngine(context: Context) {
                     val tyreScrub = if (reducedMotion) 0f else (bandNoise * slide * 0.24f)
                     val tyreSample = tyreScrub * sTyreVol
 
-                    // 3. Collision & road surface impulse stem
+                    // 3. Collision & road surface impulse stem (multi-layer chassis thump + metal crunch + debris)
                     var collisionFx = 0f
                     if (collisionImpactSamples > 0) {
-                        val frac = collisionImpactSamples / (sampleRate * 0.150f)
+                        val total = collisionImpactTotalSamples.coerceAtLeast(1).toFloat()
+                        val frac = collisionImpactSamples / total
+                        val sev = collisionImpactSeverity
                         collisionImpactSamples--
-                        impactPhase += (2.0 * PI * (58.0 + 42.0 * frac)) / sampleRate
-                        collisionFx += (sin(impactPhase).toFloat() * 0.34f + bandNoise * 0.26f) * frac * frac
+                        val thumpHz = if (collisionIsCarHit) (46.0 + 68.0 * frac * frac) else (58.0 + 44.0 * frac)
+                        impactPhase += (2.0 * PI * thumpHz) / sampleRate
+                        val subThump = sin(impactPhase).toFloat() * (if (collisionIsCarHit) 0.56f else 0.40f)
+                        val bodyCrunch = bandNoise * (if (collisionIsCarHit) 0.44f else 0.30f) * (0.45f + 0.55f * frac)
+                        val metalClang = if (collisionIsCarHit) {
+                            (sin(impactPhase * 6.35) * 0.22 + sin(impactPhase * 11.7) * 0.11).toFloat() * frac * frac * frac
+                        } else {
+                            sin(impactPhase * 4.8).toFloat() * 0.10f * frac * frac
+                        }
+                        collisionFx += (subThump + bodyCrunch + metalClang) * frac * (0.55f + 0.65f * sev)
                     }
                     if (jointBumpSamples > 0) {
                         val frac = jointBumpSamples / (sampleRate * 0.055f)

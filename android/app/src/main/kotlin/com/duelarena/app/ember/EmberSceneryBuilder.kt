@@ -134,32 +134,66 @@ object EmberSceneryBuilder {
             for (dir in intArrayOf(-1, 1)) {
                 val df = dir.toFloat()
                 if (!bridge && lakeDir != dir && trackId != EmberEngine.FOUNDRY_TRACK_ID && trackId != EmberEngine.STUNT_TRACK_ID) {
-                    // Forested moss/loam mountain slope on left (smoothly tapered after Breakwater bridge exit 526..546m)
-                    val slopeScaleQ = if (trackId == EmberEngine.BREAKWATER_TRACK_ID && sVal in 526..546) ((sVal - 526) / 20f).coerceIn(0f, 1f) else 1f
-                    val slopeScaleP = if (trackId == EmberEngine.BREAKWATER_TRACK_ID && (sVal + 2) in 526..546) ((sVal + 2 - 526) / 20f).coerceIn(0f, 1f) else 1f
-                    val b0 = (3.4 + 1.3 * sin(sVal / 17.0) + 0.6 * cos(sVal / 11.0)).toFloat() * slopeScaleQ
-                    val b1 = (3.4 + 1.3 * sin((sVal + 2) / 17.0) + 0.6 * cos((sVal + 2) / 11.0)).toFloat() * slopeScaleP
-                    val grassCol = when {
-                        trackId == 2 -> if (even) 0xFF313945.toInt() else 0xFF282F3B.toInt()
-                        trackId == 1 -> if (even) 0xFF3A4429.toInt() else 0xFF303A22.toInt()
-                        else -> if (even) 0xFF364528.toInt() else 0xFF2D3B21.toInt() // Natural moss & cedar forest floor
-                    }
-                    // Verge grass embankment + upper rocky woodland slope with smooth end-taper at bridge entrance (s=284..298m)
-                    val hasRetainingWall = dir == -1 && (trackId == EmberEngine.BREAKWATER_TRACK_ID || trackId == 0) && sVal in 20..298
-                    val wallTopY = if (hasRetainingWall) {
-                        if (sVal >= 284) 1.92f * ((298 - sVal) / 14f).coerceIn(0f, 1f) else 1.92f
-                    } else 0f
-                    val wallTopNext = if (dir == -1 && (trackId == EmberEngine.BREAKWATER_TRACK_ID || trackId == 0) && (sVal + 2) in 20..298) {
-                        if (sVal + 2 >= 284) 1.92f * ((298 - (sVal + 2)) / 14f).coerceIn(0f, 1f) else 1.92f
-                    } else 0f
-                    val startBankQ = if (hasRetainingWall) -6.52f else df * 6.7f
-                    val startBankP = if (wallTopNext > 0.02f) -6.52f else df * 6.7f
-                    roadVerts.quad(pQ(startBankQ, wallTopY), pQ(df * 16.5f, b0 + wallTopY * 0.6f), pP(df * 16.5f, b1 + wallTopNext * 0.6f), pP(startBankP, wallTopNext), grassCol, PbrMeshBuilder.MAT_MATTE, 0.88f)
-                    val deepSlopeCol = if (trackId == 2) 0xFF1F2633.toInt() else 0xFF23301C.toInt()
-                    roadVerts.quad(pQ(df * 16.5f, b0 + wallTopY * 0.6f), pQ(df * 46f, b0 + 9.5f * slopeScaleQ), pP(df * 46f, b1 + 9.5f * slopeScaleP), pP(df * 16.5f, b1 + wallTopNext * 0.6f), deepSlopeCol, PbrMeshBuilder.MAT_MATTE, 0.90f)
-                    if (hasRetainingWall && sVal == 296) {
-                        // Solid sloped wingwall cap closing hillside verge cleanly onto bridge abutment
-                        roadVerts.quad(pQ(-6.34f, wallTopY), pQ(-16.5f, b0 + wallTopY * 0.6f), pP(-16.5f, 0.1f), pP(-6.34f, 0f), 0xFF474E3E.toInt(), PbrMeshBuilder.MAT_MATTE, 0.90f)
+                    // Suppress overhanging slope on Lake Asahi lakeside tunnel approach/shell so no green strip floats above water
+                    val suppressLakesideTunnelSlope = trackId == 0 && dir == 1 && sVal in 600..850
+                    if (suppressLakesideTunnelSlope) {
+                        // Grounded rock/concrete tunnel embankment dropping cleanly into Lake Asahi (no floating green overhang!)
+                        val lakeDropQ = min(-1.85f, -1.85f - q.y.toFloat())
+                        val lakeDropP = min(-1.85f, -1.85f - p.y.toFloat())
+                        val portalButtress = if (inTunnel) 0xFF3E434B.toInt() else 0xFF565955.toInt()
+                        roadVerts.quad(pQ(6.55f, 0.0f), pQ(8.9f, lakeDropQ), pP(8.9f, lakeDropP), pP(6.55f, 0.0f), portalButtress, PbrMeshBuilder.MAT_MATTE, 0.88f)
+                        roadVerts.quad(
+                            pQ(8.8f, lakeDropQ), pQ(145f, lakeDropQ),
+                            pP(145f, lakeDropP), pP(8.8f, lakeDropP),
+                            0xFF1E374B.toInt(), PbrMeshBuilder.MAT_WATER, 0.08f,
+                            uvA = floatArrayOf(0.45f, sVal * 0.05f), uvB = floatArrayOf(7.25f, sVal * 0.05f),
+                            uvC = floatArrayOf(7.25f, (sVal + 2f) * 0.05f), uvD = floatArrayOf(0.45f, (sVal + 2f) * 0.05f),
+                        )
+                    } else {
+                        fun waterTaperAt(sSample: Int): Float {
+                            if (trackId == EmberEngine.BREAKWATER_TRACK_ID && sSample in 526..546) {
+                                return ((sSample - 526) / 20f).coerceIn(0f, 1f)
+                            }
+                            for (stepBack in 2..24 step 2) {
+                                val sb = sSample - stepBack
+                                val secBack = EmberEngine.sectorAt(track, sb.toDouble())
+                                val lakeBack = when {
+                                    trackId == EmberEngine.BREAKWATER_TRACK_ID && sb in -40..540 -> 1
+                                    trackId == 0 && sb < 620 -> 1
+                                    else -> secBack.lakeDir
+                                }
+                                if (secBack.isBridge || lakeBack == dir) {
+                                    return (stepBack / 24f).coerceIn(0.08f, 1f)
+                                }
+                            }
+                            return 1f
+                        }
+                        val slopeScaleQ = waterTaperAt(sVal)
+                        val slopeScaleP = waterTaperAt(sVal + 2)
+                        val b0 = (3.4 + 1.3 * sin(sVal / 17.0) + 0.6 * cos(sVal / 11.0)).toFloat() * slopeScaleQ
+                        val b1 = (3.4 + 1.3 * sin((sVal + 2) / 17.0) + 0.6 * cos((sVal + 2) / 11.0)).toFloat() * slopeScaleP
+                        val grassCol = when {
+                            trackId == 2 -> if (even) 0xFF313945.toInt() else 0xFF282F3B.toInt()
+                            trackId == 1 -> if (even) 0xFF3A4429.toInt() else 0xFF303A22.toInt()
+                            else -> if (even) 0xFF364528.toInt() else 0xFF2D3B21.toInt() // Natural moss & cedar forest floor
+                        }
+                        // Verge grass embankment + upper rocky woodland slope with smooth end-taper at bridge entrance (s=284..298m)
+                        val hasRetainingWall = dir == -1 && (trackId == EmberEngine.BREAKWATER_TRACK_ID || trackId == 0) && sVal in 20..298
+                        val wallTopY = if (hasRetainingWall) {
+                            if (sVal >= 284) 1.92f * ((298 - sVal) / 14f).coerceIn(0f, 1f) else 1.92f
+                        } else 0f
+                        val wallTopNext = if (dir == -1 && (trackId == EmberEngine.BREAKWATER_TRACK_ID || trackId == 0) && (sVal + 2) in 20..298) {
+                            if (sVal + 2 >= 284) 1.92f * ((298 - (sVal + 2)) / 14f).coerceIn(0f, 1f) else 1.92f
+                        } else 0f
+                        val startBankQ = if (hasRetainingWall) -6.52f else df * 6.7f
+                        val startBankP = if (wallTopNext > 0.02f) -6.52f else df * 6.7f
+                        roadVerts.quad(pQ(startBankQ, wallTopY), pQ(df * 16.5f, b0 + wallTopY * 0.6f), pP(df * 16.5f, b1 + wallTopNext * 0.6f), pP(startBankP, wallTopNext), grassCol, PbrMeshBuilder.MAT_MATTE, 0.88f)
+                        val deepSlopeCol = if (trackId == 2) 0xFF1F2633.toInt() else 0xFF23301C.toInt()
+                        roadVerts.quad(pQ(df * 16.5f, b0 + wallTopY * 0.6f), pQ(df * 46f, b0 + 9.5f * slopeScaleQ), pP(df * 46f, b1 + 9.5f * slopeScaleP), pP(df * 16.5f, b1 + wallTopNext * 0.6f), deepSlopeCol, PbrMeshBuilder.MAT_MATTE, 0.90f)
+                        if (hasRetainingWall && sVal == 296) {
+                            // Solid sloped wingwall cap closing hillside verge cleanly onto bridge abutment
+                            roadVerts.quad(pQ(-6.34f, wallTopY), pQ(-16.5f, b0 + wallTopY * 0.6f), pP(-16.5f, 0.1f), pP(-6.34f, 0f), 0xFF474E3E.toInt(), PbrMeshBuilder.MAT_MATTE, 0.90f)
+                        }
                     }
                 } else if (bridge) {
                     val deckSideCol = if (sec.isTimberViaduct) 0xFF5D4029.toInt() else 0xFF50545C.toInt()
@@ -194,29 +228,46 @@ object EmberSceneryBuilder {
                             roadVerts.addBox(rPt[0] - 0.45f, rPt[0] + 0.45f, rPt[1] - 0.4f, rPt[1] + 0.25f, rPt[2] - 0.4f, rPt[2] + 0.4f, 0xFF585E60.toInt(), PbrMeshBuilder.MAT_MATTE, 0.88f)
                         }
                     }
-                    // True level lake water plane anchored to fixed lake elevation (-1.75m relative to sea level)
-                    val lakeRelQ = -1.75f - q.y.toFloat()
-                    val lakeRelP = -1.75f - p.y.toFloat()
+                    // True level lake water plane anchored safely below road elevation (tighter span on curves prevents folding/floating ribbons)
+                    val lakeRelQ = min(-1.75f, -1.75f - q.y.toFloat())
+                    val lakeRelP = min(-1.75f, -1.75f - p.y.toFloat())
+                    val curveTightQ = (abs(q.k).toFloat() / 0.008f).coerceIn(0f, 1f)
+                    val curveTightP = (abs(p.k).toFloat() / 0.008f).coerceIn(0f, 1f)
+                    val lakeOuterQ = if (q.k > 0.0012) 115f else (245f - 70f * curveTightQ)
+                    val lakeOuterP = if (p.k > 0.0012) 115f else (245f - 70f * curveTightP)
                     roadVerts.quad(
-                        pQ(df * 9.0f, lakeRelQ), pQ(df * 310.0f, lakeRelQ),
-                        pP(df * 310.0f, lakeRelP), pP(df * 9.0f, lakeRelP),
-                        0xFF21384B.toInt(), PbrMeshBuilder.MAT_WATER, 0.08f,
-                        uvA = floatArrayOf(df * 0.45f, sVal * 0.05f), uvB = floatArrayOf(df * 15.5f, sVal * 0.05f),
-                        uvC = floatArrayOf(df * 15.5f, (sVal + 2f) * 0.05f), uvD = floatArrayOf(df * 0.45f, (sVal + 2f) * 0.05f),
+                        pQ(df * 9.0f, lakeRelQ), pQ(df * lakeOuterQ, lakeRelQ),
+                        pP(df * lakeOuterP, lakeRelP), pP(df * 9.0f, lakeRelP),
+                        0xFF1E374B.toInt(), PbrMeshBuilder.MAT_WATER, 0.08f,
+                        uvA = floatArrayOf(df * 0.45f, sVal * 0.05f), uvB = floatArrayOf(df * (lakeOuterQ * 0.05f), sVal * 0.05f),
+                        uvC = floatArrayOf(df * (lakeOuterP * 0.05f), (sVal + 2f) * 0.05f), uvD = floatArrayOf(df * 0.45f, (sVal + 2f) * 0.05f),
                     )
 
-                    // Opposite forested shore + mountain ridge kept continuous across straight & exit (outer convex side never folds)
-                    val safeFarShore = dir == 1 && (q.k <= 0.0045 && p.k <= 0.0045 || sVal >= 220)
-                    if (safeFarShore) {
-                        val hShore = 4.2f + 1.8f * sin(sVal / 26.0).toFloat()
-                        val hShoreN = 4.2f + 1.8f * sin((sVal + 2) / 26.0).toFloat()
-                        roadVerts.quad(pQ(290f, lakeRelQ), pQ(345f, lakeRelQ + hShore), pP(345f, lakeRelP + hShoreN), pP(290f, lakeRelP), 0xFF243831.toInt(), PbrMeshBuilder.MAT_MATTE, 0.90f)
-                        val ridgeH = 24f + 7f * sin(sVal / 48.0).toFloat()
-                        val ridgeN = 24f + 7f * sin((sVal + 2) / 48.0).toFloat()
-                        roadVerts.quad(pQ(345f, lakeRelQ + hShore), pQ(430f, lakeRelQ + ridgeH), pP(430f, lakeRelP + ridgeN), pP(345f, lakeRelP + hShoreN), 0xFF425464.toInt(), PbrMeshBuilder.MAT_MATTE, 0.92f)
+                    // Opposite forested shore + misty ridge ONLY on straight / left-hand outer side (q.k <= 0.0012) so right bends never fold over the lake/tunnel
+                    if (dir == 1 && q.k <= 0.0012 && p.k <= 0.0012) {
+                        val shoreStartQ = lakeOuterQ - 18f
+                        val shoreStartP = lakeOuterP - 18f
+                        val shoreTopQ = shoreStartQ + 56f
+                        val shoreTopP = shoreStartP + 56f
+                        val ridgeEndQ = shoreTopQ + 98f
+                        val ridgeEndP = shoreTopP + 98f
+                        val hShore = 6.2f + 2.2f * sin(sVal / 26.0).toFloat()
+                        val hShoreN = 6.2f + 2.2f * sin((sVal + 2) / 26.0).toFloat()
+                        roadVerts.quad(
+                            pQ(shoreStartQ, lakeRelQ - 1.0f), pQ(shoreTopQ, lakeRelQ + hShore),
+                            pP(shoreTopP, lakeRelP + hShoreN), pP(shoreStartP, lakeRelP - 1.0f),
+                            0xFF233835.toInt(), PbrMeshBuilder.MAT_MATTE, 0.91f,
+                        )
+                        val ridgeH = 26f + 8f * sin(sVal / 48.0).toFloat()
+                        val ridgeN = 26f + 8f * sin((sVal + 2) / 48.0).toFloat()
+                        roadVerts.quad(
+                            pQ(shoreTopQ, lakeRelQ + hShore - 0.5f), pQ(ridgeEndQ, lakeRelQ + ridgeH),
+                            pP(ridgeEndP, lakeRelP + ridgeN), pP(shoreTopP, lakeRelP + hShoreN - 0.5f),
+                            0xFF45596B.toInt(), PbrMeshBuilder.MAT_MATTE, 0.93f,
+                        )
 
                         if (sVal in 60..420 && sVal % 24 == 0 && detHash(sVal * 19) > 0.35f) {
-                            val hx = 292f + detHash(sVal * 59) * 14f
+                            val hx = shoreStartQ + 4f + detHash(sVal * 59) * 14f
                             val hp = pQ(hx, lakeRelQ + 1.2f)
                             roadVerts.addBox(hp[0] - 1.7f, hp[0] + 1.7f, hp[1], hp[1] + 2.3f, hp[2] - 2.0f, hp[2] + 2.0f, 0xFFD9D5CC.toInt(), PbrMeshBuilder.MAT_MATTE, 0.85f)
                             roadVerts.addBox(hp[0] - 1.9f, hp[0] + 1.9f, hp[1] + 2.3f, hp[1] + 3.3f, hp[2] - 2.2f, hp[2] + 2.2f, 0xFF344150.toInt(), PbrMeshBuilder.MAT_MATTE, 0.82f)
@@ -448,13 +499,25 @@ object EmberSceneryBuilder {
                 strip(0.045f, 0.16f, 0.015f, 0.015f, 0xFFC88F36.toInt(), PbrMeshBuilder.MAT_MATTE, 0.78f)
             }
 
-            // Rock Tunnel Vault (if present)
+            // Rock Tunnel Vault (if present) with grounded outer concrete casing & portal frame
             if (inTunnel) {
                 val wallCol = if (even) 0xFF282B33.toInt() else 0xFF22252C.toInt()
+                val outerWallCol = if (even) 0xFF3E434B.toInt() else 0xFF363B43.toInt()
                 val roofCol = if (even) 0xFF1A1D24.toInt() else 0xFF1F2229.toInt()
+                val lakeDropQ = min(-1.85f, -1.85f - q.y.toFloat())
+                val lakeDropP = min(-1.85f, -1.85f - p.y.toFloat())
                 strip(-6.5f, -6.5f, 0f, 5.2f, wallCol, PbrMeshBuilder.MAT_MATTE, 0.90f)
                 strip(6.5f, 6.5f, 5.2f, 0f, wallCol, PbrMeshBuilder.MAT_MATTE, 0.90f)
                 roadVerts.quad(pQ(-6.5f, 5.2f), pQ(6.5f, 5.2f), pP(6.5f, 5.2f), pP(-6.5f, 5.2f), roofCol, PbrMeshBuilder.MAT_MATTE, 0.90f)
+                // Exterior rock-shelter concrete face extending to water level on Lake Asahi tunnel
+                if (trackId == 0) {
+                    roadVerts.quad(pQ(6.85f, 5.5f), pQ(6.85f, lakeDropQ), pP(6.85f, lakeDropP), pP(6.85f, 5.5f), outerWallCol, PbrMeshBuilder.MAT_MATTE, 0.88f)
+                    roadVerts.quad(pQ(-6.85f, 5.5f), pQ(6.85f, 5.5f), pP(6.85f, 5.5f), pP(-6.85f, 5.5f), outerWallCol, PbrMeshBuilder.MAT_MATTE, 0.88f)
+                    if (sVal == 620 || sVal == 828) {
+                        roadVerts.quad(pQ(-6.95f, 5.6f), pQ(6.95f, 5.6f), pQ(6.95f, 5.15f), pQ(-6.95f, 5.15f), 0xFF4C515A.toInt(), PbrMeshBuilder.MAT_MATTE, 0.86f)
+                        roadVerts.quad(pQ(6.48f, 5.6f), pQ(6.95f, 5.6f), pQ(6.95f, lakeDropQ), pQ(6.48f, lakeDropQ), 0xFF4C515A.toInt(), PbrMeshBuilder.MAT_MATTE, 0.86f)
+                    }
+                }
                 if (sVal % 16 == 0) {
                     val lamp = pQ(0f, 4.95f)
                     roadVerts.addBox(lamp[0] - 0.55f, lamp[0] + 0.55f, lamp[1] - 0.08f, lamp[1] + 0.08f, lamp[2] - 0.14f, lamp[2] + 0.14f, 0xFFFFBA4B.toInt(), PbrMeshBuilder.MAT_EMISSIVE, 0.2f)
@@ -585,13 +648,13 @@ object EmberSceneryBuilder {
                 val sa = sin(baseRef.a); val ca = cos(baseRef.a)
                 val vcX = (baseRef.x + ca * 330.0 + sa * 240.0).toFloat()
                 val vcZ = -(baseRef.z - sa * 330.0 + ca * 240.0).toFloat()
-                val vcY = (baseRef.y - 3.5).toFloat()
+                val vcY = (baseRef.y - 12.0).toFloat()
                 val segs = 16
-                val baseR = 138f
-                val midR = 52f
-                val topR = 16f
-                val midH = 44f
-                val topH = 66f
+                val baseR = 165f
+                val midR = 58f
+                val topR = 17f
+                val midH = 52f
+                val topH = 74f
                 for (i in 0 until segs) {
                     val a0 = (2.0 * PI * i / segs).toFloat()
                     val a1 = (2.0 * PI * (i + 1) / segs).toFloat()

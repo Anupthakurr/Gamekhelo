@@ -1542,7 +1542,7 @@ internal fun EmberLanHubOverlay(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 EmberSlantedTab("<  MENU", selected = false, onClick = onBack, modifier = Modifier.width(88.dp).height(36.dp))
                 Text("LOCAL WI-FI PLAY", fontFamily = BarlowCondensed, fontSize = 24.sp, color = Color(0xFFFFD06F))
-                Text("₹0 OFFLINE", fontFamily = BarlowCondensed, fontSize = 12.sp, color = Color(0xFF66D19E))
+                Text("OFFLINE", fontFamily = BarlowCondensed, fontSize = 12.sp, color = Color(0xFF66D19E))
             }
 
             Text(

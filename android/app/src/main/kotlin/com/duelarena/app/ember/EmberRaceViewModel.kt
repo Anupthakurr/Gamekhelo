@@ -194,6 +194,7 @@ data class EmberHudUiState(
     val totalDistanceMeters: Int = 2240,
     val cleanCornerExits: Int = 0,
     val exitBoostFlare: Float = 0f,
+    val crashFlash: Float = 0f,
     val splitDeltaText: String? = null,
     val splitDeltaAhead: Boolean = true,
     val pbDeltaMillis: Long? = null,
@@ -368,6 +369,8 @@ class EmberRaceViewModel(
     private var prevBrakeSoundHaptic = false
     private var prevBoostState = false
     private var lastImpactRemaining = 0.0
+    private var lastHitTickSeen = -999
+    private var crashFlashLevel = 0f
     private var maxSpeedObservedKmh = 0
     private var lastHudPublishNs = 0L
     private var sabotageLastTriggerNs = 0L
@@ -2025,6 +2028,8 @@ class EmberRaceViewModel(
                 lastGearShiftSeen = -1
                 lastLiftSeen = -1
                 lastLandingTickSeen = -1
+                lastHitTickSeen = -999
+                crashFlashLevel = 0f
                 prevCheckpointCount = 0
                 splitDisplayUntilSec = -1.0
                 countdownRemainingSec = if (s.reducedMotion || mode == EmberMode.SPECTATE_SABOTAGE) 0.0 else 3.0
@@ -2733,6 +2738,24 @@ class EmberRaceViewModel(
 
                 EmberEngine.step(r, input1, input2)
                 val player = r.cars[0]
+                // Solid collision against live online/LAN peer cars (prevents ghosting through friends)
+                val nowPeerNs = SystemClock.elapsedRealtimeNanos()
+                val lanActiveForCol = lanManager.status.value as? EmberLanStatus.ActiveMatch
+                if (lanActiveForCol != null && r.mode != EmberMode.SPECTATE_SABOTAGE) {
+                    val peerSt = if (lanActiveForCol.role == EmberLanRole.HOST) lanActiveForCol.remoteGuest else lanActiveForCol.remoteHost
+                    val recvNs = if (lanActiveForCol.role == EmberLanRole.HOST) lanLastGuestPoseNs else lanLastHostPoseNs
+                    if (recvNs > 0L && (nowPeerNs - recvNs) < 2_500_000_000L) {
+                        val dtPeer = ((nowPeerNs - recvNs) / 1_000_000_000.0).coerceIn(0.0, 0.45)
+                        EmberEngine.resolveRemotePeerCollision(r, player, peerSt.s + peerSt.v * dtPeer, peerSt.x, peerSt.v, peerSt.jumpY)
+                    }
+                } else if (onlineMatchIdActive != null) {
+                    val remoteCol = onlineRemotePoseState
+                    val recvNs = onlineRemotePoseRecvNs
+                    if (remoteCol != null && recvNs > 0L && (nowPeerNs - recvNs) < 2_500_000_000L) {
+                        val dtPeer = ((nowPeerNs - recvNs) / 1_000_000_000.0).coerceIn(0.0, 0.45)
+                        EmberEngine.resolveRemotePeerCollision(r, player, remoteCol.s + remoteCol.v * dtPeer, remoteCol.x, remoteCol.v, remoteCol.jumpY)
+                    }
+                }
                 ghostBuilder?.recordTick(input1, player)
                 ghostPlayer?.stepToTick(r.tick)
                 for (car in r.cars) {
@@ -2805,8 +2828,17 @@ class EmberRaceViewModel(
                 val kmh = (player.v * 3.6).toInt()
                 if (kmh > maxSpeedObservedKmh) maxSpeedObservedKmh = kmh
 
-                if (player.impact > lastImpactRemaining + 0.1) audioEngine.triggerCollisionHaptic()
+                if (player.lastHitTick > lastHitTickSeen && player.lastHitTick >= 0) {
+                    lastHitTickSeen = player.lastHitTick
+                    val sev = player.impactSeverity.toFloat().coerceIn(0.30f, 1.0f)
+                    audioEngine.triggerCollisionHaptic(severity = sev, isCarHit = player.lastHitIsCar)
+                    crashFlashLevel = maxOf(crashFlashLevel, 0.45f + 0.55f * sev)
+                } else if (player.impact > lastImpactRemaining + 0.1) {
+                    audioEngine.triggerCollisionHaptic(severity = player.impactSeverity.toFloat().coerceIn(0.30f, 1.0f), isCarHit = player.lastHitIsCar)
+                    crashFlashLevel = maxOf(crashFlashLevel, 0.5f)
+                }
                 lastImpactRemaining = player.impact
+                crashFlashLevel = maxOf(0f, crashFlashLevel - (EmberEngine.DT * 3.8).toFloat())
                 val absXNow = abs(player.x)
                 if (absXNow > 4.45 && prevAbsXForKerb <= 4.45 && player.v > 14.0) audioEngine.triggerKerbHaptic()
                 prevAbsXForKerb = absXNow
@@ -3381,6 +3413,10 @@ class EmberRaceViewModel(
                 surge = c.surge,
                 slide = c.slide,
                 effect = c.effect,
+                impactSeverity = c.impactSeverity,
+                lastHitLocalX = c.lastHitLocalX,
+                lastHitLocalS = c.lastHitLocalS,
+                lastHitTick = c.lastHitTick,
                 exitBoostFlare = c.exitBoostFlareSec,
                 inTunnel = c.inTunnel,
                 wheelAngleRad = wheelAngles[c.index],
@@ -3650,6 +3686,7 @@ class EmberRaceViewModel(
                 totalDistanceMeters = r.totalDistance,
                 cleanCornerExits = player.cleanCornerExits,
                 exitBoostFlare = (player.exitBoostFlareSec / 0.65).toFloat().coerceIn(0f, 1f),
+                crashFlash = crashFlashLevel.coerceIn(0f, 1f),
                 progressMarkers = markers,
                 ghostProgress = ghostFrac,
                 countdownSec = countdownRemainingSec.toFloat(),

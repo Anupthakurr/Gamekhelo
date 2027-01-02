@@ -1279,4 +1279,50 @@ class EmberPhysicsTest {
         )
         assertTrue("Unranked stunt trial must never unlock achievements", achEval.newlyUnlocked.isEmpty())
     }
+
+    @Test
+    fun `solid car collisions prevent overlap against walls traffic roadblocks and online peers`() {
+        // 1. Rear-end collision uses real Ember_GT length (4.62m) and fires crash impact telemetry
+        val rRear = EmberEngine.newRun(0, EmberMode.RACE, classicHandling = false)
+        val p = rRear.cars[0]
+        val rival = rRear.cars[1]
+        p.x = rival.x
+        p.s = rival.s - 3.2
+        p.v = 48.0
+        rival.v = 20.0
+        EmberEngine.step(rRear, EmberInput(gas = 1.0))
+        assertTrue("Rear-end must separate to >= 4.62m (was ${rival.s - p.s})", rival.s - p.s >= 4.61)
+        assertTrue("Rear-end must trigger impact & hit tick", p.impact > 0.25 && p.impactSeverity > 0.3 && p.lastHitTick >= 0 && p.lastHitIsCar)
+        assertTrue("Trailing car must lose significant speed on heavy rear-end", p.v < 34.0)
+
+        // 2. Side-swipe pinned against guardrail redistributes overflow so cars NEVER overlap
+        val rWall = EmberEngine.newRun(0, EmberMode.RACE, classicHandling = false)
+        val a = rWall.cars[0]
+        val b = rWall.cars[1]
+        a.s = 120.0; b.s = 120.0
+        a.x = -5.30; b.x = -4.20 // overlap ~1.02m with `a` pinned at left guardrail (-5.35)
+        a.v = 35.0; b.v = 35.0
+        b.lat = -3.0
+        EmberEngine.step(rWall, EmberInput(gas = 1.0))
+        assertTrue("Guardrail-pinned cars must separate laterally (gap=${abs(b.x - a.x)})", abs(b.x - a.x) >= 2.11)
+        assertTrue("Side-swipe must trigger impact feedback on both cars", a.lastHitTick >= 0 && b.lastHitTick >= 0 && a.impactSeverity > 0.2)
+
+        // 3. Multi-car pileup resolves across 2 passes without cars ghosting inside each other
+        val rPile = EmberEngine.newRun(0, EmberMode.RACE, carCount = 3, classicHandling = false)
+        rPile.cars[0].s = 100.0; rPile.cars[0].x = 0.0; rPile.cars[0].v = 55.0
+        rPile.cars[1].s = 103.5; rPile.cars[1].x = 0.0; rPile.cars[1].v = 20.0
+        rPile.cars[2].s = 107.0; rPile.cars[2].x = 0.0; rPile.cars[2].v = 18.0
+        EmberEngine.step(rPile, EmberInput(gas = 1.0))
+        assertTrue("Pair 0-1 must stay separated", abs(rPile.cars[1].s - rPile.cars[0].s) >= 4.55)
+        assertTrue("Pair 1-2 must stay separated", abs(rPile.cars[2].s - rPile.cars[1].s) >= 4.55)
+
+        // 4. Online/LAN remote peer collision pushes local player out solidly without moving peer
+        val rPeer = EmberEngine.newRun(0, EmberMode.TIME, classicHandling = false)
+        val local = rPeer.cars[0]
+        local.s = 150.0; local.x = 0.4; local.v = 52.0
+        val collided = EmberEngine.resolveRemotePeerCollision(rPeer, local, peerS = 152.5, peerX = 0.4, peerV = 22.0, peerJumpY = 0.0)
+        assertTrue("Overlapping peer must collide", collided)
+        assertTrue("Player must separate behind peer >= 4.62m (was ${152.5 - local.s})", 152.5 - local.s >= 4.61)
+        assertTrue("Peer collision must trigger crash feedback", local.lastHitIsCar && local.impact > 0.3 && local.v < 36.0)
+    }
 }
