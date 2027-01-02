@@ -68,6 +68,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -197,7 +198,15 @@ fun EmberPassHost(
         }
     }
 
-    // 30 FPS optional fallback / low-power pacing
+    // 30 FPS optional fallback / low-power pacing + smart GL render scaling (keeps Compose HUD native full-res!)
+    LaunchedEffect(ui.settings.qualityTier, ui.settings.fps30Cap) {
+        val scale = when {
+            ui.settings.fps30Cap || ui.settings.qualityTier == com.duelarena.core.EmberQualityTier.LOW.name -> 0.66f
+            ui.settings.qualityTier == com.duelarena.core.EmberQualityTier.HIGH.name -> 0.90f
+            else -> 0.78f
+        }
+        glView.setRenderScale(scale)
+    }
     LaunchedEffect(ui.settings.fps30Cap, ui.phase) {
         glView.renderMode = if (ui.settings.fps30Cap) {
             GLSurfaceView.RENDERMODE_WHEN_DIRTY
@@ -550,6 +559,12 @@ private class EmberGlSurfaceView(
     private val controlState: EmberControlState,
     private val vm: EmberRaceViewModel,
 ) : GLSurfaceView(context) {
+    private var renderScale = 0.78f
+    private var layoutW = 0
+    private var layoutH = 0
+    private var appliedW = 0
+    private var appliedH = 0
+
     init {
         setEGLContextClientVersion(3)
         setRenderer(renderer)
@@ -557,6 +572,35 @@ private class EmberGlSurfaceView(
         isFocusable = true
         isFocusableInTouchMode = true
         preserveEGLContextOnPause = true
+    }
+
+    fun setRenderScale(scale: Float) {
+        val clamped = scale.coerceIn(0.60f, 1.0f)
+        if (kotlin.math.abs(clamped - renderScale) < 0.01f) return
+        renderScale = clamped
+        applyFixedBufferSize()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && h > 0) {
+            layoutW = w
+            layoutH = h
+            applyFixedBufferSize()
+        }
+    }
+
+    private fun applyFixedBufferSize() {
+        if (layoutW <= 0 || layoutH <= 0) return
+        val maxSide = maxOf(layoutW, layoutH)
+        val effScale = if (maxSide <= 1280) 1.0f else renderScale
+        val targetW = (layoutW * effScale).toInt().coerceAtLeast(320)
+        val targetH = (layoutH * effScale).toInt().coerceAtLeast(240)
+        if (targetW != appliedW || targetH != appliedH) {
+            appliedW = targetW
+            appliedH = targetH
+            holder.setFixedSize(targetW, targetH)
+        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -1253,12 +1297,35 @@ private fun EmberGridLoadingOverlay(
             }
         }
     }
+    val ctx = LocalContext.current
+    val loadingBackdrop = androidx.compose.runtime.remember {
+        runCatching {
+            ctx.assets.open("ember/ui/loading.webp").use { android.graphics.BitmapFactory.decodeStream(it)?.asImageBitmap() }
+        }.getOrNull()
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xEB0A1018)),
+            .background(Color(0xFF0A1018)),
         contentAlignment = Alignment.Center,
     ) {
+        if (loadingBackdrop != null) {
+            androidx.compose.foundation.Image(
+                bitmap = loadingBackdrop,
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xB8091019), Color(0x8A091019), Color(0xCC091019)),
+                        ),
+                    ),
+            )
+        }
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
             if (routePoints.size >= 2) {
                 Canvas(

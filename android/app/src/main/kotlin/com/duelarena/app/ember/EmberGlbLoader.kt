@@ -10,26 +10,33 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import kotlin.math.pow
 
+internal class EmberGlbMeshPart(
+    val vbo: Int,
+    val ibo: Int,
+    val indexCount: Int,
+) {
+    fun release() {
+        if (vbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(vbo), 0)
+        if (ibo != 0) GLES30.glDeleteBuffers(1, intArrayOf(ibo), 0)
+    }
+}
+
 /**
- * Uploaded GPU buffers for a glTF 2.0 binary (`Ember_GT.glb` / `Ember_GT_Lite.glb`).
- * Splits body paint (`01_Mica_Red`) and brake lamps (`08_Brake`) into independent VBOs
- * so a single shared mesh supports every car paint swatch and isolated per-car braking state.
+ * Uploaded GPU buffers for a glTF 2.0 binary (`Ember_GT.glb`, `shoreline_s.glb`, `ridge_rx.glb`, `apex_club.glb`).
+ * Uses indexed `GL_ELEMENT_ARRAY_BUFFER` drawing (`glDrawElements`, ~3.8x fewer vertex transforms than unindexed)
+ * and splits body paint (`01_Mica_Red` / `01_Paint`) and brake lamps (`08_Brake`) into independent meshes.
  */
 internal class EmberGlbCarAsset(
-    val paintVbo: Int,
-    val paintVerts: Int,
-    val staticBodyVbo: Int,
-    val staticBodyVerts: Int,
-    val brakeVbo: Int,
-    val brakeVerts: Int,
+    val paintMesh: EmberGlbMeshPart,
+    val staticBodyMesh: EmberGlbMeshPart,
+    val brakeMesh: EmberGlbMeshPart,
     val wheels: List<EmberGlbWheel>,
 ) {
     fun release() {
-        val ids = intArrayOf(paintVbo, staticBodyVbo, brakeVbo)
-        GLES30.glDeleteBuffers(ids.size, ids, 0)
-        for (w in wheels) {
-            if (w.vbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(w.vbo), 0)
-        }
+        paintMesh.release()
+        staticBodyMesh.release()
+        brakeMesh.release()
+        for (w in wheels) w.mesh.release()
     }
 }
 
@@ -39,8 +46,7 @@ internal data class EmberGlbWheel(
     val offsetY: Float,
     val offsetZ: Float,
     val isFront: Boolean,
-    val vbo: Int,
-    val vertCount: Int,
+    val mesh: EmberGlbMeshPart,
 )
 
 /**
@@ -160,7 +166,7 @@ internal object EmberGlbLoader {
 
             return when (name) {
                 // Store neutral white so uTint sets exact per-car/swatch paint color cleanly in one shared VBO
-                "01_Mica_Red" -> MatSpec(name, 1f, 1f, 1f, 1f, PbrMeshBuilder.MAT_PAINT, ccRough.coerceIn(0.12f, 0.24f))
+                "01_Mica_Red", "01_Paint" -> MatSpec(name, 1f, 1f, 1f, 1f, PbrMeshBuilder.MAT_PAINT, ccRough.coerceIn(0.12f, 0.24f))
                 // Store neutral white so uTint dims to running light vs bright brake light per vehicle
                 "08_Brake" -> MatSpec(name, 1f, 1f, 1f, 1f, PbrMeshBuilder.MAT_EMISSIVE, 0.25f)
                 "09_Headlamp" -> {
@@ -180,54 +186,70 @@ internal object EmberGlbLoader {
             }
         }
 
-        class VertAccum(capFloats: Int = 16384) {
-            var data = FloatArray(capFloats)
-            var count = 0
-            fun push(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, m: MatSpec) {
-                if (count + 14 > data.size) data = data.copyOf(data.size * 2)
-                data[count++] = x; data[count++] = y; data[count++] = z
-                data[count++] = nx; data[count++] = ny; data[count++] = nz
-                data[count++] = m.r; data[count++] = m.g; data[count++] = m.b; data[count++] = m.a
-                data[count++] = 0f; data[count++] = 0f; data[count++] = m.matId; data[count++] = m.rough
+        class IndexedMeshAccum(capVertFloats: Int = 16384, capIndices: Int = 16384) {
+            var vData = FloatArray(capVertFloats)
+            var vCount = 0
+            var iData = IntArray(capIndices)
+            var iCount = 0
+            val vertexCount: Int get() = vCount / 14
+
+            fun pushVertex(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float, m: MatSpec) {
+                if (vCount + 14 > vData.size) vData = vData.copyOf(vData.size * 2)
+                vData[vCount++] = x; vData[vCount++] = y; vData[vCount++] = z
+                vData[vCount++] = nx; vData[vCount++] = ny; vData[vCount++] = nz
+                vData[vCount++] = m.r; vData[vCount++] = m.g; vData[vCount++] = m.b; vData[vCount++] = m.a
+                vData[vCount++] = 0f; vData[vCount++] = 0f; vData[vCount++] = m.matId; vData[vCount++] = m.rough
             }
-            val vertexCount: Int get() = count / 14
-            fun upload(): Int {
-                if (count == 0) return 0
-                val ids = IntArray(1)
-                GLES30.glGenBuffers(1, ids, 0)
-                val fb: FloatBuffer = ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-                fb.put(data, 0, count)
+
+            fun pushIndex(idx: Int) {
+                if (iCount + 1 > iData.size) iData = iData.copyOf(iData.size * 2)
+                iData[iCount++] = idx
+            }
+
+            fun upload(): EmberGlbMeshPart {
+                if (vCount == 0 || iCount == 0) return EmberGlbMeshPart(0, 0, 0)
+                val bufs = IntArray(2)
+                GLES30.glGenBuffers(2, bufs, 0)
+                val fb: FloatBuffer = ByteBuffer.allocateDirect(vCount * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                fb.put(vData, 0, vCount)
                 fb.position(0)
-                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, ids[0])
-                GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, count * 4, fb, GLES30.GL_STATIC_DRAW)
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, bufs[0])
+                GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, vCount * 4, fb, GLES30.GL_STATIC_DRAW)
                 GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
-                return ids[0]
+
+                val ib = ByteBuffer.allocateDirect(iCount * 4).order(ByteOrder.nativeOrder()).asIntBuffer()
+                ib.put(iData, 0, iCount)
+                ib.position(0)
+                GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, bufs[1])
+                GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, iCount * 4, ib, GLES30.GL_STATIC_DRAW)
+                GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
+                return EmberGlbMeshPart(bufs[0], bufs[1], iCount)
             }
         }
 
-        fun appendPrimitive(prim: JSONObject, target: VertAccum) {
+        fun appendPrimitive(prim: JSONObject, target: IndexedMeshAccum) {
             val attrs = prim.getJSONObject("attributes")
             val pos = readFloats(attrs.getInt("POSITION"))
             val norm = readFloats(attrs.getInt("NORMAL"))
             val mat = resolveMaterial(prim.optInt("material", -1))
+            val baseVertex = target.vertexCount
+            val localVertCount = pos.size / 3
+            var o = 0
+            for (v in 0 until localVertCount) {
+                target.pushVertex(pos[o], pos[o + 1], pos[o + 2], norm[o], norm[o + 1], norm[o + 2], mat)
+                o += 3
+            }
             if (prim.has("indices")) {
                 val idx = readIndices(prim.getInt("indices"))
-                for (i in idx) {
-                    val o = i * 3
-                    target.push(pos[o], pos[o + 1], pos[o + 2], norm[o], norm[o + 1], norm[o + 2], mat)
-                }
+                for (i in idx) target.pushIndex(baseVertex + i)
             } else {
-                var o = 0
-                while (o + 2 < pos.size) {
-                    target.push(pos[o], pos[o + 1], pos[o + 2], norm[o], norm[o + 1], norm[o + 2], mat)
-                    o += 3
-                }
+                for (v in 0 until localVertCount) target.pushIndex(baseVertex + v)
             }
         }
 
-        val paintAcc = VertAccum(32768)
-        val staticAcc = VertAccum(65536)
-        val brakeAcc = VertAccum(8192)
+        val paintAcc = IndexedMeshAccum(32768, 49152)
+        val staticAcc = IndexedMeshAccum(65536, 98304)
+        val brakeAcc = IndexedMeshAccum(8192, 12288)
         val wheelList = ArrayList<EmberGlbWheel>(4)
 
         for (ni in 0 until nodes.length()) {
@@ -244,7 +266,7 @@ internal object EmberGlbLoader {
                         if (it in 0 until materials.length()) materials.getJSONObject(it).optString("name", "") else ""
                     }
                     when (matName) {
-                        "01_Mica_Red" -> appendPrimitive(prim, paintAcc)
+                        "01_Mica_Red", "01_Paint" -> appendPrimitive(prim, paintAcc)
                         "08_Brake" -> appendPrimitive(prim, brakeAcc)
                         else -> appendPrimitive(prim, staticAcc)
                     }
@@ -254,7 +276,7 @@ internal object EmberGlbLoader {
                 val tx = t?.optDouble(0, 0.0)?.toFloat() ?: 0f
                 val ty = t?.optDouble(1, ROLLING_RADIUS_M.toDouble())?.toFloat() ?: ROLLING_RADIUS_M
                 val tz = t?.optDouble(2, 0.0)?.toFloat() ?: 0f
-                val wAcc = VertAccum(16384)
+                val wAcc = IndexedMeshAccum(16384, 24576)
                 for (pi in 0 until prims.length()) appendPrimitive(prims.getJSONObject(pi), wAcc)
                 wheelList += EmberGlbWheel(
                     name = nodeName,
@@ -262,20 +284,16 @@ internal object EmberGlbLoader {
                     offsetY = ty,
                     offsetZ = tz,
                     isFront = nodeName.contains("F"),
-                    vbo = wAcc.upload(),
-                    vertCount = wAcc.vertexCount,
+                    mesh = wAcc.upload(),
                 )
             }
         }
 
-        if (staticAcc.vertexCount == 0 && paintAcc.vertexCount == 0) return null
+        if (staticAcc.iCount == 0 && paintAcc.iCount == 0) return null
         return EmberGlbCarAsset(
-            paintVbo = paintAcc.upload(),
-            paintVerts = paintAcc.vertexCount,
-            staticBodyVbo = staticAcc.upload(),
-            staticBodyVerts = staticAcc.vertexCount,
-            brakeVbo = brakeAcc.upload(),
-            brakeVerts = brakeAcc.vertexCount,
+            paintMesh = paintAcc.upload(),
+            staticBodyMesh = staticAcc.upload(),
+            brakeMesh = brakeAcc.upload(),
             wheels = wheelList,
         )
     }

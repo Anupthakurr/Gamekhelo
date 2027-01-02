@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaPlayer
+import android.media.SoundPool
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -35,10 +37,20 @@ class EmberAudioEngine(context: Context) {
     private var workerThread: Thread? = null
 
     @Volatile private var audible = false
+    @Volatile private var cuesAllowed = false
     @Volatile private var musicAudible = false
     @Volatile private var musicOn = true
     @Volatile private var externalMusicPlaying = false
+    @Volatile private var garageMusicPlaying = false
     @Volatile private var commentatorOn = true
+
+    private var soundPool: SoundPool? = null
+    private var garagePlayer: MediaPlayer? = null
+    private var garagePlayerPrepared = false
+    private val cueIds = HashMap<String, Int>()
+    private val loadedCueIds = java.util.Collections.synchronizedSet(HashSet<Int>())
+    @Volatile private var lastGravelCueMs = 0L
+    @Volatile private var lastFlybyCueMs = 0L
 
     @Volatile private var musicStateTarget = EmberMusicState.IDLE
     @Volatile private var musicTempoBpmTarget = 122f
@@ -117,10 +129,12 @@ class EmberAudioEngine(context: Context) {
     ) {
         val m = mix.clamped()
         audible = activeAndSoundOn
+        cuesAllowed = activeAndSoundOn || musicAudibleOverride
         musicAudible = musicAudibleOverride
         musicOn = musicEnabled
         externalMusicPlaying = externalLocalMusicActive
         commentatorOn = commentatorEnabled
+        updateGarageMusicState(play = musicState == EmberMusicState.IDLE && musicEnabled && musicAudibleOverride && !externalLocalMusicActive, vol = (m.musicVolume * 0.42f).coerceIn(0f, 0.55f))
         volMusic = m.musicVolume
         volEngine = m.engineVolume
         volTyre = m.tyreVolume
@@ -146,8 +160,71 @@ class EmberAudioEngine(context: Context) {
         hapticsAllowed = hapticsEnabled
     }
 
+    private fun playCue(name: String, volScale: Float, rate: Float = 1f, allowOutsideActiveDrive: Boolean = false) {
+        if (!allowOutsideActiveDrive && !audible) return
+        if (allowOutsideActiveDrive && !cuesAllowed) return
+        val pool = soundPool ?: return
+        val id = cueIds[name] ?: return
+        if (!loadedCueIds.contains(id)) return
+        val v = volScale.coerceIn(0f, 1f)
+        if (v < 0.02f) return
+        runCatching { pool.play(id, v, v, 1, 0, rate.coerceIn(0.6f, 1.5f)) }
+    }
+
+    private fun updateGarageMusicState(play: Boolean, vol: Float) {
+        val mp = garagePlayer ?: run {
+            garageMusicPlaying = false
+            return
+        }
+        if (!garagePlayerPrepared) {
+            garageMusicPlaying = false
+            return
+        }
+        runCatching {
+            if (play && vol > 0.01f) {
+                mp.setVolume(vol, vol)
+                if (!mp.isPlaying) mp.start()
+                garageMusicPlaying = true
+            } else {
+                if (mp.isPlaying) mp.pause()
+                garageMusicPlaying = false
+            }
+        }.onFailure { garageMusicPlaying = false }
+    }
+
+    fun triggerCountdownBeep() {
+        playCue("count", 0.70f * volEnvironment, allowOutsideActiveDrive = true)
+    }
+
+    fun triggerGoCue() {
+        playCue("go", 0.85f * volEnvironment, allowOutsideActiveDrive = true)
+    }
+
+    fun triggerCheckpointCue() {
+        playCue("checkpoint", 0.65f * volEnvironment)
+    }
+
+    fun triggerFlybyCue() {
+        val now = System.currentTimeMillis()
+        if (now - lastFlybyCueMs < 1400L) return
+        lastFlybyCueMs = now
+        playCue("flyby", 0.58f * volEnvironment)
+    }
+
+    fun triggerGravelScrapeCue() {
+        val now = System.currentTimeMillis()
+        if (now - lastGravelCueMs < 750L) return
+        lastGravelCueMs = now
+        playCue("gravel", 0.48f * volTyre)
+    }
+
+    fun triggerSelectCue() {
+        playCue("select", 0.45f * volEnvironment, allowOutsideActiveDrive = true)
+    }
+
     fun triggerExitBoostAward() {
         exitClickSamples = (sampleRate * 0.085).toInt()
+        playCue("checkpoint", 0.55f * volEnvironment, rate = 1.18f)
         pulse(18L, 195)
     }
 
@@ -158,10 +235,12 @@ class EmberAudioEngine(context: Context) {
 
     fun triggerGearShift() {
         shiftCutSamples = (sampleRate * 0.042).toInt()
+        playCue("upshift", 0.56f * volEngine)
     }
 
     fun triggerThrottleLift() {
         liftBurbleSamples = (sampleRate * 0.14).toInt()
+        playCue("blowoff", 0.44f * volEngine)
     }
 
     fun triggerKerbHaptic() {
@@ -171,10 +250,12 @@ class EmberAudioEngine(context: Context) {
 
     fun triggerLandingThump(clean: Boolean) {
         landingThumpSamples = (sampleRate * 0.125).toInt()
+        playCue("land", (if (clean) 0.72f else 0.92f) * volCollision, rate = if (clean) 1.0f else 0.88f)
         if (!reducedMotion) pulse(if (clean) 22L else 32L, if (clean) 175 else 230)
     }
 
     fun triggerBoostHaptic() {
+        playCue("boost_on", 0.78f * volEngine)
         pulse(22L, 185)
     }
 
@@ -190,6 +271,7 @@ class EmberAudioEngine(context: Context) {
         collisionIsCarHit = isCarHit
         collisionImpactTotalSamples = total
         collisionImpactSamples = total
+        playCue("rail_hit", (0.55f + 0.45f * sev) * volCollision, rate = if (isCarHit) (0.86f + sev * 0.12f) else 1.04f)
         if (!hapticsAllowed) return
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
@@ -212,6 +294,7 @@ class EmberAudioEngine(context: Context) {
     }
 
     fun triggerFinishHaptic() {
+        playCue("finish", 0.85f * volEnvironment, allowOutsideActiveDrive = true)
         pulse(42L, 220)
     }
 
@@ -228,6 +311,52 @@ class EmberAudioEngine(context: Context) {
     }
 
     fun start() {
+        if (soundPool == null) {
+            runCatching {
+                val pool = SoundPool.Builder()
+                    .setMaxStreams(6)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build(),
+                    )
+                    .build()
+                pool.setOnLoadCompleteListener { _, sampleId, status ->
+                    if (status == 0) loadedCueIds.add(sampleId)
+                }
+                val cueNames = arrayOf(
+                    "rail_hit", "land", "upshift", "blowoff", "boost_on",
+                    "checkpoint", "count", "go", "finish", "flyby", "gravel", "select",
+                )
+                for (name in cueNames) {
+                    runCatching {
+                        appContext.assets.openFd("ember/audio/$name.wav").use { afd ->
+                            cueIds[name] = pool.load(afd, 1)
+                        }
+                    }
+                }
+                soundPool = pool
+            }
+        }
+        if (garagePlayer == null) {
+            runCatching {
+                val mp = MediaPlayer()
+                appContext.assets.openFd("ember/audio/garage.ogg").use { afd ->
+                    mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                }
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build(),
+                )
+                mp.isLooping = true
+                mp.setOnPreparedListener { garagePlayerPrepared = true }
+                mp.prepareAsync()
+                garagePlayer = mp
+            }
+        }
         if (tts == null) {
             runCatching {
                 tts = TextToSpeech(appContext) { status ->
@@ -250,8 +379,17 @@ class EmberAudioEngine(context: Context) {
     fun stop() {
         running.set(false)
         audible = false
+        cuesAllowed = false
         workerThread?.interrupt()
         workerThread = null
+        runCatching { garagePlayer?.stop(); garagePlayer?.release() }
+        garagePlayer = null
+        garagePlayerPrepared = false
+        garageMusicPlaying = false
+        runCatching { soundPool?.release() }
+        soundPool = null
+        cueIds.clear()
+        loadedCueIds.clear()
         runCatching { tts?.stop(); tts?.shutdown() }
         tts = null
         ttsReady = false
@@ -363,7 +501,7 @@ class EmberAudioEngine(context: Context) {
                 val targetSfxGain = if (isSfxAudible) 1f else 0f
                 val playSynthMusic = musicAudible && musicOn
                 val targetMusicGain = if (playSynthMusic) 1f else 0f
-                val duckTarget = if (externalMusicPlaying) 0f else 1f
+                val duckTarget = if (externalMusicPlaying || garageMusicPlaying) 0f else 1f
 
                 val spd = targetSpeedMs
                 val slide = targetSlide

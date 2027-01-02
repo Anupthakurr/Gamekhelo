@@ -370,6 +370,8 @@ class EmberRaceViewModel(
     private var prevBoostState = false
     private var lastImpactRemaining = 0.0
     private var lastHitTickSeen = -999
+    private var lastCountdownBeepSec = 0
+    private var lastPassedRivalIds = HashSet<Int>()
     private var crashFlashLevel = 0f
     private var maxSpeedObservedKmh = 0
     private var lastHudPublishNs = 0L
@@ -2029,6 +2031,8 @@ class EmberRaceViewModel(
                 lastLiftSeen = -1
                 lastLandingTickSeen = -1
                 lastHitTickSeen = -999
+                lastCountdownBeepSec = 4
+                lastPassedRivalIds.clear()
                 crashFlashLevel = 0f
                 prevCheckpointCount = 0
                 splitDisplayUntilSec = -1.0
@@ -2704,7 +2708,16 @@ class EmberRaceViewModel(
             val input2 = if (r.mode == EmberMode.SPLIT_SCREEN) controlState.snapshotPlayer2(settings) else null
 
             if (countdownRemainingSec > 0.0) {
+                val prevWhole = kotlin.math.ceil(countdownRemainingSec).toInt()
                 countdownRemainingSec = max(0.0, countdownRemainingSec - dtClamped)
+                val nextWhole = kotlin.math.ceil(countdownRemainingSec).toInt()
+                if (prevWhole in 1..3 && nextWhole < prevWhole && nextWhole > 0 && nextWhole != lastCountdownBeepSec) {
+                    lastCountdownBeepSec = nextWhole
+                    audioEngine.triggerCountdownBeep()
+                } else if (countdownRemainingSec <= 0.0 && lastCountdownBeepSec != 0) {
+                    lastCountdownBeepSec = 0
+                    audioEngine.triggerGoCue()
+                }
                 introSweepSec = max(0.0, introSweepSec - dtClamped)
                 val onlinePoseCdCb = onSendOnlinePoseCallback
                 if (onlinePoseCdCb != null && onlineMatchIdActive != null && r.cars.isNotEmpty()) {
@@ -2841,6 +2854,18 @@ class EmberRaceViewModel(
                 crashFlashLevel = maxOf(0f, crashFlashLevel - (EmberEngine.DT * 3.8).toFloat())
                 val absXNow = abs(player.x)
                 if (absXNow > 4.45 && prevAbsXForKerb <= 4.45 && player.v > 14.0) audioEngine.triggerKerbHaptic()
+                if ((player.surfaceMat == com.duelarena.core.EmberSurfaceMaterial.GRAVEL || player.surfaceMat == com.duelarena.core.EmberSurfaceMaterial.SHOULDER) && player.v > 16.0) {
+                    audioEngine.triggerGravelScrapeCue()
+                }
+                for (other in r.cars) {
+                    if (other.index == 0 || other.eliminated) continue
+                    val closeGap = abs(other.s - player.s)
+                    if (closeGap < 2.8 && abs(other.v - player.v) > 6.5 && lastPassedRivalIds.add(other.index)) {
+                        audioEngine.triggerFlybyCue()
+                    } else if (closeGap > 18.0) {
+                        lastPassedRivalIds.remove(other.index)
+                    }
+                }
                 prevAbsXForKerb = absXNow
                 if (player.boost && !prevBoostState) audioEngine.triggerBoostHaptic()
                 prevBoostState = player.boost
@@ -2870,6 +2895,7 @@ class EmberRaceViewModel(
 
                 if (player.checkpointTimesMs.size > prevCheckpointCount) {
                     prevCheckpointCount = player.checkpointTimesMs.size
+                    audioEngine.triggerCheckpointCue()
                     val ghostSplits = ghostPlayer?.recording?.checkpointTimesMs
                     val pSplit = player.checkpointTimesMs.getOrNull(prevCheckpointCount - 1)
                     val gSplit = ghostSplits?.getOrNull(prevCheckpointCount - 1)
@@ -3635,7 +3661,7 @@ class EmberRaceViewModel(
             st.p2LeftHeld != controlState.uiP2LeftHeld ||
             st.p2RightHeld != controlState.uiP2RightHeld
 
-        if (!force && !heldChanged && (nowNs - lastHudPublishNs) < 48_000_000L) return
+        if (!force && !heldChanged && (nowNs - lastHudPublishNs) < 58_000_000L) return
         lastHudPublishNs = nowNs
 
         val player = r.cars[0]
